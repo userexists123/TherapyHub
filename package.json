@@ -1,0 +1,19 @@
+{
+  "name": "therapyhub",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "lint": "npm run lint -w web && npm run lint -w api",
+    "test": "npm run test -w web && npm run test -w api",
+    "build": "npm run build -w web && npm run build -w api",
+    "dev:web": "npm run dev -w web",
+    "dev:api": "npm run dev -w api"
+  },
+  "devDependencies": {
+    "prettier": "^3.7.4"
+  }
+}
