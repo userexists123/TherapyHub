@@ -14,8 +14,12 @@
     "dev:api": "npm run dev -w api",
     "prepare": "husky"
   },
+  "lint-staged": {
+    "**/*.{js,ts,tsx}": "eslint"
+  },
   "devDependencies": {
     "husky": "^9.1.7",
+    "lint-staged": "^16.2.7",
     "prettier": "^3.7.4"
   }
 }

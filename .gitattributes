@@ -1,2 +1,6 @@
+# Default: normalize text files
+* text=auto
+
+# Always use LF for shell scripts and git hooks
 *.sh text eol=lf
 .husky/* text eol=lf
