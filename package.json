@@ -11,9 +11,11 @@
     "test": "npm run test -w web && npm run test -w api",
     "build": "npm run build -w web && npm run build -w api",
     "dev:web": "npm run dev -w web",
-    "dev:api": "npm run dev -w api"
+    "dev:api": "npm run dev -w api",
+    "prepare": "husky"
   },
   "devDependencies": {
+    "husky": "^9.1.7",
     "prettier": "^3.7.4"
   }
 }
