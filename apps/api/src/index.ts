@@ -4,7 +4,11 @@ import cors from "cors";
 import { authRouter } from "./routes/auth.routes";
 
 const app = express();
-const port = process.env.PORT || 4000;
+const port = Number(process.env.PORT);
+
+if (!port) {
+  throw new Error("PORT is not defined");
+}
 
 app.use(cors());
 app.use(express.json());
