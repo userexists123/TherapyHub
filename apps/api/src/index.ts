@@ -4,10 +4,13 @@ import cors from "cors";
 import { authRouter } from "./routes/auth.routes";
 
 const app = express();
+
+// 🚨 CRITICAL: Railway controls the port
 const port = Number(process.env.PORT);
 
 if (!port) {
-  throw new Error("PORT is not defined");
+  console.error("PORT is not defined by the environment");
+  process.exit(1);
 }
 
 app.use(cors());
@@ -19,6 +22,7 @@ app.get("/health", (_req, res) => {
 
 app.use("/auth", authRouter);
 
-app.listen(port, () => {
+// 🚨 CRITICAL: bind to 0.0.0.0
+app.listen(port, "0.0.0.0", () => {
   console.log(`API server listening on port ${port}`);
 });
