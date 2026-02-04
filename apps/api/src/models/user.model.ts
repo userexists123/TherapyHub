@@ -18,13 +18,13 @@ async function createUserMock(user: User): Promise<User> {
 // -------- DB IMPLEMENTATION --------
 async function findUserByEmailDb(email: string): Promise<User | null> {
   const db = getDb();
-  return (await db<User>('"User"').where({ email }).first()) ?? null;
+  return (await db<User>("User").where({ email }).first()) ?? null;
 }
 
 async function createUserDb(user: User): Promise<User> {
   try {
     const db = getDb();
-    await db<User>('"User"').insert(user);
+    await db<User>("User").insert(user);
     return user;
   } catch (error) {
     console.error('Error inserting user into database:', error);
