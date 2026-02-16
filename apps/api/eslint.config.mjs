@@ -1,12 +1,18 @@
+import tseslint from "typescript-eslint";
 import { defineConfig, globalIgnores } from "eslint/config";
 
 export default defineConfig([
+  ...tseslint.configs.recommended,
+
   {
-    files: ["**/*.ts", "**/*.js"],
-    rules: {
-      // Add rules as needed for API code
+    files: ["**/*.ts"],
+    languageOptions: {
+      parserOptions: {
+        project: "./tsconfig.json",
+      },
     },
   },
+
   globalIgnores([
     "dist/**",
     "build/**",
