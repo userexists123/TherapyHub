@@ -17,5 +17,6 @@ export default defineConfig([
     "dist/**",
     "build/**",
     "node_modules/**",
+     "__tests__/**"
   ]),
 ]);

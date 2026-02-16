@@ -11,10 +11,17 @@ export async function register(req: Request, res: Response) {
     }
     const user = await registerUser(email, password, fullName);
     return res.status(201).json(user);
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('REGISTER ERROR:', err);
+
+    if (err instanceof Error) {
+      return res.status(500).json({
+        error: err.message,
+      });
+    }
+
     return res.status(500).json({
-      error: err.message ?? 'Internal server error',
+      error: 'Internal server error',
     });
   }
 }
@@ -29,10 +36,13 @@ export async function login(req: Request, res: Response) {
   try {
     const result = await loginUser(email, password);
     return res.json(result);
-  } catch (err: any) {
-    if (err.message === 'INVALID_CREDENTIALS') {
-      return res.status(401).json({ error: 'Invalid credentials' });
+  } catch (err: unknown) {
+    if (err instanceof Error) {
+      if (err.message === 'INVALID_CREDENTIALS') {
+        return res.status(401).json({ error: 'Invalid credentials' });
+      }
     }
+
     return res.status(500).json({ error: 'Internal server error' });
   }
 }
