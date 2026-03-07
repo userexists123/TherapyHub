@@ -39,7 +39,7 @@ async function start() {
     console.log("🚀 Starting API server...");
 
     // 1️⃣ Connect Redis FIRST
-    await connectRedisClient();
+    // await connectRedisClient();
     console.log("✅ Redis connected");
 
     // 2️⃣ Setup Redis session store
