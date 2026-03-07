@@ -23,20 +23,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   // 🔴 On app boot, ask backend if session exists
-  useEffect(() => {
-    async function bootstrap() {
-      try {
-        const data = await apiFetch('/auth/me');
-        setUser(data.user);
-      } catch {
-        setUser(null);
-      } finally {
-        setLoading(false);
-      }
-    }
+  // useEffect(() => {
+  //   async function bootstrap() {
+  //     try {
+  //       const data = await apiFetch('/auth/me');
+  //       setUser(data.user);
+  //     } catch {
+  //       setUser(null);
+  //     } finally {
+  //       setLoading(false);
+  //     }
+  //   }
 
-    bootstrap();
-  }, []);
+  //   bootstrap();
+  // }, []);
 
   async function login(email: string, password: string) {
     await apiFetch('/auth/login', {
