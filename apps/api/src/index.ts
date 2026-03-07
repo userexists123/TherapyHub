@@ -34,25 +34,6 @@ app.use(express.json());
 
 app.use(
   session({
-    name: 'sid',
-    store: new RedisStore({
-      client: redisClient,
-      prefix: 'sess:',
-    }),
-    secret: process.env.SESSION_SECRET as string,
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 1000 * 60 * 60 * 24 * 7,
-    },
-  })
-);
-
-app.use(
-  session({
     name: "sid",
     store: new RedisStore({
       client: redisClient,
@@ -63,8 +44,8 @@ app.use(
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
+      secure: true,
+      sameSite: "none",
       maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
     },
   })

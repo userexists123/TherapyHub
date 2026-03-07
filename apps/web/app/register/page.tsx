@@ -2,15 +2,16 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useAuth } from '../../../context/AuthContext';
+import { useAuth } from '../../context/AuthContext';
 import Link from 'next/link';
 
-export default function LoginPage() {
-  const { login } = useAuth();
+export default function RegisterPage() {
+  const { register } = useAuth();
   const router = useRouter();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [fullName, setFullName] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -20,8 +21,8 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      await login(email, password);
-      router.push('/dashboard');
+      await register(email, password, fullName);
+      router.push('/login');
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError(err.message);
@@ -37,8 +38,8 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center bg-[#F6F1E8] px-4">
       <div className="w-full max-w-md bg-[#FFFDF9] rounded-2xl shadow-lg p-8 space-y-6 border border-[#E5DDD2]">
         <div className="text-center space-y-2">
-          <h1 className="text-2xl font-semibold text-[#4A4036]">Welcome Back</h1>
-          <p className="text-sm text-[#7B6F63]">Sign in to your TherapyHub account</p>
+          <h1 className="text-2xl font-semibold text-[#4A4036]">Create Your Account</h1>
+          <p className="text-sm text-[#7B6F63]">Start your journey with TherapyHub</p>
         </div>
 
         {error && (
@@ -48,6 +49,16 @@ export default function LoginPage() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          <div>
+            <label className="text-sm text-[#6B5F53]">Full Name</label>
+            <input
+              required
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+            />
+          </div>
+
           <div>
             <label className="text-sm text-[#6B5F53]">Email</label>
             <input
@@ -74,18 +85,18 @@ export default function LoginPage() {
             type="submit"
             disabled={loading}
             className="w-full rounded-xl bg-[#8B6B55] text-[#FFF8F1] py-2 font-semibold
-             hover:bg-[#7B5E4B]
-             focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]
-             transition disabled:opacity-60"
+                       hover:bg-[#7B5E4B]
+                       focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]
+                       transition disabled:opacity-60"
           >
-            {loading ? 'Signing in...' : 'Sign In'}
+            {loading ? 'Creating account...' : 'Create Account'}
           </button>
         </form>
 
         <p className="text-sm text-center text-[#7B6F63]">
-          Don’t have an account?{' '}
-          <Link href="/register" className="text-[#A89278] hover:underline">
-            Create one
+          Already have an account?{' '}
+          <Link href="/login" className="text-[#A89278] hover:underline">
+            Sign in
           </Link>
         </p>
       </div>
