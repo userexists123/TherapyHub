@@ -36,6 +36,21 @@ app.use(express.json());
 
 async function start() {
   // ✅ CONNECT REDIS FIRST
+  // Routes
+  app.get('/', (_req, res) => {
+    res.status(200).send('OK');
+  });
+
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok', service: 'api' });
+  });
+
+  app.use('/auth', authRouter);
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`API server listening on port ${port}`);
+  });
+
   await connectRedisClient();
 
   const RedisStore = connectRedis(session);
@@ -59,21 +74,6 @@ async function start() {
       },
     })
   );
-
-  // Routes
-  app.get('/', (_req, res) => {
-    res.status(200).send('OK');
-  });
-
-  app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'api' });
-  });
-
-  app.use('/auth', authRouter);
-
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`API server listening on port ${port}`);
-  });
 }
 
 start();
