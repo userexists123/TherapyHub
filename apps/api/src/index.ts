@@ -24,10 +24,15 @@ if (!port) {
 
 app.set('trust proxy', 1);
 
+app.use((req, _res, next) => {
+  console.log("Incoming Origin:", req.headers.origin);
+  next();
+});
+
 // CORS
 app.use(
   cors({
-    origin: process.env.WEB_ORIGIN,
+    origin: true,
     credentials: true,
   })
 );
