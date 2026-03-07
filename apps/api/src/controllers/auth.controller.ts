@@ -40,7 +40,7 @@ export async function register(req: Request, res: Response) {
 }
 
 export async function login(req: Request, res: Response) {
-  console.log(">>> LOGIN HIT");
+  console.log('>>> LOGIN HIT');
 
   const { email, password } = req.body;
 
@@ -49,17 +49,19 @@ export async function login(req: Request, res: Response) {
   }
 
   try {
-    console.log("Calling loginUser...");
+    console.log('Calling loginUser...');
     const user = await loginUser(email, password);
-    console.log("loginUser resolved");
+    console.log('loginUser resolved');
 
+    console.log('Before regenerate');
     req.session.regenerate((err) => {
+      console.log('Inside regenerate callback');
       if (err) {
-        console.log("Session regenerate error");
+        console.log('Session regenerate error');
         return res.status(500).json({ error: 'Session error' });
       }
 
-      console.log("Session set");
+      console.log('Session set');
       req.session.user = {
         id: user.id,
         email: user.email,
@@ -69,7 +71,7 @@ export async function login(req: Request, res: Response) {
       return res.json({ ok: true });
     });
   } catch (err) {
-    console.error("LOGIN ERROR:", err);
+    console.error('LOGIN ERROR:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
 }
