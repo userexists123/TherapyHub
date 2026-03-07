@@ -6,14 +6,15 @@ dns.setDefaultResultOrder('ipv4first');
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import { authRouter } from './routes/auth.routes';
 import session from 'express-session';
-import { RedisStore } from 'connect-redis';
+import connectRedis from 'connect-redis';
+
+import { authRouter } from './routes/auth.routes';
 import { connectRedis as connectRedisClient, redisClient } from './lib/redis';
 
 const app = express();
 
-// 🚨 CRITICAL: Railway controls the port
+// 🚨 Railway provides PORT
 const port = Number(process.env.PORT);
 
 if (!port) {
@@ -21,48 +22,54 @@ if (!port) {
   process.exit(1);
 }
 
-app.set('trust proxy', 1); // required behind Railway / proxies
+app.set('trust proxy', 1);
 
+// CORS
 app.use(
   cors({
-    origin: process.env.WEB_ORIGIN, // e.g. http://localhost:3000
+    origin: process.env.WEB_ORIGIN,
     credentials: true,
   })
 );
 
 app.use(express.json());
 
-app.use(
-  session({
-    name: "sid",
-    store: new RedisStore({
-      client: redisClient,
-      prefix: "sess:",
-    }),
-    secret: process.env.SESSION_SECRET as string,
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-      httpOnly: true,
-      secure: true,
-      sameSite: "none",
-      maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
-    },
-  })
-);
-
-app.get('/', (_req, res) => {
-  res.status(200).send('OK');
-});
-
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'api' });
-});
-
-app.use('/auth', authRouter);
-
 async function start() {
+  // ✅ CONNECT REDIS FIRST
   await connectRedisClient();
+
+  const RedisStore = connectRedis(session);
+
+  // ✅ THEN register session middleware
+  app.use(
+    session({
+      name: 'sid',
+      store: new RedisStore({
+        client: redisClient,
+        prefix: 'sess:',
+      }),
+      secret: process.env.SESSION_SECRET as string,
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'none',
+        maxAge: 1000 * 60 * 60 * 24 * 7,
+      },
+    })
+  );
+
+  // Routes
+  app.get('/', (_req, res) => {
+    res.status(200).send('OK');
+  });
+
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok', service: 'api' });
+  });
+
+  app.use('/auth', authRouter);
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`API server listening on port ${port}`);
