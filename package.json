@@ -19,9 +19,15 @@
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",
+    "@types/express-session": "^1.18.2",
     "@types/jsonwebtoken": "^9.0.10",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
     "prettier": "^3.7.4"
+  },
+  "dependencies": {
+    "connect-redis": "^9.0.0",
+    "express-session": "^1.19.0",
+    "redis": "^5.11.0"
   }
 }

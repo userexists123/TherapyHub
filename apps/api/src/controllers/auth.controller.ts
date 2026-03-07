@@ -10,7 +10,20 @@ export async function register(req: Request, res: Response) {
       return res.status(400).json({ error: 'Email and password required' });
     }
     const user = await registerUser(email, password, fullName);
-    return res.status(201).json(user);
+
+    req.session.regenerate((err) => {
+      if (err) {
+        return res.status(500).json({ error: 'Session error' });
+      }
+
+      req.session.user = {
+        id: user.id,
+        email: user.email,
+        isPlatformAdmin: false,
+      };
+
+      return res.status(201).json({ ok: true });
+    });
   } catch (err: unknown) {
     console.error('REGISTER ERROR:', err);
 
@@ -34,8 +47,22 @@ export async function login(req: Request, res: Response) {
   }
 
   try {
-    const result = await loginUser(email, password);
-    return res.json(result);
+    const user = await loginUser(email, password);
+
+    // Prevent session fixation
+    req.session.regenerate((err) => {
+      if (err) {
+        return res.status(500).json({ error: 'Session error' });
+      }
+
+      req.session.user = {
+        id: user.id,
+        email: user.email,
+        isPlatformAdmin: user.isPlatformAdmin,
+      };
+
+      return res.json({ ok: true });
+    });
   } catch (err: unknown) {
     if (err instanceof Error) {
       if (err.message === 'INVALID_CREDENTIALS') {
@@ -45,4 +72,19 @@ export async function login(req: Request, res: Response) {
 
     return res.status(500).json({ error: 'Internal server error' });
   }
+}
+
+export function logout(req: Request, res: Response) {
+  req.session.destroy((err) => {
+    if (err) {
+      return res.status(500).json({ error: 'Logout failed' });
+    }
+
+    res.clearCookie('sid');
+    return res.json({ ok: true });
+  });
+}
+
+export function me(req: Request, res: Response) {
+  res.json({ user: req.session.user ?? null });
 }

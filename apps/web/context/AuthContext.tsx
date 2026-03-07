@@ -1,90 +1,71 @@
 'use client';
 
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
-import { jwtDecode } from 'jwt-decode';
 
 type User = {
   id: string;
   email: string;
 };
 
-type TokenPayload = {
-  sub: string;
-  email: string;
-  exp: number;
-};
-
 type AuthContextType = {
   user: User | null;
+  loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, fullName?: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(() => {
-    if (typeof window === 'undefined') return null;
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
 
-    const token = localStorage.getItem('token');
-    if (!token) return null;
-
-    try {
-      const decoded = jwtDecode<TokenPayload>(token);
-
-      if (decoded.exp * 1000 < Date.now()) {
-        localStorage.clear();
-        return null;
+  // 🔴 On app boot, ask backend if session exists
+  useEffect(() => {
+    async function bootstrap() {
+      try {
+        const data = await apiFetch('/auth/me');
+        setUser(data.user);
+      } catch {
+        setUser(null);
+      } finally {
+        setLoading(false);
       }
-
-      return {
-        id: decoded.sub,
-        email: decoded.email,
-      };
-    } catch {
-      localStorage.clear();
-      return null;
     }
-  });
+
+    bootstrap();
+  }, []);
 
   async function login(email: string, password: string) {
-    const data = await apiFetch('/auth/login', {
+    await apiFetch('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
 
-    const token = data.token;
-    localStorage.setItem('token', token);
-
-    const decoded = jwtDecode<TokenPayload>(token);
-
-    setUser({
-      id: decoded.sub,
-      email: decoded.email,
-    });
+    // After login, fetch current user
+    const data = await apiFetch('/auth/me');
+    setUser(data.user);
   }
 
   async function register(email: string, password: string, fullName?: string) {
-    const data = await apiFetch('/auth/register', {
+    await apiFetch('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName }),
     });
 
-    setUser({
-      id: data.id,
-      email: data.email,
-    });
+    const data = await apiFetch('/auth/me');
+    setUser(data.user);
   }
 
-  function logout() {
-    localStorage.clear();
+  async function logout() {
+    await apiFetch('/auth/logout', { method: 'POST' });
     setUser(null);
   }
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   );

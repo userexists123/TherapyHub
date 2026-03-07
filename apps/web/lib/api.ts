@@ -5,16 +5,11 @@ export async function apiFetch(
   path: string,
   options: RequestInit = {}
 ) {
-  const token =
-    typeof window !== "undefined"
-      ? localStorage.getItem("token")
-      : null;
-
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
+    credentials: "include", // 🔴 REQUIRED FOR SESSIONS
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
   });

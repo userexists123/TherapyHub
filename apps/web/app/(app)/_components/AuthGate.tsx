@@ -4,22 +4,17 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../../context/AuthContext';
 
-export default function AuthGate({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const { user } = useAuth();
+export default function AuthGate({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (!user) {
+    if (!loading && !user) {
       router.replace('/login');
     }
-  }, [user, router]);
+  }, [user, loading, router]);
 
-  // IMPORTANT:
-  // Always render null while redirecting or unauthenticated
+  if (loading) return null;
   if (!user) return null;
 
   return <>{children}</>;
