@@ -40,6 +40,8 @@ export async function register(req: Request, res: Response) {
 }
 
 export async function login(req: Request, res: Response) {
+  console.log(">>> LOGIN HIT");
+
   const { email, password } = req.body;
 
   if (!email || !password) {
@@ -47,14 +49,17 @@ export async function login(req: Request, res: Response) {
   }
 
   try {
+    console.log("Calling loginUser...");
     const user = await loginUser(email, password);
+    console.log("loginUser resolved");
 
-    // Prevent session fixation
     req.session.regenerate((err) => {
       if (err) {
+        console.log("Session regenerate error");
         return res.status(500).json({ error: 'Session error' });
       }
 
+      console.log("Session set");
       req.session.user = {
         id: user.id,
         email: user.email,
@@ -63,13 +68,8 @@ export async function login(req: Request, res: Response) {
 
       return res.json({ ok: true });
     });
-  } catch (err: unknown) {
-    if (err instanceof Error) {
-      if (err.message === 'INVALID_CREDENTIALS') {
-        return res.status(401).json({ error: 'Invalid credentials' });
-      }
-    }
-
+  } catch (err) {
+    console.error("LOGIN ERROR:", err);
     return res.status(500).json({ error: 'Internal server error' });
   }
 }
