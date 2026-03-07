@@ -55,7 +55,7 @@ export async function login(req: Request, res: Response) {
 
     console.log('Before regenerate');
     req.session.regenerate((err) => {
-      console.log('Inside regenerate callback');
+      console.log('Inside regenerate callback', err);
       if (err) {
         console.log('Session regenerate error');
         return res.status(500).json({ error: 'Session error' });
