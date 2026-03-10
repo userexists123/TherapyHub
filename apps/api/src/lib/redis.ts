@@ -1,36 +1,47 @@
-import { createClient } from "redis";
+import { createClient } from 'redis';
 
 export const redisClient = createClient({
   url: process.env.REDIS_URL,
   socket: {
-    connectTimeout: 5000,
+    connectTimeout: 10000,
+    keepAlive: true,
     reconnectStrategy: (retries) => {
-      if (retries > 10) {
-        console.error("❌ Redis retry limit reached");
-        return new Error("Redis retry limit reached");
-      }
-      return Math.min(retries * 200, 2000);
+      console.warn(`Redis reconnect attempt ${retries}`);
+      return Math.min(retries * 500, 5000);
     },
   },
 });
 
 export async function connectRedis() {
-  if (redisClient.isOpen) return;
+  if (redisClient.isOpen) {
+    console.log('redis open', redisClient.isOpen);
+    return;
+  }
 
-  redisClient.on("error", (err) => {
-    console.error("❌ Redis Client Error:", err);
+  redisClient.on('error', (err) => {
+    console.error('Redis Client Error:', err);
+    process.exit(1);
   });
 
-  redisClient.on("reconnecting", () => {
-    console.warn("⚠ Redis reconnecting...");
+  redisClient.on('reconnecting', () => {
+    console.warn('Redis reconnecting...');
   });
 
-  redisClient.on("ready", () => {
-    console.log("✅ Redis ready");
+  redisClient.on('ready', () => {
+    console.log('Redis ready');
+  });
+
+  redisClient.on('end', async () => {
+    console.error('❌ Redis connection closed. Attempting reconnect...');
+    try {
+      await redisClient.connect();
+    } catch (err) {
+      console.error('Reconnect failed:', err);
+    }
   });
 
   await redisClient.connect();
   await redisClient.ping();
 
-  console.log("✅ Redis connected & ping successful");
+  console.log('Redis connected & ping successful');
 }
