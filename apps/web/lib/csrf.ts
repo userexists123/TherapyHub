@@ -17,9 +17,6 @@ export async function fetchCsrfToken() {
 }
 
 export function getCsrfToken() {
-  if (!csrfToken) {
-    throw new Error('CSRF token not initialized');
-  }
   return csrfToken;
 }
 
