@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { registerUser, loginUser } from '../services/auth.service';
+import { generateCsrfToken } from '../lib/csrf';
 
 export async function register(req: Request, res: Response) {
   const { email, password, fullName } = req.body;
@@ -17,6 +18,9 @@ export async function register(req: Request, res: Response) {
         email: user.email,
         isPlatformAdmin: false,
       };
+
+      req.session.csrfToken = generateCsrfToken();
+      req.session.csrfIssuedAt = Date.now();
       return res.status(201).json({ ok: true });
     });
   } catch (err: unknown) {
@@ -50,6 +54,8 @@ export async function login(req: Request, res: Response) {
         email: user.email,
         isPlatformAdmin: user.isPlatformAdmin,
       };
+      req.session.csrfToken = generateCsrfToken();
+      req.session.csrfIssuedAt = Date.now();
       return res.json({ ok: true });
     });
   } catch (err) {
@@ -66,6 +72,15 @@ export function logout(req: Request, res: Response) {
     res.clearCookie('sid');
     return res.json({ ok: true });
   });
+}
+
+export function getcsrf(req: Request, res: Response) {
+  if (!req.session.csrfToken) {
+    req.session.csrfToken = generateCsrfToken();
+    req.session.csrfIssuedAt = Date.now();
+  }
+
+  res.json({ csrfToken: req.session.csrfToken });
 }
 
 export function me(req: Request, res: Response) {

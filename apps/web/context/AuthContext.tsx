@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
+import { resetCsrfToken } from '@/lib/csrf';
 
 type User = {
   id: string;
@@ -44,6 +45,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
 
+    resetCsrfToken();
+
     // After login, fetch current user
     const data = await apiFetch('/auth/me');
     setUser(data.user);
@@ -54,6 +57,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName }),
     });
+
+    resetCsrfToken()
 
     const data = await apiFetch('/auth/me');
     setUser(data.user);

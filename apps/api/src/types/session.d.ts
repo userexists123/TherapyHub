@@ -7,5 +7,8 @@ declare module "express-session" {
       email: string;
       isPlatformAdmin: boolean;
     };
+
+    csrfToken?: string;
+    csrfIssuedAt?: number;
   }
 }
