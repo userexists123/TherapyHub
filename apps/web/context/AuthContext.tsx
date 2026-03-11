@@ -66,6 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   async function logout() {
     await apiFetch('/auth/logout', { method: 'POST' });
+    resetCsrfToken();
     setUser(null);
   }
 
