@@ -9,6 +9,7 @@ import { requireCsrf } from './middleware/csrf';
 import { authRouter } from './routes/auth.routes';
 import { connectRedis, redisClient } from './lib/redis';
 import RedisStore from 'connect-redis';
+import { authFloodLimiter } from './middleware/authRateLimits';
 
 const app = express();
 
@@ -81,7 +82,7 @@ async function start() {
     app.get('/health', (_req, res) => {
       res.json({ status: 'ok', service: 'api' });
     });
-
+    app.use('/auth', authFloodLimiter);
     app.use(requireCsrf);
     app.use('/auth', authRouter);
 
