@@ -10,6 +10,7 @@ import { authRouter } from './routes/auth.routes';
 import { connectRedis, redisClient } from './lib/redis';
 import RedisStore from 'connect-redis';
 import { authFloodLimiter } from './middleware/authRateLimits';
+import { sessionExpiry } from "./middleware/sessionExpiry";
 
 const app = express();
 
@@ -73,6 +74,7 @@ async function start() {
         },
       })
     );
+    app.use(sessionExpiry);
 
     // Routes
     app.get('/', (_req, res) => {

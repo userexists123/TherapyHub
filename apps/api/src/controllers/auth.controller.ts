@@ -18,6 +18,8 @@ export async function register(req: Request, res: Response) {
         email: user.email,
         isPlatformAdmin: false,
       };
+      req.session.createdAt = Date.now();
+      req.session.lastSeenAt = Date.now();
 
       req.session.csrfToken = generateCsrfToken();
       req.session.csrfIssuedAt = Date.now();
@@ -54,6 +56,9 @@ export async function login(req: Request, res: Response) {
         email: user.email,
         isPlatformAdmin: user.isPlatformAdmin,
       };
+
+      req.session.createdAt = Date.now();
+      req.session.lastSeenAt = Date.now();
       req.session.csrfToken = generateCsrfToken();
       req.session.csrfIssuedAt = Date.now();
       return res.json({ ok: true });
@@ -69,7 +74,11 @@ export function logout(req: Request, res: Response) {
     if (err) {
       return res.status(500).json({ error: 'Logout failed' });
     }
-    res.clearCookie('sid');
+    res.clearCookie('sid', {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+    });
     return res.json({ ok: true });
   });
 }
