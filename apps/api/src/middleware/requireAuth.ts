@@ -1,12 +1,9 @@
-import { Request, Response, NextFunction } from "express";
+import { Request, Response, NextFunction } from 'express';
+import { unauthorized } from '../utils/authResponses';
 
-export function requireAuth(
-  req: Request,
-  res: Response,
-  next: NextFunction
-) {
+export function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (!req.session.user) {
-    return res.status(401).json({ error: "Unauthorized" });
+    return unauthorized(res);
   }
 
   next();

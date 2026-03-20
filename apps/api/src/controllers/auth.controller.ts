@@ -1,84 +1,164 @@
 import { Request, Response } from 'express';
-import { registerUser, loginUser } from '../services/auth.service';
 import { generateCsrfToken } from '../lib/csrf';
+import { loginUser, registerUser } from '../services/auth.service';
+import type { OrgRole } from '../auth/roles';
+
+function setAuthenticatedSession(
+  req: Request,
+  user: {
+    id: string;
+    email: string;
+    isPlatformAdmin: boolean;
+    orgId: string | null;
+    role: OrgRole | null;
+  }
+) {
+  req.session.user = {
+    id: user.id,
+    email: user.email,
+    isPlatformAdmin: user.isPlatformAdmin,
+    orgId: user.orgId,
+    role: user.role,
+  };
+
+  req.session.createdAt = Date.now();
+  req.session.lastSeenAt = Date.now();
+  req.session.csrfToken = generateCsrfToken();
+  req.session.csrfIssuedAt = Date.now();
+}
 
 export async function register(req: Request, res: Response) {
-  const { email, password, fullName } = req.body;
+  const { email, password, fullName } = req.body ?? {};
+
+  if (!email || !password) {
+    return res.status(400).json({
+      ok: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Email and password required.',
+      },
+    });
+  }
+
   try {
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password required' });
-    }
     const user = await registerUser(email, password, fullName);
+
     req.session.regenerate((err) => {
       if (err) {
-        return res.status(500).json({ error: 'Session error' });
+        return res.status(500).json({
+          ok: false,
+          error: {
+            code: 'SESSION_ERROR',
+            message: 'Failed to initialize session.',
+          },
+        });
       }
-      req.session.user = {
-        id: user.id,
-        email: user.email,
-        isPlatformAdmin: false,
-      };
-      req.session.createdAt = Date.now();
-      req.session.lastSeenAt = Date.now();
 
-      req.session.csrfToken = generateCsrfToken();
-      req.session.csrfIssuedAt = Date.now();
-      return res.status(201).json({ ok: true });
+      setAuthenticatedSession(req, user);
+
+      return res.status(201).json({
+        ok: true,
+        user: req.session.user,
+      });
     });
-  } catch (err: unknown) {
+  } catch (err) {
     console.error('REGISTER ERROR:', err);
-    if (err instanceof Error) {
-      return res.status(500).json({
-        error: err.message,
+
+    if (err instanceof Error && err.message === 'EMAIL_EXISTS') {
+      return res.status(409).json({
+        ok: false,
+        error: {
+          code: 'EMAIL_EXISTS',
+          message: 'An account with this email already exists.',
+        },
       });
     }
+
     return res.status(500).json({
-      error: 'Internal server error',
+      ok: false,
+      error: {
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'Internal server error.',
+      },
     });
   }
 }
 
 export async function login(req: Request, res: Response) {
-  const { email, password } = req.body;
+  const { email, password } = req.body ?? {};
 
   if (!email || !password) {
-    return res.status(400).json({ error: 'Email and password required' });
+    return res.status(400).json({
+      ok: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Email and password required.',
+      },
+    });
   }
 
   try {
     const user = await loginUser(email, password);
+
     req.session.regenerate((err) => {
       if (err) {
-        return res.status(500).json({ error: 'Session error' });
+        return res.status(500).json({
+          ok: false,
+          error: {
+            code: 'SESSION_ERROR',
+            message: 'Failed to initialize session.',
+          },
+        });
       }
-      req.session.user = {
-        id: user.id,
-        email: user.email,
-        isPlatformAdmin: user.isPlatformAdmin,
-      };
 
-      req.session.createdAt = Date.now();
-      req.session.lastSeenAt = Date.now();
-      req.session.csrfToken = generateCsrfToken();
-      req.session.csrfIssuedAt = Date.now();
-      return res.json({ ok: true });
+      setAuthenticatedSession(req, user);
+
+      return res.json({
+        ok: true,
+        user: req.session.user,
+      });
     });
   } catch (err) {
     console.error('LOGIN ERROR:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+
+    if (err instanceof Error && err.message === 'INVALID_CREDENTIALS') {
+      return res.status(401).json({
+        ok: false,
+        error: {
+          code: 'INVALID_CREDENTIALS',
+          message: 'Invalid email or password.',
+        },
+      });
+    }
+
+    return res.status(500).json({
+      ok: false,
+      error: {
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'Internal server error.',
+      },
+    });
   }
 }
 
 export function logout(req: Request, res: Response) {
   req.session.destroy((err) => {
     if (err) {
-      return res.status(500).json({ error: 'Logout failed' });
+      return res.status(500).json({
+        ok: false,
+        error: {
+          code: 'LOGOUT_FAILED',
+          message: 'Logout failed.',
+        },
+      });
     }
+
     res.clearCookie('sid', {
       httpOnly: true,
       secure: true,
       sameSite: 'none',
     });
+
     return res.json({ ok: true });
   });
 }
@@ -89,9 +169,12 @@ export function getcsrf(req: Request, res: Response) {
     req.session.csrfIssuedAt = Date.now();
   }
 
-  res.json({ csrfToken: req.session.csrfToken });
+  return res.json({ csrfToken: req.session.csrfToken });
 }
 
 export function me(req: Request, res: Response) {
-  res.json({ user: req.session.user ?? null });
+  return res.json({
+    ok: true,
+    user: req.session.user ?? null,
+  });
 }
