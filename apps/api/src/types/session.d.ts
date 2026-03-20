@@ -1,4 +1,5 @@
 import 'express-session';
+import type { OrgRole } from '../auth/roles';
 
 declare module 'express-session' {
   interface SessionData {
@@ -6,15 +7,14 @@ declare module 'express-session' {
       id: string;
       email: string;
       isPlatformAdmin: boolean;
-      orgId?: string;
-      role?: string;
+      orgId: string | null;
+      role: OrgRole | null;
     };
 
     csrfToken?: string;
     csrfIssuedAt?: number;
 
-    // 🔴 new fields
-    createdAt?: number; // absolute timeout tracking
-    lastSeenAt?: number; // idle timeout tracking
+    createdAt?: number;
+    lastSeenAt?: number;
   }
 }
