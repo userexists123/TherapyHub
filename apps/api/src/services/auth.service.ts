@@ -1,16 +1,29 @@
 import { randomUUID } from 'crypto';
 import { getDb } from '../db/knex';
 import { findUserByEmail, createUser } from '../models/user.model';
-import { findMembershipByUserId } from '../models/membership.model';
+import {
+  findMembershipByUserAndOrg,
+  resolveDefaultOrgContextForUser,
+} from '../models/membership.model';
 import { hashPassword, verifyPassword } from '../utils/password';
 import type { User } from '../types/user';
 import { bootstrapOrgForUser } from './onboarding.service';
+import type { OrgRole } from '../auth/roles';
+
+export type AuthenticatedUser = {
+  id: string;
+  email: string;
+  isPlatformAdmin: boolean;
+  orgId: string | null;
+  role: OrgRole | null;
+  membershipId: string | null;
+};
 
 export async function registerUser(
   email: string,
   password: string,
   fullName?: string
-) {
+): Promise<AuthenticatedUser> {
   const normalizedEmail = email.trim().toLowerCase();
 
   const existing = await findUserByEmail(normalizedEmail);
@@ -33,8 +46,9 @@ export async function registerUser(
 
   const db = getDb();
 
-  let orgId: string;
-  let role: import('../auth/roles').OrgRole;
+  let orgId: string | null = null;
+  let role: OrgRole | null = null;
+  let membershipId: string | null = null;
 
   await db.transaction(async (trx) => {
     await createUser(user, trx);
@@ -49,18 +63,25 @@ export async function registerUser(
 
     orgId = result.orgId;
     role = result.role;
+
+    const membership = await findMembershipByUserAndOrg(user.id, result.orgId, trx);
+    membershipId = membership?.id ?? null;
   });
 
   return {
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
-    orgId: orgId!,
-    role: role!,
+    orgId,
+    role,
+    membershipId,
   };
 }
 
-export async function loginUser(email: string, password: string) {
+export async function loginUser(
+  email: string,
+  password: string
+): Promise<AuthenticatedUser> {
   const normalizedEmail = email.trim().toLowerCase();
 
   const user = await findUserByEmail(normalizedEmail);
@@ -73,13 +94,14 @@ export async function loginUser(email: string, password: string) {
     throw new Error('INVALID_CREDENTIALS');
   }
 
-  const membership = await findMembershipByUserId(user.id);
+  const orgContext = await resolveDefaultOrgContextForUser(user.id);
 
   return {
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
-    orgId: membership?.orgId ?? null,
-    role: membership?.role ?? null,
+    orgId: orgContext.orgId,
+    role: orgContext.role,
+    membershipId: orgContext.membershipId,
   };
 }

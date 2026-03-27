@@ -9,6 +9,7 @@ declare module 'express-session' {
       isPlatformAdmin: boolean;
       orgId: string | null;
       role: OrgRole | null;
+      membershipId: string | null;
     };
 
     csrfToken?: string;
