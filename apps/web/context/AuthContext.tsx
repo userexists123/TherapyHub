@@ -3,75 +3,81 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { resetCsrfToken } from '@/lib/csrf';
-
-type User = {
-  id: string;
-  email: string;
-};
+import type { AuthResponse, OrgContext, User } from '@/types/auth';
 
 type AuthContextType = {
   user: User | null;
+  orgContext: OrgContext | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, fullName?: string) => Promise<void>;
   logout: () => Promise<void>;
+  refreshAuth: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [orgContext, setOrgContext] = useState<OrgContext | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // 🔴 On app boot, ask backend if session exists
+  async function refreshAuth() {
+    try {
+      const data = await apiFetch<AuthResponse>('/auth/me');
+      setUser(data.user);
+      setOrgContext(data.orgContext);
+    } catch {
+      setUser(null);
+      setOrgContext(null);
+    }
+  }
+
   useEffect(() => {
     async function bootstrap() {
       try {
-        const data = await apiFetch('/auth/me');
-        setUser(data.user);
-      } catch {
-        setUser(null);
+        await refreshAuth();
       } finally {
         setLoading(false);
       }
     }
 
-    bootstrap();
+    void bootstrap();
   }, []);
 
   async function login(email: string, password: string) {
-    await apiFetch('/auth/login', {
+    const data = await apiFetch<AuthResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
 
     resetCsrfToken();
-
-    // After login, fetch current user
-    const data = await apiFetch('/auth/me');
     setUser(data.user);
+    setOrgContext(data.orgContext);
   }
 
   async function register(email: string, password: string, fullName?: string) {
-    await apiFetch('/auth/register', {
+    const data = await apiFetch<AuthResponse>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName }),
     });
 
-    resetCsrfToken()
-
-    const data = await apiFetch('/auth/me');
+    resetCsrfToken();
     setUser(data.user);
+    setOrgContext(data.orgContext);
   }
 
   async function logout() {
-    await apiFetch('/auth/logout', { method: 'POST' });
+    await apiFetch<{ ok: boolean }>('/auth/logout', { method: 'POST' });
     resetCsrfToken();
     setUser(null);
+    setOrgContext(null);
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider
+      value={{ user, orgContext, loading, login, register, logout, refreshAuth }}
+    >
       {children}
     </AuthContext.Provider>
   );

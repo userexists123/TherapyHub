@@ -11,6 +11,12 @@ export interface OrgMembership {
   updatedAt: Date;
 }
 
+export interface SessionOrgContext {
+  orgId: string | null;
+  role: OrgRole | null;
+  membershipId: string | null;
+}
+
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
@@ -50,4 +56,42 @@ export async function findMembershipByUserAndOrg(
       .where({ userId, orgId })
       .first()) ?? null
   );
+}
+
+export async function findMembershipsByUserId(
+  userId: string,
+  trx?: Knex.Transaction
+): Promise<OrgMembership[]> {
+  const db = getExecutor(trx);
+
+  return db<OrgMembership>('OrgMembership')
+    .where({ userId })
+    .orderBy('createdAt', 'asc');
+}
+
+function pickDefaultMembership(memberships: OrgMembership[]): OrgMembership | null {
+  if (!memberships.length) return null;
+  return memberships[0];
+}
+
+export async function resolveDefaultOrgContextForUser(
+  userId: string,
+  trx?: Knex.Transaction
+): Promise<SessionOrgContext> {
+  const memberships = await findMembershipsByUserId(userId, trx);
+  const membership = pickDefaultMembership(memberships);
+
+  if (!membership) {
+    return {
+      orgId: null,
+      role: null,
+      membershipId: null,
+    };
+  }
+
+  return {
+    orgId: membership.orgId,
+    role: membership.role,
+    membershipId: membership.id,
+  };
 }

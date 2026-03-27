@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { generateCsrfToken } from '../lib/csrf';
 import { loginUser, registerUser } from '../services/auth.service';
 import type { OrgRole } from '../auth/roles';
+import { resolveDefaultOrgContextForUser } from '../models/membership.model';
 
 function setAuthenticatedSession(
   req: Request,
@@ -11,6 +12,7 @@ function setAuthenticatedSession(
     isPlatformAdmin: boolean;
     orgId: string | null;
     role: OrgRole | null;
+    membershipId: string | null;
   }
 ) {
   req.session.user = {
@@ -19,12 +21,36 @@ function setAuthenticatedSession(
     isPlatformAdmin: user.isPlatformAdmin,
     orgId: user.orgId,
     role: user.role,
+    membershipId: user.membershipId,
   };
 
   req.session.createdAt = Date.now();
   req.session.lastSeenAt = Date.now();
   req.session.csrfToken = generateCsrfToken();
   req.session.csrfIssuedAt = Date.now();
+}
+
+function getSessionResponse(req: Request) {
+  return {
+    user: req.session.user
+      ? {
+          id: req.session.user.id,
+          email: req.session.user.email,
+          isPlatformAdmin: req.session.user.isPlatformAdmin,
+        }
+      : null,
+    orgContext: req.session.user
+      ? {
+          orgId: req.session.user.orgId,
+          role: req.session.user.role,
+          membershipId: req.session.user.membershipId,
+        }
+      : {
+          orgId: null,
+          role: null,
+          membershipId: null,
+        },
+  };
 }
 
 export async function register(req: Request, res: Response) {
@@ -58,7 +84,7 @@ export async function register(req: Request, res: Response) {
 
       return res.status(201).json({
         ok: true,
-        user: req.session.user,
+        ...getSessionResponse(req),
       });
     });
   } catch (err) {
@@ -115,7 +141,7 @@ export async function login(req: Request, res: Response) {
 
       return res.json({
         ok: true,
-        user: req.session.user,
+        ...getSessionResponse(req),
       });
     });
   } catch (err) {
@@ -172,9 +198,42 @@ export function getcsrf(req: Request, res: Response) {
   return res.json({ csrfToken: req.session.csrfToken });
 }
 
-export function me(req: Request, res: Response) {
-  return res.json({
-    ok: true,
-    user: req.session.user ?? null,
-  });
+export async function me(req: Request, res: Response) {
+  if (!req.session.user) {
+    return res.status(401).json({
+      ok: false,
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Unauthorized.',
+      },
+    });
+  }
+
+  try {
+    const orgContext = await resolveDefaultOrgContextForUser(req.session.user.id);
+
+    req.session.user = {
+      ...req.session.user,
+      orgId: orgContext.orgId,
+      role: orgContext.role,
+      membershipId: orgContext.membershipId,
+    };
+
+    req.session.lastSeenAt = Date.now();
+
+    return res.json({
+      ok: true,
+      ...getSessionResponse(req),
+    });
+  } catch (err) {
+    console.error('ME ERROR:', err);
+
+    return res.status(500).json({
+      ok: false,
+      error: {
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'Internal server error.',
+      },
+    });
+  }
 }

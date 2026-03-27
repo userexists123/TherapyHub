@@ -2,12 +2,16 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 import { fetchCsrfToken, getCsrfToken } from './csrf';
 
-export async function apiFetch(path: string, options: RequestInit = {}) {
-  const method = options.method?.toUpperCase() || 'GET';
+type JsonValue = null | boolean | number | string | JsonObject | JsonValue[];
+type JsonObject = { [key: string]: JsonValue };
 
+export async function apiFetch<T = JsonObject>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const method = options.method?.toUpperCase() || 'GET';
   const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(method);
 
-  // 🔐 Ensure CSRF token exists for mutating requests
   if (isMutating && !getCsrfToken()) {
     await fetchCsrfToken();
   }
@@ -22,11 +26,30 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
     },
   });
 
-  const data = await res.json().catch(() => ({}));
+  const data: unknown = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    throw new Error(data.error || 'Request failed');
+    const errorMessage =
+      typeof data === 'object' &&
+      data !== null &&
+      'error' in data
+        ? (() => {
+            const errorValue = data.error;
+            if (typeof errorValue === 'string') return errorValue;
+            if (
+              typeof errorValue === 'object' &&
+              errorValue !== null &&
+              'message' in errorValue &&
+              typeof errorValue.message === 'string'
+            ) {
+              return errorValue.message;
+            }
+            return 'Request failed';
+          })()
+        : 'Request failed';
+
+    throw new Error(errorMessage);
   }
 
-  return data;
+  return data as T;
 }
