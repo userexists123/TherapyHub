@@ -1,6 +1,7 @@
 import { getDb } from '../db/knex';
 import type { Knex } from 'knex';
 import type { OrgRole } from '../auth/roles';
+import { scopedToOrg } from '../utils/orgScope';
 
 export interface OrgMembership {
   id: string;
@@ -52,8 +53,8 @@ export async function findMembershipByUserAndOrg(
   const db = getExecutor(trx);
 
   return (
-    (await db<OrgMembership>('OrgMembership')
-      .where({ userId, orgId })
+    (await scopedToOrg<OrgMembership>(db, 'OrgMembership', orgId)
+      .andWhere({ userId })
       .first()) ?? null
   );
 }

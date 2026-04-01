@@ -1,5 +1,6 @@
 import { getDb } from '../db/knex';
 import type { Knex } from 'knex';
+import { scopedToOrg } from '../utils/orgScope';
 
 export interface Organization {
   id: string;
@@ -30,9 +31,8 @@ export async function getOrganizationById(
   const db = getExecutor(trx);
 
   return (
-    (await db<Organization>('Organization')
-      .where({ id: orgId })
-      .first()) ?? null
+    (await scopedToOrg<Organization>(db, 'Organization', orgId, 'id').first()) ??
+    null
   );
 }
 
@@ -43,12 +43,10 @@ export async function updateOrganizationName(
 ): Promise<Organization | null> {
   const db = getExecutor(trx);
 
-  await db<Organization>('Organization')
-    .where({ id: orgId })
-    .update({
-      name,
-      updatedAt: new Date(),
-    });
+  await scopedToOrg<Organization>(db, 'Organization', orgId, 'id').update({
+    name,
+    updatedAt: new Date(),
+  });
 
   return getOrganizationById(orgId, trx);
 }

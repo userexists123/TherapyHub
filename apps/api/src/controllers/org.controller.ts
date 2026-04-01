@@ -1,20 +1,15 @@
 import { Request, Response } from 'express';
 import { getCurrentOrganization, renameCurrentOrganization } from '../services/org.service';
+import { badRequest, internalServerError, notFound } from '../utils/authResponses';
+import { getActiveOrgContext } from '../utils/orgContext';
 
 export async function getCurrentOrg(req: Request, res: Response) {
-  const orgId = req.session.user!.orgId!;
-
   try {
-    const org = await getCurrentOrganization(orgId);
+    const ctx = getActiveOrgContext(req);
+    const org = await getCurrentOrganization(ctx.orgId);
 
     if (!org) {
-      return res.status(404).json({
-        ok: false,
-        error: {
-          code: 'ORG_NOT_FOUND',
-          message: 'Organization not found.',
-        },
-      });
+      return notFound(res, 'Organization not found.');
     }
 
     return res.json({
@@ -23,42 +18,24 @@ export async function getCurrentOrg(req: Request, res: Response) {
     });
   } catch (err) {
     console.error('GET CURRENT ORG ERROR:', err);
-
-    return res.status(500).json({
-      ok: false,
-      error: {
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'Internal server error.',
-      },
-    });
+    return internalServerError(res);
   }
 }
 
 export async function updateOrgSettings(req: Request, res: Response) {
-  const orgId = req.session.user!.orgId!;
   const { name } = req.body ?? {};
 
-  if (!name || typeof name !== 'string') {
-    return res.status(400).json({
-      ok: false,
-      error: {
-        code: 'BAD_REQUEST',
-        message: 'Organization name is required.',
-      },
-    });
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return badRequest(res, 'Organization name is required.');
   }
 
   try {
-    const updated = await renameCurrentOrganization(orgId, name.trim());
+    const ctx = getActiveOrgContext(req);
+
+    const updated = await renameCurrentOrganization(ctx.orgId, name.trim());
 
     if (!updated) {
-      return res.status(404).json({
-        ok: false,
-        error: {
-          code: 'ORG_NOT_FOUND',
-          message: 'Organization not found.',
-        },
-      });
+      return notFound(res, 'Organization not found.');
     }
 
     return res.json({
@@ -67,13 +44,6 @@ export async function updateOrgSettings(req: Request, res: Response) {
     });
   } catch (err) {
     console.error('UPDATE ORG SETTINGS ERROR:', err);
-
-    return res.status(500).json({
-      ok: false,
-      error: {
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'Internal server error.',
-      },
-    });
+    return internalServerError(res);
   }
 }
