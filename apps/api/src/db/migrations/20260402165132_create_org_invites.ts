@@ -3,11 +3,11 @@ import type { Knex } from 'knex';
 export async function up(knex: Knex): Promise<void> {
   await knex.schema.createTable('OrgInvite', (table) => {
     table.uuid('id').primary();
-    table.uuid('orgId').notNullable();
+    table.text('orgId').notNullable();
     table.string('email', 320).notNullable();
     table.string('role', 50).notNullable();
     table.string('tokenHash', 128).notNullable().unique();
-    table.uuid('invitedByUserId').notNullable();
+    table.text('invitedByUserId').notNullable();
 
     table
       .enu('status', ['pending', 'accepted', 'expired', 'revoked'], {
@@ -19,10 +19,28 @@ export async function up(knex: Knex): Promise<void> {
 
     table.timestamp('expiresAt', { useTz: false }).notNullable();
     table.timestamp('acceptedAt', { useTz: false }).nullable();
-    table.uuid('acceptedByUserId').nullable();
+    table.text('acceptedByUserId').nullable();
 
     table.timestamp('createdAt', { useTz: false }).notNullable();
     table.timestamp('updatedAt', { useTz: false }).notNullable();
+
+    table
+      .foreign('orgId')
+      .references('id')
+      .inTable('Organization')
+      .onDelete('CASCADE');
+
+    table
+      .foreign('invitedByUserId')
+      .references('id')
+      .inTable('User')
+      .onDelete('CASCADE');
+
+    table
+      .foreign('acceptedByUserId')
+      .references('id')
+      .inTable('User')
+      .onDelete('SET NULL');
 
     table.index(['orgId']);
     table.index(['email']);
