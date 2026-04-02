@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import type { OrgRole } from '../auth/roles';
-import { forbidden, unauthorized, badRequest } from '../utils/authResponses';
+import { forbidden, unauthorized } from '../utils/authResponses';
 
 export function requireRole(role: OrgRole) {
   return requireAnyRole(role);
@@ -21,7 +21,7 @@ export function requireAnyRole(...roles: OrgRole[]) {
     }
 
     if (!user.orgId || !user.role || !user.membershipId) {
-      return badRequest(res, 'No active organization context.');
+      return forbidden(res, roles, 'No active organization context.');
     }
 
     if (!allowed.has(user.role)) {

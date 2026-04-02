@@ -9,6 +9,7 @@ import RedisStore from 'connect-redis';
 
 import { requireCsrf } from './middleware/csrf';
 import { authRouter } from './routes/auth.routes';
+import { inviteRouter } from './routes/invite.routes';
 import { orgRouter } from './routes/org.routes';
 import { connectRedis, redisClient } from './lib/redis';
 import { authFloodLimiter } from './middleware/authRateLimits';
@@ -87,6 +88,7 @@ async function start() {
 
     app.use('/auth', authRouter);
     app.use('/org', orgRouter);
+    app.use('/invites', inviteRouter);
 
     app.listen(port, '0.0.0.0', () => {
       console.log(`✅ API server listening on port ${port}`);
