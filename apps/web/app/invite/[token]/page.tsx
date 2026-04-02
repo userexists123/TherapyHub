@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
-import { resetCsrfToken } from '@/lib/csrf';
+import { fetchCsrfToken, getCsrfToken, resetCsrfToken } from '@/lib/csrf';
 import { useAuth } from '@/context/AuthContext';
 import type { InvitePreview, InvitePreviewResponse } from '@/types/invite';
 import type { AuthResponse } from '@/types/auth';
@@ -62,6 +62,10 @@ export default function AcceptInvitePage() {
     setSubmitLoading(true);
 
     try {
+      if (!getCsrfToken()) {
+        await fetchCsrfToken();
+      }
+
       await apiFetch<AuthResponse>('/invites/accept', {
         method: 'POST',
         body: JSON.stringify({
