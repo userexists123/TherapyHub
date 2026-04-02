@@ -1,0 +1,224 @@
+import crypto, { randomUUID } from 'crypto';
+import { getDb } from '../db/knex';
+import type { OrgRole } from '../auth/roles';
+import { getOrganizationById } from '../models/organization.model';
+import {
+  createOrgInvite,
+  findOrgInviteByTokenHash,
+  findPendingInviteByOrgAndEmail,
+  markInviteAccepted,
+  type OrgInvite,
+} from '../models/orgInvite.model';
+import { findUserByEmail, createUser } from '../models/user.model';
+import {
+  createMembership,
+  findMembershipByUserAndOrg,
+} from '../models/membership.model';
+import { hashPassword } from '../utils/password';
+import type { User } from '../types/user';
+
+type InviteableRole = Extract<OrgRole, 'OrgAdmin' | 'Therapist' | 'Member'>;
+
+export type InvitePreview = {
+  email: string;
+  role: InviteableRole;
+  orgId: string;
+  orgName: string;
+  status: 'valid' | 'expired' | 'used' | 'revoked' | 'invalid';
+  expiresAt: Date | null;
+};
+
+export type AcceptedInviteUser = {
+  id: string;
+  email: string;
+  isPlatformAdmin: boolean;
+  orgId: string | null;
+  role: OrgRole | null;
+  membershipId: string | null;
+};
+
+const INVITE_TTL_DAYS = 7;
+const ALLOWED_INVITE_ROLES: InviteableRole[] = ['OrgAdmin', 'Therapist', 'Member'];
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function hashInviteToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function generateInviteToken(): string {
+  return crypto.randomBytes(32).toString('hex');
+}
+
+function assertInviteableRole(role: string): asserts role is InviteableRole {
+  if (!ALLOWED_INVITE_ROLES.includes(role as InviteableRole)) {
+    throw new Error('INVALID_ROLE');
+  }
+}
+
+function deriveInviteState(invite: OrgInvite | null): InvitePreview['status'] {
+  if (!invite) return 'invalid';
+  if (invite.status === 'revoked') return 'revoked';
+  if (invite.status === 'accepted') return 'used';
+  if (invite.expiresAt.getTime() < Date.now()) return 'expired';
+  return 'valid';
+}
+
+export async function createInvite(input: {
+  orgId: string;
+  invitedByUserId: string;
+  email: string;
+  role: string;
+}) {
+  const normalizedEmail = normalizeEmail(input.email);
+  assertInviteableRole(input.role);
+
+  const org = await getOrganizationById(input.orgId);
+  if (!org) {
+    throw new Error('ORG_NOT_FOUND');
+  }
+
+  const existing = await findPendingInviteByOrgAndEmail(input.orgId, normalizedEmail);
+  if (existing && existing.expiresAt.getTime() >= Date.now()) {
+    throw new Error('INVITE_ALREADY_EXISTS');
+  }
+
+  const rawToken = generateInviteToken();
+  const tokenHash = hashInviteToken(rawToken);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000);
+
+  const invite: OrgInvite = {
+    id: randomUUID(),
+    orgId: input.orgId,
+    email: normalizedEmail,
+    role: input.role,
+    tokenHash,
+    invitedByUserId: input.invitedByUserId,
+    status: 'pending',
+    expiresAt,
+    acceptedAt: null,
+    acceptedByUserId: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await createOrgInvite(invite);
+
+  return {
+    inviteId: invite.id,
+    email: invite.email,
+    role: invite.role,
+    expiresAt: invite.expiresAt,
+    inviteToken: rawToken,
+  };
+}
+
+export async function getInvitePreviewByToken(token: string): Promise<InvitePreview> {
+  const tokenHash = hashInviteToken(token);
+  const invite = await findOrgInviteByTokenHash(tokenHash);
+
+  if (!invite) {
+    return {
+      email: '',
+      role: 'Member',
+      orgId: '',
+      orgName: '',
+      status: 'invalid',
+      expiresAt: null,
+    };
+  }
+
+  const org = await getOrganizationById(invite.orgId);
+  const status = deriveInviteState(invite);
+
+  return {
+    email: invite.email,
+    role: invite.role as InviteableRole,
+    orgId: invite.orgId,
+    orgName: org?.name ?? 'Organization',
+    status,
+    expiresAt: invite.expiresAt,
+  };
+}
+
+export async function acceptInvite(input: {
+  token: string;
+  password: string;
+  fullName?: string;
+}): Promise<AcceptedInviteUser> {
+  const tokenHash = hashInviteToken(input.token);
+  const invite = await findOrgInviteByTokenHash(tokenHash);
+
+  if (!invite) {
+    throw new Error('INVITE_INVALID');
+  }
+
+  if (invite.status === 'accepted') {
+    throw new Error('INVITE_USED');
+  }
+
+  if (invite.status === 'revoked') {
+    throw new Error('INVITE_REVOKED');
+  }
+
+  if (invite.expiresAt.getTime() < Date.now()) {
+    throw new Error('INVITE_EXPIRED');
+  }
+
+  const existingUser = await findUserByEmail(invite.email);
+  if (existingUser) {
+    throw new Error('INVITE_EMAIL_ALREADY_REGISTERED');
+  }
+
+  const passwordHash = await hashPassword(input.password);
+  const now = new Date();
+
+  const user: User = {
+    id: randomUUID(),
+    email: invite.email,
+    passwordHash,
+    fullName: input.fullName?.trim() || null,
+    isPlatformAdmin: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const db = getDb();
+
+  let membershipId: string | null = null;
+
+  await db.transaction(async (trx) => {
+    await createUser(user, trx);
+
+    const existingMembership = await findMembershipByUserAndOrg(user.id, invite.orgId, trx);
+    if (!existingMembership) {
+      const membership = {
+        id: randomUUID(),
+        orgId: invite.orgId,
+        userId: user.id,
+        role: invite.role,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await createMembership(membership, trx);
+      membershipId = membership.id;
+    } else {
+      membershipId = existingMembership.id;
+    }
+
+    await markInviteAccepted(invite.id, user.id, trx);
+  });
+
+  return {
+    id: user.id,
+    email: user.email,
+    isPlatformAdmin: user.isPlatformAdmin,
+    orgId: invite.orgId,
+    role: invite.role,
+    membershipId,
+  };
+}

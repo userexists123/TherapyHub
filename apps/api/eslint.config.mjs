@@ -23,6 +23,7 @@ export default defineConfig([
     "dist/**",
     "build/**",
     "node_modules/**",
-    "__tests__/**"
+    "__tests__/**",
+    "knexfile.ts"
   ]),
 ]);
