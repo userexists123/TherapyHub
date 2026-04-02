@@ -3,9 +3,10 @@
 import AuthGate from './_components/AuthGate';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const { logout } = useAuth();
+  const { logout, orgContext } = useAuth();
   const router = useRouter();
 
   const logoutFunction = async () => {
@@ -17,8 +18,22 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     <AuthGate>
       <div className="min-h-screen bg-[#F6F1E8]">
         <header className="border-b border-[#E5DDD2] bg-[#FFFDF9]">
-          <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-            <h1 className="text-[#4A4036] font-semibold">TherapyHub</h1>
+          <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-6">
+              <h1 className="text-[#4A4036] font-semibold">TherapyHub</h1>
+
+              <nav className="flex items-center gap-4 text-sm">
+                <Link href="/dashboard" className="text-[#6B5F53] hover:text-[#4A4036]">
+                  Dashboard
+                </Link>
+
+                {orgContext?.role === 'OrgAdmin' && (
+                  <Link href="/invites" className="text-[#6B5F53] hover:text-[#4A4036]">
+                    Invites
+                  </Link>
+                )}
+              </nav>
+            </div>
 
             <button
               onClick={() => {
