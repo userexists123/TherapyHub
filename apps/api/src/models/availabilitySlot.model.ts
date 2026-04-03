@@ -1,0 +1,103 @@
+import { getDb } from '../db/knex';
+import type { Knex } from 'knex';
+import { scopedToOrg } from '../utils/orgScope';
+import type { SessionMode } from '../types/booking';
+
+export interface AvailabilitySlot {
+  id: string;
+  orgId: string;
+  therapistId: string;
+  startsAt: Date;
+  endsAt: Date;
+  sessionMode: SessionMode;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface AvailabilitySlotPatch {
+  startsAt?: Date;
+  endsAt?: Date;
+  sessionMode?: SessionMode;
+}
+
+function getExecutor(trx?: Knex.Transaction) {
+  return trx ?? getDb();
+}
+
+export async function createAvailabilitySlot(
+  slot: AvailabilitySlot,
+  trx?: Knex.Transaction
+): Promise<AvailabilitySlot> {
+  const db = getExecutor(trx);
+  await db<AvailabilitySlot>('AvailabilitySlot').insert(slot);
+  return slot;
+}
+
+export async function getAvailabilitySlotById(
+  orgId: string,
+  slotId: string,
+  trx?: Knex.Transaction
+): Promise<AvailabilitySlot | null> {
+  const db = getExecutor(trx);
+
+  return (
+    (await scopedToOrg<AvailabilitySlot>(db, 'AvailabilitySlot', orgId)
+      .andWhere({ id: slotId })
+      .first()) ?? null
+  );
+}
+
+export async function listAvailabilitySlotsForTherapist(
+  orgId: string,
+  therapistId: string,
+  range: {
+    startsAt?: Date;
+    endsAt?: Date;
+  } = {},
+  trx?: Knex.Transaction
+): Promise<AvailabilitySlot[]> {
+  const db = getExecutor(trx);
+  const query = scopedToOrg<AvailabilitySlot>(db, 'AvailabilitySlot', orgId).andWhere({
+    therapistId,
+  });
+
+  if (range.startsAt) {
+    query.andWhere('startsAt', '>=', range.startsAt);
+  }
+
+  if (range.endsAt) {
+    query.andWhere('startsAt', '<', range.endsAt);
+  }
+
+  return query.orderBy('startsAt', 'asc');
+}
+
+export async function updateAvailabilitySlot(
+  orgId: string,
+  slotId: string,
+  patch: AvailabilitySlotPatch,
+  trx?: Knex.Transaction
+): Promise<AvailabilitySlot | null> {
+  const db = getExecutor(trx);
+
+  await scopedToOrg<AvailabilitySlot>(db, 'AvailabilitySlot', orgId)
+    .andWhere({ id: slotId })
+    .update({
+      ...patch,
+      updatedAt: new Date(),
+    });
+
+  return getAvailabilitySlotById(orgId, slotId, trx);
+}
+
+export async function deleteAvailabilitySlot(
+  orgId: string,
+  slotId: string,
+  trx?: Knex.Transaction
+): Promise<number> {
+  const db = getExecutor(trx);
+
+  return scopedToOrg<AvailabilitySlot>(db, 'AvailabilitySlot', orgId)
+    .andWhere({ id: slotId })
+    .del();
+}
