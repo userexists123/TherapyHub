@@ -1,3 +1,5 @@
+// apps/web/types/auth.ts
+
 export type Role = 'OrgAdmin' | 'Therapist' | 'Member' | 'PlatformAdmin';
 
 export type User = {
@@ -15,5 +17,12 @@ export type OrgContext = {
 export type AuthResponse = {
   ok: boolean;
   user: User | null;
-  orgContext: OrgContext;
+  orgContext: OrgContext | null;
+};
+
+export type ApiErrorPayload = {
+  error?: string;
+  code?: string;
+  message?: string;
+  details?: unknown;
 };
