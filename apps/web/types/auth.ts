@@ -1,5 +1,3 @@
-// apps/web/types/auth.ts
-
 export type Role = 'OrgAdmin' | 'Therapist' | 'Member' | 'PlatformAdmin';
 
 export type User = {
@@ -21,8 +19,20 @@ export type AuthResponse = {
 };
 
 export type ApiErrorPayload = {
-  error?: string;
+  ok?: false;
+  error?: {
+    code?: string;
+    message?: string;
+    details?: unknown;
+  };
   code?: string;
   message?: string;
+  details?: unknown;
+};
+
+export type NormalizedApiError = {
+  status: number;
+  code?: string;
+  message: string;
   details?: unknown;
 };

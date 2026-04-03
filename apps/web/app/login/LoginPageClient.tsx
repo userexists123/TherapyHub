@@ -1,10 +1,11 @@
 'use client';
 
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-messages';
 
 function getReasonMessage(reason: string | null) {
   switch (reason) {
@@ -20,23 +21,36 @@ function getReasonMessage(reason: string | null) {
 }
 
 export default function LoginPageClient() {
-  const { login } = useAuth();
+  const { login, isAuthenticated, loading: authLoading } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const reason = searchParams.get('reason');
   const next = searchParams.get('next');
   const reasonMessage = useMemo(() => getReasonMessage(reason), [reason]);
 
+  useEffect(() => {
+    if (!authLoading && isAuthenticated) {
+      if (next) {
+        router.replace(decodeURIComponent(next));
+      } else {
+        router.replace('/dashboard');
+      }
+    }
+  }, [authLoading, isAuthenticated, next, router]);
+
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
+    if (submitting) return;
+
     setError('');
-    setLoading(true);
+    setSubmitting(true);
 
     try {
       await login({ email, password });
@@ -50,18 +64,14 @@ export default function LoginPageClient() {
       router.refresh();
     } catch (err: unknown) {
       if (err instanceof ApiError) {
-        if (err.status === 401) {
-          setError(err.message || 'Invalid email or password.');
-        } else {
-          setError(err.message || 'Login failed.');
-        }
+        setError(getErrorMessage(err.code, err.message || 'Login failed.'));
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
         setError('Something went wrong.');
       }
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   }
 
@@ -112,10 +122,10 @@ export default function LoginPageClient() {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={submitting}
             className="w-full rounded-xl bg-[#8B6B55] text-[#FFF8F1] py-2 font-semibold hover:bg-[#7B5E4B] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] transition disabled:opacity-60"
           >
-            {loading ? 'Signing in...' : 'Sign In'}
+            {submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
 
