@@ -1,4 +1,3 @@
-// apps/web/context/AuthContext.tsx
 'use client';
 
 import {
@@ -9,7 +8,6 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/api';
 import { resetCsrfToken } from '@/lib/csrf';
 import type { AuthResponse, OrgContext, User } from '@/types/auth';
@@ -40,8 +38,6 @@ type AuthContextType = {
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
-
   const [user, setUser] = useState<User | null>(null);
   const [orgContext, setOrgContext] = useState<OrgContext | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,11 +74,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ email, password }),
       });
 
+      resetCsrfToken();
       await refreshAuth();
-      router.replace('/dashboard');
-      router.refresh();
     },
-    [refreshAuth, router]
+    [refreshAuth]
   );
 
   const register = useCallback(
@@ -92,11 +87,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ email, password, fullName }),
       });
 
+      resetCsrfToken();
       await refreshAuth();
-      router.replace('/dashboard');
-      router.refresh();
     },
-    [refreshAuth, router]
+    [refreshAuth]
   );
 
   const logout = useCallback(async () => {
@@ -106,10 +100,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
     } finally {
       clearAuth();
-      router.replace('/login?reason=logged-out');
-      router.refresh();
     }
-  }, [clearAuth, router]);
+  }, [clearAuth]);
 
   useEffect(() => {
     let mounted = true;
@@ -137,15 +129,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     function handleAuthExpired() {
       clearAuth();
-      router.replace('/login?reason=session-expired');
-      router.refresh();
+      window.location.replace('/login?reason=session-expired');
     }
 
     window.addEventListener('auth:expired', handleAuthExpired);
     return () => {
       window.removeEventListener('auth:expired', handleAuthExpired);
     };
-  }, [clearAuth, router]);
+  }, [clearAuth]);
 
   const value = useMemo<AuthContextType>(
     () => ({
