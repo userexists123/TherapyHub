@@ -43,67 +43,69 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-md items-center px-6">
-      <div className="w-full rounded-2xl border bg-white p-8 shadow-sm">
-        <h1 className="text-2xl font-semibold">Create account</h1>
-        <p className="mt-2 text-sm text-neutral-600">
-          Start with a secure organization-aware account.
-        </p>
+    <div className="min-h-screen flex items-center justify-center bg-[#F6F1E8] px-4">
+      <div className="w-full max-w-md bg-[#FFFDF9] rounded-2xl shadow-lg p-8 space-y-6 border border-[#E5DDD2]">
+        <div className="text-center space-y-2">
+          <h1 className="text-2xl font-semibold text-[#4A4036]">Create account</h1>
+          <p className="text-sm text-[#7B6F63]">
+            Start with a secure organization-aware account.
+          </p>
+        </div>
 
         {error && (
-          <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="bg-[#FBECEC] text-[#9B4B4B] text-sm px-4 py-2 rounded-lg border border-[#E8CFCF]">
             {error}
           </div>
         )}
 
-        <form onSubmit={onSubmit} className="mt-6 space-y-4">
+        <form onSubmit={onSubmit} className="space-y-5">
           <div>
-            <label className="mb-1 block text-sm font-medium">Full name</label>
+            <label className="text-sm text-[#6B5F53]">Full name</label>
             <input
               type="text"
               autoComplete="name"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-md border px-3 py-2 outline-none focus:border-black"
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-sm font-medium">Email</label>
+            <label className="text-sm text-[#6B5F53]">Email</label>
             <input
               type="email"
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-md border px-3 py-2 outline-none focus:border-black"
               required
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-sm font-medium">Password</label>
+            <label className="text-sm text-[#6B5F53]">Password</label>
             <input
               type="password"
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-md border px-3 py-2 outline-none focus:border-black"
               required
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
             />
           </div>
 
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-md bg-black px-4 py-2 text-white disabled:opacity-60"
+            className="w-full rounded-xl bg-[#8B6B55] text-[#FFF8F1] py-2 font-semibold hover:bg-[#7B5E4B] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] transition disabled:opacity-60"
           >
             {submitting ? 'Creating account...' : 'Create account'}
           </button>
         </form>
 
-        <p className="mt-4 text-sm text-neutral-600">
+        <p className="text-sm text-center text-[#7B6F63]">
           Already have an account?{' '}
-          <Link href="/login" className="font-medium text-black underline">
+          <Link href="/login" className="text-[#A89278] hover:underline">
             Sign in
           </Link>
         </p>

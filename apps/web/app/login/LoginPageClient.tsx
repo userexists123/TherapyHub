@@ -12,8 +12,6 @@ function getReasonMessage(reason: string | null) {
       return 'Your session expired. Please sign in again.';
     case 'auth-required':
       return 'Please sign in to continue.';
-    case 'logged-out':
-      return 'You have been logged out.';
     default:
       return null;
   }
