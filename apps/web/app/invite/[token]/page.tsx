@@ -2,12 +2,12 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
-import { fetchCsrfToken, getCsrfToken, resetCsrfToken } from '@/lib/csrf';
+import { resetCsrfToken } from '@/lib/csrf';
 import { useAuth } from '@/context/AuthContext';
 import type { InvitePreview, InvitePreviewResponse } from '@/types/invite';
 import type { AuthResponse } from '@/types/auth';
-import Link from 'next/link';
 
 export default function AcceptInvitePage() {
   const params = useParams<{ token: string }>();
@@ -30,6 +30,8 @@ export default function AcceptInvitePage() {
 
   useEffect(() => {
     async function loadInvite() {
+      setError('');
+
       if (!token) {
         setError('Invite token is missing.');
         setLoadingInvite(false);
@@ -53,7 +55,7 @@ export default function AcceptInvitePage() {
     void loadInvite();
   }, [token]);
 
-  async function handleAccept(e: React.FormEvent) {
+  async function handleAccept(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!token) return;
 
@@ -62,10 +64,6 @@ export default function AcceptInvitePage() {
     setSubmitLoading(true);
 
     try {
-      if (!getCsrfToken()) {
-        await fetchCsrfToken();
-      }
-
       await apiFetch<AuthResponse>('/invites/accept', {
         method: 'POST',
         body: JSON.stringify({
@@ -80,6 +78,7 @@ export default function AcceptInvitePage() {
 
       setSuccessMessage('Invite accepted. Redirecting to dashboard...');
       router.replace('/dashboard');
+      router.refresh();
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError(err.message);
