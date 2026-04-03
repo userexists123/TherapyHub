@@ -1,13 +1,14 @@
-// apps/web/app/register/page.tsx
 'use client';
 
 import { FormEvent, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/lib/api';
 
 export default function RegisterPage() {
   const { register } = useAuth();
+  const router = useRouter();
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -27,6 +28,9 @@ export default function RegisterPage() {
         email,
         password,
       });
+
+      router.replace('/dashboard');
+      router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message || 'Registration failed.');
