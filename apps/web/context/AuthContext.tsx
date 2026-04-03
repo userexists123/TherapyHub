@@ -129,7 +129,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     function handleAuthExpired() {
       clearAuth();
-      window.location.replace('/login?reason=session-expired');
+
+      const currentPath =
+        window.location.pathname + window.location.search + window.location.hash;
+      const next = encodeURIComponent(currentPath);
+
+      window.location.replace(`/login?reason=session-expired&next=${next}`);
     }
 
     window.addEventListener('auth:expired', handleAuthExpired);

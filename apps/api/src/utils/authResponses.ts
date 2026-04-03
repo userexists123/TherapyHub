@@ -1,57 +1,90 @@
 import type { Response } from 'express';
 import type { OrgRole } from '../auth/roles';
 
-export function unauthorized(res: Response, message = 'Authentication required.') {
-  return res.status(401).json({
+type ErrorBody = {
+  ok: false;
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+};
+
+function sendError(
+  res: Response,
+  status: number,
+  code: string,
+  message: string,
+  details?: unknown
+) {
+  const body: ErrorBody = {
     ok: false,
     error: {
-      code: 'UNAUTHORIZED',
+      code,
       message,
+      ...(details !== undefined ? { details } : {}),
     },
-  });
+  };
+
+  return res.status(status).json(body);
+}
+
+export function unauthorized(
+  res: Response,
+  message = 'Authentication required.',
+  code = 'UNAUTHORIZED'
+) {
+  return sendError(res, 401, code, message);
 }
 
 export function forbidden(
   res: Response,
   requiredRoles: readonly OrgRole[] = [],
-  message = 'You do not have permission to access this resource.'
+  message = 'You do not have permission to access this resource.',
+  code = 'FORBIDDEN'
 ) {
-  return res.status(403).json({
-    ok: false,
-    error: {
-      code: 'FORBIDDEN',
-      message,
-      requiredRoles,
-    },
-  });
+  return sendError(res, 403, code, message, requiredRoles.length ? { requiredRoles } : undefined);
 }
 
-export function badRequest(res: Response, message: string) {
-  return res.status(400).json({
-    ok: false,
-    error: {
-      code: 'BAD_REQUEST',
-      message,
-    },
-  });
+export function badRequest(
+  res: Response,
+  message: string,
+  code = 'BAD_REQUEST',
+  details?: unknown
+) {
+  return sendError(res, 400, code, message, details);
 }
 
-export function notFound(res: Response, message = 'Resource not found.') {
-  return res.status(404).json({
-    ok: false,
-    error: {
-      code: 'NOT_FOUND',
-      message,
-    },
-  });
+export function conflict(
+  res: Response,
+  message: string,
+  code = 'CONFLICT',
+  details?: unknown
+) {
+  return sendError(res, 409, code, message, details);
 }
 
-export function internalServerError(res: Response, message = 'Internal server error.') {
-  return res.status(500).json({
-    ok: false,
-    error: {
-      code: 'INTERNAL_SERVER_ERROR',
-      message,
-    },
-  });
+export function gone(
+  res: Response,
+  message: string,
+  code = 'GONE',
+  details?: unknown
+) {
+  return sendError(res, 410, code, message, details);
+}
+
+export function notFound(
+  res: Response,
+  message = 'Resource not found.',
+  code = 'NOT_FOUND'
+) {
+  return sendError(res, 404, code, message);
+}
+
+export function internalServerError(
+  res: Response,
+  message = 'Internal server error.',
+  code = 'INTERNAL_SERVER_ERROR'
+) {
+  return sendError(res, 500, code, message);
 }

@@ -1,60 +1,33 @@
 import type { Request, Response } from 'express';
-import { generateCsrfToken } from '../lib/csrf';
 import {
   acceptInvite,
   createInvite,
   getInvitePreviewByToken,
 } from '../services/orgInvite.service';
-import type { OrgRole } from '../auth/roles';
-
-function setAuthenticatedSession(
-  req: Request,
-  user: {
-    id: string;
-    email: string;
-    isPlatformAdmin: boolean;
-    orgId: string | null;
-    role: OrgRole | null;
-    membershipId: string | null;
-  }
-) {
-  req.session.user = {
-    id: user.id,
-    email: user.email,
-    isPlatformAdmin: user.isPlatformAdmin,
-    orgId: user.orgId,
-    role: user.role,
-    membershipId: user.membershipId,
-  };
-
-  req.session.createdAt = Date.now();
-  req.session.lastSeenAt = Date.now();
-  req.session.csrfToken = generateCsrfToken();
-  req.session.csrfIssuedAt = Date.now();
-}
+import {
+  badRequest,
+  conflict,
+  gone,
+  internalServerError,
+  notFound,
+  unauthorized,
+} from '../utils/authResponses';
+import { getSessionResponse, setAuthenticatedSession } from '../utils/sessionAuth';
 
 export async function createOrgInviteHandler(req: Request, res: Response) {
   const { email, role } = req.body ?? {};
   const sessionUser = req.session.user;
 
   if (!sessionUser?.id || !sessionUser.orgId) {
-    return res.status(401).json({
-      ok: false,
-      error: {
-        code: 'UNAUTHORIZED',
-        message: 'Unauthorized.',
-      },
-    });
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
   }
 
   if (!email || !role) {
-    return res.status(400).json({
-      ok: false,
-      error: {
-        code: 'BAD_REQUEST',
-        message: 'Email and role are required.',
-      },
-    });
+    return badRequest(
+      res,
+      'Email and role are required.',
+      'VALIDATION_ERROR'
+    );
   }
 
   try {
@@ -82,42 +55,22 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
     console.error('CREATE INVITE ERROR:', err);
 
     if (err instanceof Error && err.message === 'INVALID_ROLE') {
-      return res.status(400).json({
-        ok: false,
-        error: {
-          code: 'INVALID_ROLE',
-          message: 'Invalid invite role.',
-        },
-      });
+      return badRequest(res, 'Invalid invite role.', 'INVALID_ROLE');
     }
 
     if (err instanceof Error && err.message === 'INVITE_ALREADY_EXISTS') {
-      return res.status(409).json({
-        ok: false,
-        error: {
-          code: 'INVITE_ALREADY_EXISTS',
-          message: 'An active invite already exists for this email in this organization.',
-        },
-      });
+      return conflict(
+        res,
+        'An active invite already exists for this email in this organization.',
+        'INVITE_ALREADY_EXISTS'
+      );
     }
 
     if (err instanceof Error && err.message === 'ORG_NOT_FOUND') {
-      return res.status(404).json({
-        ok: false,
-        error: {
-          code: 'ORG_NOT_FOUND',
-          message: 'Organization not found.',
-        },
-      });
+      return notFound(res, 'Organization not found.', 'ORG_NOT_FOUND');
     }
 
-    return res.status(500).json({
-      ok: false,
-      error: {
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'Internal server error.',
-      },
-    });
+    return internalServerError(res);
   }
 }
 
@@ -125,13 +78,7 @@ export async function getInvitePreviewHandler(req: Request, res: Response) {
   const token = req.params.token;
 
   if (!token) {
-    return res.status(400).json({
-      ok: false,
-      error: {
-        code: 'BAD_REQUEST',
-        message: 'Invite token is required.',
-      },
-    });
+    return badRequest(res, 'Invite token is required.', 'VALIDATION_ERROR');
   }
 
   try {
@@ -143,14 +90,7 @@ export async function getInvitePreviewHandler(req: Request, res: Response) {
     });
   } catch (err) {
     console.error('GET INVITE PREVIEW ERROR:', err);
-
-    return res.status(500).json({
-      ok: false,
-      error: {
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'Internal server error.',
-      },
-    });
+    return internalServerError(res);
   }
 }
 
@@ -158,13 +98,11 @@ export async function acceptInviteHandler(req: Request, res: Response) {
   const { token, password, fullName } = req.body ?? {};
 
   if (!token || !password) {
-    return res.status(400).json({
-      ok: false,
-      error: {
-        code: 'BAD_REQUEST',
-        message: 'Token and password are required.',
-      },
-    });
+    return badRequest(
+      res,
+      'Token and password are required.',
+      'VALIDATION_ERROR'
+    );
   }
 
   try {
@@ -176,93 +114,50 @@ export async function acceptInviteHandler(req: Request, res: Response) {
 
     req.session.regenerate((err) => {
       if (err) {
-        return res.status(500).json({
-          ok: false,
-          error: {
-            code: 'SESSION_ERROR',
-            message: 'Failed to initialize session.',
-          },
-        });
+        return internalServerError(
+          res,
+          'Failed to initialize session.',
+          'SESSION_ERROR'
+        );
       }
 
       setAuthenticatedSession(req, user);
 
       return res.status(201).json({
         ok: true,
-        user: {
-          id: req.session.user!.id,
-          email: req.session.user!.email,
-          isPlatformAdmin: req.session.user!.isPlatformAdmin,
-        },
-        orgContext: {
-          orgId: req.session.user!.orgId,
-          role: req.session.user!.role,
-          membershipId: req.session.user!.membershipId,
-        },
+        ...getSessionResponse(req),
       });
     });
   } catch (err) {
     console.error('ACCEPT INVITE ERROR:', err);
 
     if (err instanceof Error && err.message === 'INVITE_INVALID') {
-      return res.status(404).json({
-        ok: false,
-        error: {
-          code: 'INVITE_INVALID',
-          message: 'Invite is invalid.',
-        },
-      });
+      return notFound(res, 'Invite is invalid.', 'INVITE_INVALID');
     }
 
     if (err instanceof Error && err.message === 'INVITE_USED') {
-      return res.status(409).json({
-        ok: false,
-        error: {
-          code: 'INVITE_USED',
-          message: 'Invite has already been used.',
-        },
-      });
+      return conflict(res, 'Invite has already been used.', 'INVITE_ALREADY_USED');
     }
 
     if (err instanceof Error && err.message === 'INVITE_REVOKED') {
-      return res.status(409).json({
-        ok: false,
-        error: {
-          code: 'INVITE_REVOKED',
-          message: 'Invite has been revoked.',
-        },
-      });
+      return conflict(res, 'Invite has been revoked.', 'INVITE_REVOKED');
     }
 
     if (err instanceof Error && err.message === 'INVITE_EXPIRED') {
-      return res.status(410).json({
-        ok: false,
-        error: {
-          code: 'INVITE_EXPIRED',
-          message: 'Invite has expired.',
-        },
-      });
+      return gone(res, 'Invite has expired.', 'INVITE_EXPIRED');
     }
 
     if (
       err instanceof Error &&
       err.message === 'INVITE_EMAIL_ALREADY_REGISTERED'
     ) {
-      return res.status(409).json({
-        ok: false,
-        error: {
-          code: 'INVITE_EMAIL_ALREADY_REGISTERED',
-          message: 'An account with this invite email already exists. Please log in instead.',
-        },
-      });
+      return conflict(
+        res,
+        'An account with this invite email already exists. Please log in instead.',
+        'INVITE_EMAIL_ALREADY_REGISTERED'
+      );
     }
 
-    return res.status(500).json({
-      ok: false,
-      error: {
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'Internal server error.',
-      },
-    });
+    return internalServerError(res);
   }
 }

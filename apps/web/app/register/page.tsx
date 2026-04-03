@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-messages';
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -19,6 +20,9 @@ export default function RegisterPage() {
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
+    if (submitting) return;
+
     setSubmitting(true);
     setError(null);
 
@@ -33,7 +37,9 @@ export default function RegisterPage() {
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message || 'Registration failed.');
+        setError(getErrorMessage(err.code, err.message || 'Registration failed.'));
+      } else if (err instanceof Error) {
+        setError(err.message);
       } else {
         setError('Something went wrong. Please try again.');
       }

@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, ApiError } from '@/lib/api';
 import { resetCsrfToken } from '@/lib/csrf';
 import { useAuth } from '@/context/AuthContext';
+import { getErrorMessage } from '@/lib/error-messages';
 import type { InvitePreview, InvitePreviewResponse } from '@/types/invite';
 import type { AuthResponse } from '@/types/auth';
 
@@ -42,7 +43,9 @@ export default function AcceptInvitePage() {
         const data = await apiFetch<InvitePreviewResponse>(`/invites/${token}`);
         setInvite(data.invite);
       } catch (err: unknown) {
-        if (err instanceof Error) {
+        if (err instanceof ApiError) {
+          setError(getErrorMessage(err.code, err.message || 'Failed to load invite.'));
+        } else if (err instanceof Error) {
           setError(err.message);
         } else {
           setError('Failed to load invite.');
@@ -57,7 +60,7 @@ export default function AcceptInvitePage() {
 
   async function handleAccept(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!token) return;
+    if (!token || submitLoading) return;
 
     setError('');
     setSuccessMessage('');
@@ -80,7 +83,9 @@ export default function AcceptInvitePage() {
       router.replace('/dashboard');
       router.refresh();
     } catch (err: unknown) {
-      if (err instanceof Error) {
+      if (err instanceof ApiError) {
+        setError(getErrorMessage(err.code, err.message || 'Failed to accept invite.'));
+      } else if (err instanceof Error) {
         setError(err.message);
       } else {
         setError('Failed to accept invite.');

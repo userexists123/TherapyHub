@@ -1,16 +1,21 @@
-import { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import { forbidden, unauthorized } from '../utils/authResponses';
 
 export function requirePlatformAdmin(req: Request, res: Response, next: NextFunction) {
   const user = req.session.user;
 
-  if (!user) {
-    return unauthorized(res);
+  if (!user?.id) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
   }
 
   if (!user.isPlatformAdmin) {
-    return forbidden(res, []);
+    return forbidden(
+      res,
+      [],
+      'You do not have permission to access this resource.',
+      'FORBIDDEN'
+    );
   }
 
-  next();
+  return next();
 }
