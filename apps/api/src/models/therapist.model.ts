@@ -26,8 +26,50 @@ export interface TherapistProfilePatch {
   isActive?: boolean;
 }
 
+type TherapistRow = Omit<Therapist, 'specialties' | 'languages'> & {
+  specialties: string[] | string | null;
+  languages: string[] | string | null;
+};
+
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
+}
+
+function toTherapistRow(therapist: Therapist): TherapistRow {
+  return {
+    ...therapist,
+    specialties: JSON.stringify(therapist.specialties),
+    languages: JSON.stringify(therapist.languages),
+  };
+}
+
+function toTherapistPatchRow(patch: TherapistProfilePatch) {
+  return {
+    ...patch,
+    ...(patch.specialties ? { specialties: JSON.stringify(patch.specialties) } : {}),
+    ...(patch.languages ? { languages: JSON.stringify(patch.languages) } : {}),
+  };
+}
+
+function parseJsonStringArray(value: TherapistRow['specialties']): string[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  }
+
+  return [];
+}
+
+function toTherapist(row: TherapistRow): Therapist {
+  return {
+    ...row,
+    specialties: parseJsonStringArray(row.specialties),
+    languages: parseJsonStringArray(row.languages),
+  };
 }
 
 export async function createTherapist(
@@ -35,7 +77,7 @@ export async function createTherapist(
   trx?: Knex.Transaction
 ): Promise<Therapist> {
   const db = getExecutor(trx);
-  await db<Therapist>('Therapist').insert(therapist);
+  await db<TherapistRow>('Therapist').insert(toTherapistRow(therapist));
   return therapist;
 }
 
@@ -45,12 +87,12 @@ export async function getTherapistById(
   trx?: Knex.Transaction
 ): Promise<Therapist | null> {
   const db = getExecutor(trx);
-
-  return (
-    (await scopedToOrg<Therapist>(db, 'Therapist', orgId)
+  const row =
+    (await scopedToOrg<TherapistRow>(db, 'Therapist', orgId)
       .andWhere({ id: therapistId })
-      .first()) ?? null
-  );
+      .first()) ?? null;
+
+  return row ? toTherapist(row) : null;
 }
 
 export async function getTherapistByMembershipId(
@@ -59,12 +101,12 @@ export async function getTherapistByMembershipId(
   trx?: Knex.Transaction
 ): Promise<Therapist | null> {
   const db = getExecutor(trx);
-
-  return (
-    (await scopedToOrg<Therapist>(db, 'Therapist', orgId)
+  const row =
+    (await scopedToOrg<TherapistRow>(db, 'Therapist', orgId)
       .andWhere({ membershipId })
-      .first()) ?? null
-  );
+      .first()) ?? null;
+
+  return row ? toTherapist(row) : null;
 }
 
 export async function listTherapistsByOrg(
@@ -72,8 +114,9 @@ export async function listTherapistsByOrg(
   trx?: Knex.Transaction
 ): Promise<Therapist[]> {
   const db = getExecutor(trx);
+  const rows = await scopedToOrg<TherapistRow>(db, 'Therapist', orgId).orderBy('fullName', 'asc');
 
-  return scopedToOrg<Therapist>(db, 'Therapist', orgId).orderBy('fullName', 'asc');
+  return rows.map(toTherapist);
 }
 
 export async function updateTherapist(
@@ -84,10 +127,10 @@ export async function updateTherapist(
 ): Promise<Therapist | null> {
   const db = getExecutor(trx);
 
-  await scopedToOrg<Therapist>(db, 'Therapist', orgId)
+  await scopedToOrg<TherapistRow>(db, 'Therapist', orgId)
     .andWhere({ id: therapistId })
     .update({
-      ...patch,
+      ...toTherapistPatchRow(patch),
       updatedAt: new Date(),
     });
 
