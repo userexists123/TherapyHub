@@ -4,6 +4,7 @@ import { getActiveOrgContext } from '../utils/orgContext';
 import {
   badRequest,
   conflict,
+  forbidden,
   internalServerError,
   notFound,
 } from '../utils/authResponses';
@@ -236,6 +237,34 @@ function toValidationResponse(res: Response, error: Error) {
   }
 }
 
+function logDetailedError(label: string, err: unknown) {
+  if (err && typeof err === 'object') {
+    const error = err as {
+      message?: string;
+      code?: string;
+      detail?: string;
+      constraint?: string;
+      table?: string;
+      column?: string;
+      routine?: string;
+    };
+
+    console.error(label, {
+      message: error.message,
+      code: error.code,
+      detail: error.detail,
+      constraint: error.constraint,
+      table: error.table,
+      column: error.column,
+      routine: error.routine,
+      raw: err,
+    });
+    return;
+  }
+
+  console.error(label, err);
+}
+
 export async function getCurrentTherapistProfileHandler(req: Request, res: Response) {
   try {
     const ctx = getActiveOrgContext(req);
@@ -255,7 +284,16 @@ export async function getCurrentTherapistProfileHandler(req: Request, res: Respo
       therapist,
     });
   } catch (err) {
-    console.error('GET CURRENT THERAPIST PROFILE ERROR:', err);
+    if (err instanceof Error && err.message === 'ACTIVE_ORG_CONTEXT_REQUIRED') {
+      return forbidden(
+        res,
+        [],
+        'No active organization context.',
+        'ORG_CONTEXT_REQUIRED'
+      );
+    }
+
+    logDetailedError('GET CURRENT THERAPIST PROFILE ERROR:', err);
     return internalServerError(res);
   }
 }
@@ -282,6 +320,15 @@ export async function createCurrentTherapistProfileHandler(req: Request, res: Re
         return validationResponse;
       }
 
+      if (err.message === 'ACTIVE_ORG_CONTEXT_REQUIRED') {
+        return forbidden(
+          res,
+          [],
+          'No active organization context.',
+          'ORG_CONTEXT_REQUIRED'
+        );
+      }
+
       if (err.message === 'THERAPIST_PROFILE_ALREADY_EXISTS') {
         return conflict(
           res,
@@ -291,7 +338,7 @@ export async function createCurrentTherapistProfileHandler(req: Request, res: Re
       }
     }
 
-    console.error('CREATE CURRENT THERAPIST PROFILE ERROR:', err);
+    logDetailedError('CREATE CURRENT THERAPIST PROFILE ERROR:', err);
     return internalServerError(res);
   }
 }
@@ -318,6 +365,15 @@ export async function updateCurrentTherapistProfileHandler(req: Request, res: Re
         return validationResponse;
       }
 
+      if (err.message === 'ACTIVE_ORG_CONTEXT_REQUIRED') {
+        return forbidden(
+          res,
+          [],
+          'No active organization context.',
+          'ORG_CONTEXT_REQUIRED'
+        );
+      }
+
       if (err.message === 'THERAPIST_PROFILE_NOT_FOUND') {
         return notFound(
           res,
@@ -327,7 +383,7 @@ export async function updateCurrentTherapistProfileHandler(req: Request, res: Re
       }
     }
 
-    console.error('UPDATE CURRENT THERAPIST PROFILE ERROR:', err);
+    logDetailedError('UPDATE CURRENT THERAPIST PROFILE ERROR:', err);
     return internalServerError(res);
   }
 }
