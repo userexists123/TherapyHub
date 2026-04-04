@@ -32,6 +32,12 @@ function ProtectedNav() {
               Dashboard
             </Link>
 
+            {role === 'Therapist' && (
+              <Link href="/therapist/profile" className="hover:text-[#4A4036]">
+                My Profile
+              </Link>
+            )}
+
             {role === 'OrgAdmin' && (
               <>
                 <Link href="/invites" className="hover:text-[#4A4036]">
@@ -54,7 +60,7 @@ function ProtectedNav() {
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] hover:bg-[#F6F1E8] transition"
+            className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8]"
           >
             Logout
           </button>

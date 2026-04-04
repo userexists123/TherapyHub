@@ -1,0 +1,333 @@
+import type { Request, Response } from 'express';
+import { isSessionMode, type SessionMode } from '../types/booking';
+import { getActiveOrgContext } from '../utils/orgContext';
+import {
+  badRequest,
+  conflict,
+  internalServerError,
+  notFound,
+} from '../utils/authResponses';
+import {
+  createCurrentTherapistProfile,
+  getCurrentTherapistProfile,
+  updateCurrentTherapistProfile,
+  type TherapistProfileInput,
+} from '../services/therapist.service';
+import type { TherapistProfilePatch } from '../models/therapist.model';
+
+const FULL_NAME_MAX = 150;
+const BIO_MAX = 2000;
+const LIST_ITEM_MAX = 60;
+const LIST_MAX_ITEMS = 20;
+
+function normalizeText(value: string) {
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+function validateFullName(value: unknown, required: boolean) {
+  if (value == null) {
+    if (required) {
+      throw new Error('FULL_NAME_REQUIRED');
+    }
+    return undefined;
+  }
+
+  if (typeof value !== 'string') {
+    throw new Error('FULL_NAME_INVALID');
+  }
+
+  const normalized = normalizeText(value);
+
+  if (!normalized) {
+    throw new Error(required ? 'FULL_NAME_REQUIRED' : 'FULL_NAME_INVALID');
+  }
+
+  if (normalized.length > FULL_NAME_MAX) {
+    throw new Error('FULL_NAME_TOO_LONG');
+  }
+
+  return normalized;
+}
+
+function validateBio(value: unknown, required: boolean) {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (value === null) {
+    return null;
+  }
+
+  if (typeof value !== 'string') {
+    throw new Error('BIO_INVALID');
+  }
+
+  const normalized = value.trim();
+
+  if (!normalized) {
+    return required ? null : null;
+  }
+
+  if (normalized.length > BIO_MAX) {
+    throw new Error('BIO_TOO_LONG');
+  }
+
+  return normalized;
+}
+
+function validateStringArray(value: unknown, fieldLabel: string) {
+  if (!Array.isArray(value)) {
+    throw new Error(`${fieldLabel}_INVALID`);
+  }
+
+  const normalized = value
+    .map((item) => {
+      if (typeof item !== 'string') {
+        throw new Error(`${fieldLabel}_INVALID`);
+      }
+
+      return normalizeText(item);
+    })
+    .filter(Boolean);
+
+  if (normalized.length > LIST_MAX_ITEMS) {
+    throw new Error(`${fieldLabel}_TOO_MANY`);
+  }
+
+  for (const item of normalized) {
+    if (item.length > LIST_ITEM_MAX) {
+      throw new Error(`${fieldLabel}_ITEM_TOO_LONG`);
+    }
+  }
+
+  return Array.from(new Set(normalized));
+}
+
+function validateSessionModeValue(value: unknown, required: boolean) {
+  if (value == null) {
+    if (required) {
+      throw new Error('SESSION_MODE_REQUIRED');
+    }
+    return undefined;
+  }
+
+  if (!isSessionMode(value)) {
+    throw new Error('SESSION_MODE_INVALID');
+  }
+
+  return value as SessionMode;
+}
+
+function parseCreateInput(body: unknown): TherapistProfileInput {
+  const payload = (body ?? {}) as Record<string, unknown>;
+
+  return {
+    fullName: validateFullName(payload.fullName, true)!,
+    bio: validateBio(payload.bio, true) ?? null,
+    specialties: validateStringArray(payload.specialties ?? [], 'SPECIALTIES'),
+    languages: validateStringArray(payload.languages ?? [], 'LANGUAGES'),
+    sessionMode: validateSessionModeValue(payload.sessionMode, true)!,
+  };
+}
+
+function parseUpdateInput(body: unknown): TherapistProfilePatch {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const patch: TherapistProfilePatch = {};
+
+  if ('fullName' in payload) {
+    patch.fullName = validateFullName(payload.fullName, false);
+  }
+
+  if ('bio' in payload) {
+    patch.bio = validateBio(payload.bio, false) ?? null;
+  }
+
+  if ('specialties' in payload) {
+    patch.specialties = validateStringArray(payload.specialties, 'SPECIALTIES');
+  }
+
+  if ('languages' in payload) {
+    patch.languages = validateStringArray(payload.languages, 'LANGUAGES');
+  }
+
+  if ('sessionMode' in payload) {
+    patch.sessionMode = validateSessionModeValue(payload.sessionMode, false);
+  }
+
+  if (Object.keys(patch).length === 0) {
+    throw new Error('EMPTY_PATCH');
+  }
+
+  return patch;
+}
+
+function toValidationResponse(res: Response, error: Error) {
+  switch (error.message) {
+    case 'FULL_NAME_REQUIRED':
+      return badRequest(res, 'Full name is required.', 'VALIDATION_ERROR');
+    case 'FULL_NAME_INVALID':
+      return badRequest(res, 'Full name must be a non-empty string.', 'VALIDATION_ERROR');
+    case 'FULL_NAME_TOO_LONG':
+      return badRequest(
+        res,
+        `Full name must be ${FULL_NAME_MAX} characters or fewer.`,
+        'VALIDATION_ERROR'
+      );
+    case 'BIO_INVALID':
+      return badRequest(res, 'Bio must be a string or null.', 'VALIDATION_ERROR');
+    case 'BIO_TOO_LONG':
+      return badRequest(
+        res,
+        `Bio must be ${BIO_MAX} characters or fewer.`,
+        'VALIDATION_ERROR'
+      );
+    case 'SPECIALTIES_INVALID':
+      return badRequest(
+        res,
+        'Specialties must be an array of strings.',
+        'VALIDATION_ERROR'
+      );
+    case 'SPECIALTIES_TOO_MANY':
+      return badRequest(
+        res,
+        `Specialties can contain at most ${LIST_MAX_ITEMS} items.`,
+        'VALIDATION_ERROR'
+      );
+    case 'SPECIALTIES_ITEM_TOO_LONG':
+      return badRequest(
+        res,
+        `Each specialty must be ${LIST_ITEM_MAX} characters or fewer.`,
+        'VALIDATION_ERROR'
+      );
+    case 'LANGUAGES_INVALID':
+      return badRequest(
+        res,
+        'Languages must be an array of strings.',
+        'VALIDATION_ERROR'
+      );
+    case 'LANGUAGES_TOO_MANY':
+      return badRequest(
+        res,
+        `Languages can contain at most ${LIST_MAX_ITEMS} items.`,
+        'VALIDATION_ERROR'
+      );
+    case 'LANGUAGES_ITEM_TOO_LONG':
+      return badRequest(
+        res,
+        `Each language must be ${LIST_ITEM_MAX} characters or fewer.`,
+        'VALIDATION_ERROR'
+      );
+    case 'SESSION_MODE_REQUIRED':
+      return badRequest(res, 'Session mode is required.', 'VALIDATION_ERROR');
+    case 'SESSION_MODE_INVALID':
+      return badRequest(
+        res,
+        'Session mode must be one of in_person, virtual, or hybrid.',
+        'VALIDATION_ERROR'
+      );
+    case 'EMPTY_PATCH':
+      return badRequest(
+        res,
+        'At least one therapist profile field must be provided.',
+        'VALIDATION_ERROR'
+      );
+    default:
+      return null;
+  }
+}
+
+export async function getCurrentTherapistProfileHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+
+    const therapist = await getCurrentTherapistProfile(ctx.orgId, ctx.membershipId);
+
+    if (!therapist) {
+      return notFound(
+        res,
+        'Therapist profile not found for this account.',
+        'THERAPIST_PROFILE_NOT_FOUND'
+      );
+    }
+
+    return res.json({
+      ok: true,
+      therapist,
+    });
+  } catch (err) {
+    console.error('GET CURRENT THERAPIST PROFILE ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function createCurrentTherapistProfileHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const input = parseCreateInput(req.body);
+
+    const therapist = await createCurrentTherapistProfile(
+      ctx.orgId,
+      ctx.membershipId,
+      input
+    );
+
+    return res.status(201).json({
+      ok: true,
+      therapist,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const validationResponse = toValidationResponse(res, err);
+      if (validationResponse) {
+        return validationResponse;
+      }
+
+      if (err.message === 'THERAPIST_PROFILE_ALREADY_EXISTS') {
+        return conflict(
+          res,
+          'A therapist profile already exists for this account.',
+          'THERAPIST_PROFILE_ALREADY_EXISTS'
+        );
+      }
+    }
+
+    console.error('CREATE CURRENT THERAPIST PROFILE ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function updateCurrentTherapistProfileHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const patch = parseUpdateInput(req.body);
+
+    const therapist = await updateCurrentTherapistProfile(
+      ctx.orgId,
+      ctx.membershipId,
+      patch
+    );
+
+    return res.json({
+      ok: true,
+      therapist,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const validationResponse = toValidationResponse(res, err);
+      if (validationResponse) {
+        return validationResponse;
+      }
+
+      if (err.message === 'THERAPIST_PROFILE_NOT_FOUND') {
+        return notFound(
+          res,
+          'Therapist profile not found for this account.',
+          'THERAPIST_PROFILE_NOT_FOUND'
+        );
+      }
+    }
+
+    console.error('UPDATE CURRENT THERAPIST PROFILE ERROR:', err);
+    return internalServerError(res);
+  }
+}

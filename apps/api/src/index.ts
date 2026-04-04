@@ -11,6 +11,7 @@ import { requireCsrf } from './middleware/csrf';
 import { authRouter } from './routes/auth.routes';
 import { inviteRouter } from './routes/invite.routes';
 import { orgRouter } from './routes/org.routes';
+import { therapistRouter } from './routes/therapist.routes';
 import { connectRedis, redisClient } from './lib/redis';
 import { authFloodLimiter } from './middleware/authRateLimits';
 import { sessionExpiry } from './middleware/sessionExpiry';
@@ -89,6 +90,7 @@ async function start() {
     app.use('/auth', authRouter);
     app.use('/org', orgRouter);
     app.use('/invites', inviteRouter);
+    app.use('/therapists', therapistRouter);
 
     app.listen(port, '0.0.0.0', () => {
       console.log(`✅ API server listening on port ${port}`);

@@ -24,6 +24,10 @@ export function getErrorMessage(code?: string, fallback = 'Something went wrong.
       return 'This invite has been revoked.';
     case 'INVITE_EMAIL_ALREADY_REGISTERED':
       return 'An account with this invite email already exists. Please log in instead.';
+    case 'THERAPIST_PROFILE_NOT_FOUND':
+      return 'No therapist profile exists yet for this account.';
+    case 'THERAPIST_PROFILE_ALREADY_EXISTS':
+      return 'A therapist profile already exists for this account.';
     case 'VALIDATION_ERROR':
       return fallback;
     default:
