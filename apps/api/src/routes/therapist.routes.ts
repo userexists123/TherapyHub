@@ -7,6 +7,12 @@ import {
   getCurrentTherapistProfileHandler,
   updateCurrentTherapistProfileHandler,
 } from '../controllers/therapist.controller';
+import {
+  createCurrentTherapistAvailabilityHandler,
+  deleteCurrentTherapistAvailabilityHandler,
+  listCurrentTherapistAvailabilityHandler,
+  updateCurrentTherapistAvailabilityHandler,
+} from '../controllers/availability.controller';
 
 export const therapistRouter = Router();
 
@@ -32,4 +38,36 @@ therapistRouter.patch(
   requireOrg,
   requireRole('Therapist'),
   updateCurrentTherapistProfileHandler
+);
+
+therapistRouter.get(
+  '/me/availability',
+  requireAuth,
+  requireOrg,
+  requireRole('Therapist'),
+  listCurrentTherapistAvailabilityHandler
+);
+
+therapistRouter.post(
+  '/me/availability',
+  requireAuth,
+  requireOrg,
+  requireRole('Therapist'),
+  createCurrentTherapistAvailabilityHandler
+);
+
+therapistRouter.patch(
+  '/me/availability/:slotId',
+  requireAuth,
+  requireOrg,
+  requireRole('Therapist'),
+  updateCurrentTherapistAvailabilityHandler
+);
+
+therapistRouter.delete(
+  '/me/availability/:slotId',
+  requireAuth,
+  requireOrg,
+  requireRole('Therapist'),
+  deleteCurrentTherapistAvailabilityHandler
 );

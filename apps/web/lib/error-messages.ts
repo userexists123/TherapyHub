@@ -28,6 +28,10 @@ export function getErrorMessage(code?: string, fallback = 'Something went wrong.
       return 'No therapist profile exists yet for this account.';
     case 'THERAPIST_PROFILE_ALREADY_EXISTS':
       return 'A therapist profile already exists for this account.';
+    case 'AVAILABILITY_SLOT_NOT_FOUND':
+      return 'That availability slot could not be found.';
+    case 'AVAILABILITY_SLOT_OVERLAP':
+      return 'This time range overlaps an existing availability slot.';
     case 'VALIDATION_ERROR':
       return fallback;
     default:
