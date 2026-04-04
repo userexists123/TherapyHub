@@ -72,6 +72,27 @@ export async function listAvailabilitySlotsForTherapist(
   return query.orderBy('startsAt', 'asc');
 }
 
+export async function findOverlappingAvailabilitySlot(
+  orgId: string,
+  therapistId: string,
+  startsAt: Date,
+  endsAt: Date,
+  excludeSlotId?: string,
+  trx?: Knex.Transaction
+): Promise<AvailabilitySlot | null> {
+  const db = getExecutor(trx);
+  const query = scopedToOrg<AvailabilitySlot>(db, 'AvailabilitySlot', orgId)
+    .andWhere({ therapistId })
+    .andWhere('startsAt', '<', endsAt)
+    .andWhere('endsAt', '>', startsAt);
+
+  if (excludeSlotId) {
+    query.andWhereNot({ id: excludeSlotId });
+  }
+
+  return (await query.first()) ?? null;
+}
+
 export async function updateAvailabilitySlot(
   orgId: string,
   slotId: string,

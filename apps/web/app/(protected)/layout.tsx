@@ -33,9 +33,14 @@ function ProtectedNav() {
             </Link>
 
             {role === 'Therapist' && (
-              <Link href="/therapist/profile" className="hover:text-[#4A4036]">
-                My Profile
-              </Link>
+              <>
+                <Link href="/therapist/profile" className="hover:text-[#4A4036]">
+                  My Profile
+                </Link>
+                <Link href="/therapist/availability" className="hover:text-[#4A4036]">
+                  Availability
+                </Link>
+              </>
             )}
 
             {role === 'OrgAdmin' && (
