@@ -24,6 +24,27 @@ function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
 
+function applyAvailabilityRangeOverlap(
+  query: Knex.QueryBuilder,
+  range: {
+    startsAt?: Date;
+    endsAt?: Date;
+  }
+) {
+  if (range.startsAt && range.endsAt) {
+    query.andWhere('startsAt', '<', range.endsAt).andWhere('endsAt', '>', range.startsAt);
+    return;
+  }
+
+  if (range.startsAt) {
+    query.andWhere('endsAt', '>', range.startsAt);
+  }
+
+  if (range.endsAt) {
+    query.andWhere('startsAt', '<', range.endsAt);
+  }
+}
+
 export async function createAvailabilitySlot(
   slot: AvailabilitySlot,
   trx?: Knex.Transaction
@@ -61,13 +82,7 @@ export async function listAvailabilitySlotsForTherapist(
     therapistId,
   });
 
-  if (range.startsAt) {
-    query.andWhere('startsAt', '>=', range.startsAt);
-  }
-
-  if (range.endsAt) {
-    query.andWhere('startsAt', '<', range.endsAt);
-  }
+  applyAvailabilityRangeOverlap(query, range);
 
   return query.orderBy('startsAt', 'asc');
 }
@@ -91,13 +106,7 @@ export async function listAvailabilitySlotsForTherapists(
     therapistIds
   );
 
-  if (range.startsAt) {
-    query.andWhere('startsAt', '>=', range.startsAt);
-  }
-
-  if (range.endsAt) {
-    query.andWhere('startsAt', '<', range.endsAt);
-  }
+  applyAvailabilityRangeOverlap(query, range);
 
   return query.orderBy('startsAt', 'asc');
 }
