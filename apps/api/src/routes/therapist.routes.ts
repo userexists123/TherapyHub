@@ -5,6 +5,7 @@ import { requireRole } from '../middleware/rbac';
 import {
   createCurrentTherapistProfileHandler,
   getCurrentTherapistProfileHandler,
+  listDiscoverableTherapistsHandler,
   updateCurrentTherapistProfileHandler,
 } from '../controllers/therapist.controller';
 import {
@@ -15,6 +16,8 @@ import {
 } from '../controllers/availability.controller';
 
 export const therapistRouter = Router();
+
+therapistRouter.get('/', requireAuth, requireOrg, listDiscoverableTherapistsHandler);
 
 therapistRouter.get(
   '/me',
