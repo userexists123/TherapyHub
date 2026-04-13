@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import {
   createTherapist,
   getTherapistByMembershipId,
+  listTherapistsByOrg,
   updateTherapist,
   type Therapist,
   type TherapistProfilePatch,
@@ -12,6 +13,7 @@ import {
   findOverlappingAvailabilitySlot,
   getAvailabilitySlotById,
   listAvailabilitySlotsForTherapist,
+  listAvailabilitySlotsForTherapists,
   updateAvailabilitySlot,
   type AvailabilitySlot,
 } from '../models/availabilitySlot.model';
@@ -35,6 +37,20 @@ export type AvailabilitySlotRangeInput = {
   startsAt?: Date;
   endsAt?: Date;
 };
+
+export type TherapistDiscoveryFilters = {
+  specialty?: string;
+  startsAt?: Date;
+  endsAt?: Date;
+};
+
+export type DiscoverableTherapist = Therapist & {
+  matchingAvailabilitySlots: AvailabilitySlot[];
+};
+
+function normalizeSearchValue(value: string) {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
 
 export async function getCurrentTherapistProfile(
   orgId: string,
@@ -197,4 +213,54 @@ export async function deleteCurrentTherapistAvailabilitySlot(
   if (!deletedCount) {
     throw new Error('AVAILABILITY_SLOT_NOT_FOUND');
   }
+}
+
+export async function discoverTherapists(
+  orgId: string,
+  filters: TherapistDiscoveryFilters = {}
+): Promise<DiscoverableTherapist[]> {
+  let therapists = await listTherapistsByOrg(orgId);
+  therapists = therapists.filter((therapist) => therapist.isActive);
+
+  if (filters.specialty) {
+    const normalizedSpecialty = normalizeSearchValue(filters.specialty);
+
+    therapists = therapists.filter((therapist) =>
+      therapist.specialties.some(
+        (specialty) => normalizeSearchValue(specialty) === normalizedSpecialty
+      )
+    );
+  }
+
+  if (!filters.startsAt || !filters.endsAt) {
+    return therapists.map((therapist) => ({
+      ...therapist,
+      matchingAvailabilitySlots: [],
+    }));
+  }
+
+  const therapistIds = therapists.map((therapist) => therapist.id);
+  const slots = await listAvailabilitySlotsForTherapists(orgId, therapistIds, {
+    startsAt: filters.startsAt,
+    endsAt: filters.endsAt,
+  });
+
+  const slotsByTherapistId = new Map<string, AvailabilitySlot[]>();
+
+  for (const slot of slots) {
+    const existing = slotsByTherapistId.get(slot.therapistId);
+
+    if (existing) {
+      existing.push(slot);
+    } else {
+      slotsByTherapistId.set(slot.therapistId, [slot]);
+    }
+  }
+
+  return therapists
+    .filter((therapist) => slotsByTherapistId.has(therapist.id))
+    .map((therapist) => ({
+      ...therapist,
+      matchingAvailabilitySlots: slotsByTherapistId.get(therapist.id) ?? [],
+    }));
 }

@@ -10,8 +10,10 @@ import {
 } from '../utils/authResponses';
 import {
   createCurrentTherapistProfile,
+  discoverTherapists,
   getCurrentTherapistProfile,
   updateCurrentTherapistProfile,
+  type TherapistDiscoveryFilters,
   type TherapistProfileInput,
 } from '../services/therapist.service';
 import type { TherapistProfilePatch } from '../models/therapist.model';
@@ -20,6 +22,7 @@ const FULL_NAME_MAX = 150;
 const BIO_MAX = 2000;
 const LIST_ITEM_MAX = 60;
 const LIST_MAX_ITEMS = 20;
+const SPECIALTY_QUERY_MAX = 60;
 
 function normalizeText(value: string) {
   return value.trim().replace(/\s+/g, ' ');
@@ -162,6 +165,52 @@ function parseUpdateInput(body: unknown): TherapistProfilePatch {
   return patch;
 }
 
+function parseDayStart(value: string) {
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error('DISCOVERY_DATE_INVALID');
+  }
+
+  return parsed;
+}
+
+function parseDiscoveryFilters(query: Request['query']): TherapistDiscoveryFilters {
+  const specialtyRaw = query.specialty;
+  const dateRaw = query.date;
+
+  if (Array.isArray(specialtyRaw) || Array.isArray(dateRaw)) {
+    throw new Error('DISCOVERY_FILTER_INVALID');
+  }
+
+  const filters: TherapistDiscoveryFilters = {};
+
+  if (typeof specialtyRaw === 'string' && specialtyRaw.trim()) {
+    const specialty = normalizeText(specialtyRaw);
+
+    if (specialty.length > SPECIALTY_QUERY_MAX) {
+      throw new Error('DISCOVERY_SPECIALTY_TOO_LONG');
+    }
+
+    filters.specialty = specialty;
+  }
+
+  if (dateRaw != null && dateRaw !== '') {
+    if (typeof dateRaw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+      throw new Error('DISCOVERY_DATE_INVALID');
+    }
+
+    const startsAt = parseDayStart(dateRaw);
+    const endsAt = new Date(startsAt);
+    endsAt.setUTCDate(endsAt.getUTCDate() + 1);
+
+    filters.startsAt = startsAt;
+    filters.endsAt = endsAt;
+  }
+
+  return filters;
+}
+
 function toValidationResponse(res: Response, error: Error) {
   switch (error.message) {
     case 'FULL_NAME_REQUIRED':
@@ -232,6 +281,24 @@ function toValidationResponse(res: Response, error: Error) {
         'At least one therapist profile field must be provided.',
         'VALIDATION_ERROR'
       );
+    case 'DISCOVERY_FILTER_INVALID':
+      return badRequest(
+        res,
+        'Discovery filters must be provided as single query values.',
+        'VALIDATION_ERROR'
+      );
+    case 'DISCOVERY_DATE_INVALID':
+      return badRequest(
+        res,
+        'date must be a valid YYYY-MM-DD value.',
+        'VALIDATION_ERROR'
+      );
+    case 'DISCOVERY_SPECIALTY_TOO_LONG':
+      return badRequest(
+        res,
+        `specialty must be ${SPECIALTY_QUERY_MAX} characters or fewer.`,
+        'VALIDATION_ERROR'
+      );
     default:
       return null;
   }
@@ -263,6 +330,43 @@ function logDetailedError(label: string, err: unknown) {
   }
 
   console.error(label, err);
+}
+
+export async function listDiscoverableTherapistsHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const filters = parseDiscoveryFilters(req.query);
+
+    const therapists = await discoverTherapists(ctx.orgId, filters);
+
+    return res.json({
+      ok: true,
+      therapists,
+      filters: {
+        specialty: filters.specialty ?? null,
+        date: typeof req.query.date === 'string' ? req.query.date : null,
+      },
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const validationResponse = toValidationResponse(res, err);
+      if (validationResponse) {
+        return validationResponse;
+      }
+
+      if (err.message === 'ACTIVE_ORG_CONTEXT_REQUIRED') {
+        return forbidden(
+          res,
+          [],
+          'No active organization context.',
+          'ORG_CONTEXT_REQUIRED'
+        );
+      }
+    }
+
+    logDetailedError('LIST DISCOVERABLE THERAPISTS ERROR:', err);
+    return internalServerError(res);
+  }
 }
 
 export async function getCurrentTherapistProfileHandler(req: Request, res: Response) {
