@@ -17,6 +17,7 @@ import {
   updateAvailabilitySlot,
   type AvailabilitySlot,
 } from '../models/availabilitySlot.model';
+import { findSlotBlockingAppointmentByAvailabilitySlotId } from '../models/appointment.model';
 import type { SessionMode } from '../types/booking';
 
 export type TherapistProfileInput = {
@@ -240,27 +241,52 @@ export async function discoverTherapists(
   }
 
   const therapistIds = therapists.map((therapist) => therapist.id);
+
+  if (therapistIds.length === 0) {
+    return [];
+  }
+
   const slots = await listAvailabilitySlotsForTherapists(orgId, therapistIds, {
     startsAt: filters.startsAt,
     endsAt: filters.endsAt,
   });
 
+  const now = new Date();
+
+  const slotAvailabilityChecks = await Promise.all(
+    slots.map(async (slot) => {
+      if (slot.endsAt <= now) {
+        return null;
+      }
+
+      const blockingAppointment =
+        await findSlotBlockingAppointmentByAvailabilitySlotId(orgId, slot.id);
+
+      return blockingAppointment ? null : slot;
+    })
+  );
+
+  const availableSlots = slotAvailabilityChecks.filter(
+    (slot): slot is AvailabilitySlot => slot !== null
+  );
+
   const slotsByTherapistId = new Map<string, AvailabilitySlot[]>();
 
-  for (const slot of slots) {
-    const existing = slotsByTherapistId.get(slot.therapistId);
-
-    if (existing) {
-      existing.push(slot);
-    } else {
-      slotsByTherapistId.set(slot.therapistId, [slot]);
-    }
+  for (const slot of availableSlots) {
+    const existingSlots = slotsByTherapistId.get(slot.therapistId) ?? [];
+    existingSlots.push(slot);
+    slotsByTherapistId.set(slot.therapistId, existingSlots);
   }
 
   return therapists
-    .filter((therapist) => slotsByTherapistId.has(therapist.id))
     .map((therapist) => ({
       ...therapist,
       matchingAvailabilitySlots: slotsByTherapistId.get(therapist.id) ?? [],
-    }));
+    }))
+    .filter(
+      (therapist) =>
+        !filters.startsAt ||
+        !filters.endsAt ||
+        therapist.matchingAvailabilitySlots.length > 0
+    );
 }

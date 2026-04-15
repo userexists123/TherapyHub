@@ -12,6 +12,7 @@ import { authRouter } from './routes/auth.routes';
 import { inviteRouter } from './routes/invite.routes';
 import { orgRouter } from './routes/org.routes';
 import { therapistRouter } from './routes/therapist.routes';
+import { appointmentRouter } from './routes/appointment.routes';
 import { connectRedis, redisClient } from './lib/redis';
 import { authFloodLimiter } from './middleware/authRateLimits';
 import { sessionExpiry } from './middleware/sessionExpiry';
@@ -20,16 +21,11 @@ const app = express();
 
 const port = Number(process.env.PORT);
 if (!port) {
-  console.error('❌ PORT is not defined');
+  console.error('PORT is not defined');
   process.exit(1);
 }
 
 app.set('trust proxy', 1);
-
-app.use((req, _res, next) => {
-  console.log('Incoming Origin:', req.headers.origin);
-  next();
-});
 
 app.use(
   cors({
@@ -42,8 +38,6 @@ app.use(express.json());
 
 async function start() {
   try {
-    console.log('🚀 Starting API server...');
-
     await connectRedis();
 
     const store = new RedisStore({
@@ -52,7 +46,7 @@ async function start() {
     });
 
     store.on('error', (err: unknown) => {
-      console.error('❌ RedisStore error:', err);
+      console.error('RedisStore error:', err);
     });
 
     app.use(
@@ -91,12 +85,13 @@ async function start() {
     app.use('/org', orgRouter);
     app.use('/invites', inviteRouter);
     app.use('/therapists', therapistRouter);
+    app.use('/appointments', appointmentRouter);
 
     app.listen(port, '0.0.0.0', () => {
-      console.log(`✅ API server listening on port ${port}`);
+      console.log(`API server listening on port ${port}`);
     });
   } catch (err) {
-    console.error('❌ Fatal startup error:', err);
+    console.error('Fatal startup error:', err);
     process.exit(1);
   }
 }
