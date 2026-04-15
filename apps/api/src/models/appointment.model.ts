@@ -51,8 +51,6 @@ export type AppointmentDashboardItem = Appointment & {
   memberEmail: string;
 };
 
-type AppointmentDashboardRow = AppointmentDashboardItem;
-
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
@@ -61,7 +59,7 @@ function createAppointmentDashboardBaseQuery(
   db: Knex | Knex.Transaction,
   orgId: string
 ) {
-  return scopedToOrg<AppointmentDashboardRow>(db, 'Appointment as appointment', orgId)
+  return db('Appointment as appointment')
     .join('Therapist as therapist', function joinTherapist(this: Knex.JoinClause) {
       this.on('therapist.id', '=', 'appointment.therapistId').andOn(
         'therapist.orgId',
@@ -80,6 +78,7 @@ function createAppointmentDashboardBaseQuery(
       }
     )
     .join('User as memberUser', 'memberUser.id', 'memberMembership.userId')
+    .where('appointment.orgId', orgId)
     .select(
       'appointment.id',
       'appointment.orgId',
