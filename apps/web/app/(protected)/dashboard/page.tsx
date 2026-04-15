@@ -124,7 +124,8 @@ function AppointmentItem({
             <div>
               <p className="font-medium text-[#4A4036]">When</p>
               <p>
-                {formatLocalDateTime(appointment.startsAt)} - {formatLocalDateTime(appointment.endsAt)}
+                {formatLocalDateTime(appointment.startsAt)} -{' '}
+                {formatLocalDateTime(appointment.endsAt)}
               </p>
             </div>
 
@@ -268,8 +269,8 @@ export default function DashboardPage() {
         setSuccess('');
 
         const endpoint = isTherapist
-          ? '/appointments/therapist/me'
-          : '/appointments/member/me';
+          ? '/appointments/me/schedule'
+          : '/appointments/me';
 
         const data = await apiFetch<AppointmentListResponse>(endpoint);
 
@@ -341,7 +342,7 @@ export default function DashboardPage() {
   );
 
   async function refreshAppointments() {
-    const endpoint = isTherapist ? '/appointments/therapist/me' : '/appointments/member/me';
+    const endpoint = isTherapist ? '/appointments/me/schedule' : '/appointments/me';
     const data = await apiFetch<AppointmentListResponse>(endpoint);
     setAppointments(data.appointments);
   }
