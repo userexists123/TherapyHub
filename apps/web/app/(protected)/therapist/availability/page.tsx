@@ -4,6 +4,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { getErrorMessage } from '@/lib/error-messages';
+import {
+  addDaysToLocalDateInput,
+  formatLocalDateTime,
+  getLocalDateInputValue,
+  getLocalDayRangeForApi,
+  toLocalDateTimeInputValue,
+} from '@/lib/date-time';
 import type {
   AvailabilitySlot,
   AvailabilitySlotListResponse,
@@ -17,42 +24,6 @@ const SESSION_MODE_OPTIONS: Array<{ value: SessionMode; label: string }> = [
   { value: 'virtual', label: 'Virtual' },
   { value: 'hybrid', label: 'Hybrid' },
 ];
-
-function getTodayDateInputValue() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = `${now.getMonth() + 1}`.padStart(2, '0');
-  const day = `${now.getDate()}`.padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function addDays(dateInput: string, days: number) {
-  const date = new Date(`${dateInput}T00:00:00`);
-  date.setDate(date.getDate() + days);
-
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function toLocalDateTimeInputValue(value: string) {
-  const date = new Date(value);
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-  const hours = `${date.getHours()}`.padStart(2, '0');
-  const minutes = `${date.getMinutes()}`.padStart(2, '0');
-
-  return `${year}-${month}-${day}T${hours}:${minutes}`;
-}
-
-function formatDateTime(value: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value));
-}
 
 function getSessionModeLabel(value: SessionMode) {
   return SESSION_MODE_OPTIONS.find((option) => option.value === value)?.label ?? value;
@@ -71,8 +42,10 @@ export default function TherapistAvailabilityPage() {
   const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
 
-  const [filterStartDate, setFilterStartDate] = useState(getTodayDateInputValue);
-  const [filterEndDate, setFilterEndDate] = useState(() => addDays(getTodayDateInputValue(), 7));
+  const [filterStartDate, setFilterStartDate] = useState(getLocalDateInputValue);
+  const [filterEndDate, setFilterEndDate] = useState(() =>
+    addDaysToLocalDateInput(getLocalDateInputValue(), 7)
+  );
 
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
@@ -184,11 +157,13 @@ export default function TherapistAvailabilityPage() {
     const params = new URLSearchParams();
 
     if (filterStartDate) {
-      params.set('start', new Date(`${filterStartDate}T00:00:00`).toISOString());
+      const range = getLocalDayRangeForApi(filterStartDate);
+      params.set('start', range.start);
     }
 
     if (filterEndDate) {
-      params.set('end', new Date(`${filterEndDate}T00:00:00`).toISOString());
+      const range = getLocalDayRangeForApi(filterEndDate);
+      params.set('end', range.end);
     }
 
     const query = params.toString();
@@ -480,7 +455,7 @@ export default function TherapistAvailabilityPage() {
                     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                       <div>
                         <p className="font-medium text-[#4A4036]">
-                          {formatDateTime(slot.startsAt)} - {formatDateTime(slot.endsAt)}
+                          {formatLocalDateTime(slot.startsAt)} - {formatLocalDateTime(slot.endsAt)}
                         </p>
                         <p className="mt-1 text-sm text-[#7B6F63]">
                           {getSessionModeLabel(slot.sessionMode)}

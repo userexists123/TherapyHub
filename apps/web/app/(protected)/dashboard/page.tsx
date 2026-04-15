@@ -4,18 +4,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-messages';
+import { formatLocalDateTime } from '@/lib/date-time';
 import type {
   Appointment,
   AppointmentListResponse,
   AppointmentResponse,
 } from '@/types/appointment';
-
-function formatDateTime(value: string) {
-  return new Date(value).toLocaleString([], {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-}
 
 function getStatusLabel(status: Appointment['status']) {
   switch (status) {
@@ -130,7 +124,7 @@ function AppointmentItem({
             <div>
               <p className="font-medium text-[#4A4036]">When</p>
               <p>
-                {formatDateTime(appointment.startsAt)} - {formatDateTime(appointment.endsAt)}
+                {formatLocalDateTime(appointment.startsAt)} - {formatLocalDateTime(appointment.endsAt)}
               </p>
             </div>
 
@@ -258,33 +252,32 @@ export default function DashboardPage() {
 
   const isMember = role === 'Member';
   const isTherapist = role === 'Therapist';
-  const supportedRole = isMember || isTherapist;
 
   useEffect(() => {
-    let mounted = true;
+    if (!role) {
+      setLoading(false);
+      return;
+    }
 
-    async function loadData() {
-      if (!supportedRole) {
-        setLoading(false);
-        return;
-      }
+    let cancelled = false;
 
+    async function loadAppointments() {
       try {
+        setLoading(true);
         setError('');
         setSuccess('');
 
-        const path = isMember ? '/appointments/me' : '/appointments/me/schedule';
-        const data = await apiFetch<AppointmentListResponse>(path, {
-          method: 'GET',
-        });
+        const endpoint = isTherapist
+          ? '/appointments/therapist/me'
+          : '/appointments/member/me';
 
-        if (!mounted) {
-          return;
+        const data = await apiFetch<AppointmentListResponse>(endpoint);
+
+        if (!cancelled) {
+          setAppointments(data.appointments);
         }
-
-        setAppointments(data.appointments);
       } catch (err) {
-        if (!mounted) {
+        if (cancelled) {
           return;
         }
 
@@ -293,187 +286,82 @@ export default function DashboardPage() {
         } else if (err instanceof Error) {
           setError(err.message);
         } else {
-          setError('Failed to load dashboard data.');
+          setError('Failed to load appointments.');
         }
       } finally {
-        if (mounted) {
+        if (!cancelled) {
           setLoading(false);
         }
       }
     }
 
-    void loadData();
+    void loadAppointments();
 
     return () => {
-      mounted = false;
+      cancelled = true;
     };
-  }, [isMember, supportedRole]);
+  }, [role, isTherapist]);
 
-  const dashboardState = useMemo(() => {
-    const now = Date.now();
+  const now = Date.now();
 
-    if (isMember) {
-      const upcoming = appointments
+  const upcomingAppointments = useMemo(
+    () =>
+      appointments
         .filter(
           (appointment) =>
             new Date(appointment.endsAt).getTime() >= now &&
-            (appointment.status === 'pending' || appointment.status === 'confirmed')
+            appointment.status !== 'cancelled' &&
+            appointment.status !== 'declined'
         )
-        .sort(compareByStartAscending);
+        .sort(compareByStartAscending),
+    [appointments, now]
+  );
 
-      const history = appointments
-        .filter((appointment) => !upcoming.some((item) => item.id === appointment.id))
-        .sort(compareByStartDescending);
-
-      return {
-        heading: 'Member Dashboard',
-        subheading:
-          'Track your requested sessions, confirmed bookings, and appointment history.',
-        cards: [
-          {
-            title: 'Upcoming',
-            value: `${upcoming.length}`,
-            helper: 'Pending and confirmed sessions that still need attention.',
-          },
-          {
-            title: 'Confirmed',
-            value: `${appointments.filter((item) => item.status === 'confirmed').length}`,
-            helper: 'Sessions already accepted by the therapist.',
-          },
-          {
-            title: 'History',
-            value: `${history.length}`,
-            helper: 'Past, cancelled, declined, and completed appointment records.',
-          },
-        ],
-        sections: [
-          {
-            key: 'upcoming',
-            title: 'Upcoming appointments',
-            description: 'These are the sessions that are still active on your side.',
-            emptyTitle: 'No upcoming appointments',
-            emptyDescription:
-              'Request a slot from the therapist discovery page to see it here.',
-            appointments: upcoming,
-          },
-          {
-            key: 'history',
-            title: 'Appointment history',
-            description: 'A simple record of previous booking outcomes.',
-            emptyTitle: 'No history yet',
-            emptyDescription:
-              'Cancelled, declined, completed, and past appointments will appear here.',
-            appointments: history,
-          },
-        ],
-      };
-    }
-
-    if (isTherapist) {
-      const pending = appointments
+  const pendingAppointments = useMemo(
+    () =>
+      appointments
         .filter((appointment) => appointment.status === 'pending')
-        .sort(compareByStartAscending);
+        .sort(compareByStartAscending),
+    [appointments]
+  );
 
-      const upcoming = appointments
+  const pastAppointments = useMemo(
+    () =>
+      appointments
         .filter(
           (appointment) =>
-            appointment.status === 'confirmed' &&
-            new Date(appointment.endsAt).getTime() >= now
+            new Date(appointment.endsAt).getTime() < now ||
+            appointment.status === 'cancelled' ||
+            appointment.status === 'declined' ||
+            appointment.status === 'completed' ||
+            appointment.status === 'no_show'
         )
-        .sort(compareByStartAscending);
+        .sort(compareByStartDescending),
+    [appointments, now]
+  );
 
-      const history = appointments
-        .filter(
-          (appointment) =>
-            appointment.status !== 'pending' &&
-            !upcoming.some((item) => item.id === appointment.id)
-        )
-        .sort(compareByStartDescending);
+  async function refreshAppointments() {
+    const endpoint = isTherapist ? '/appointments/therapist/me' : '/appointments/member/me';
+    const data = await apiFetch<AppointmentListResponse>(endpoint);
+    setAppointments(data.appointments);
+  }
 
-      return {
-        heading: 'Therapist Dashboard',
-        subheading:
-          'Review pending requests and keep a clean view of upcoming sessions and history.',
-        cards: [
-          {
-            title: 'Pending review',
-            value: `${pending.length}`,
-            helper: 'New requests waiting for confirm or decline.',
-          },
-          {
-            title: 'Upcoming sessions',
-            value: `${upcoming.length}`,
-            helper: 'Confirmed sessions that are still ahead.',
-          },
-          {
-            title: 'History',
-            value: `${history.length}`,
-            helper: 'Past session outcomes for quick review.',
-          },
-        ],
-        sections: [
-          {
-            key: 'pending',
-            title: 'Pending requests',
-            description: 'Approve or decline incoming member booking requests.',
-            emptyTitle: 'No pending requests',
-            emptyDescription:
-              'New member requests will appear here for review.',
-            appointments: pending,
-          },
-          {
-            key: 'upcoming',
-            title: 'Upcoming confirmed sessions',
-            description: 'Your accepted sessions that are still ahead on the calendar.',
-            emptyTitle: 'No upcoming confirmed sessions',
-            emptyDescription:
-              'Confirmed appointments will move here once you approve them.',
-            appointments: upcoming,
-          },
-          {
-            key: 'history',
-            title: 'Schedule history',
-            description: 'Past and closed-out appointment outcomes for your org.',
-            emptyTitle: 'No schedule history yet',
-            emptyDescription:
-              'Declined, cancelled, completed, and past sessions will show here.',
-            appointments: history,
-          },
-        ],
-      };
-    }
-
-    return {
-      heading: 'Dashboard',
-      subheading: 'This area becomes role-aware as booking and admin flows grow.',
-      cards: [],
-      sections: [],
-    };
-  }, [appointments, isMember, isTherapist]);
-
-  async function handleMemberCancel(appointmentId: string) {
-    if (actionId) {
-      return;
-    }
-
+  async function handleCancel(appointmentId: string) {
     try {
       setActionId(appointmentId);
       setError('');
       setSuccess('');
 
-      const data = await apiFetch<AppointmentResponse>(
-        `/appointments/${appointmentId}/cancel`,
-        {
-          method: 'POST',
-        }
-      );
+      const data = await apiFetch<AppointmentResponse>(`/appointments/${appointmentId}/cancel`, {
+        method: 'POST',
+      });
 
       setAppointments((current) =>
         current.map((appointment) =>
           appointment.id === appointmentId ? data.appointment : appointment
         )
       );
-      setSuccess('Appointment cancelled.');
+      setSuccess('Appointment cancelled successfully.');
     } catch (err) {
       if (err instanceof ApiError) {
         setError(getErrorMessage(err.code, err.message));
@@ -491,10 +379,6 @@ export default function DashboardPage() {
     appointmentId: string,
     action: 'confirm' | 'decline'
   ) {
-    if (actionId) {
-      return;
-    }
-
     try {
       setActionId(appointmentId);
       setError('');
@@ -514,8 +398,8 @@ export default function DashboardPage() {
       );
       setSuccess(
         action === 'confirm'
-          ? 'Appointment confirmed.'
-          : 'Appointment request declined.'
+          ? 'Appointment confirmed successfully.'
+          : 'Appointment declined successfully.'
       );
     } catch (err) {
       if (err instanceof ApiError) {
@@ -523,81 +407,135 @@ export default function DashboardPage() {
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
-        setError('Failed to update appointment.');
+        setError(`Failed to ${action} appointment.`);
       }
     } finally {
       setActionId('');
     }
   }
 
+  if (!role) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-semibold text-[#4A4036]">Dashboard</h1>
+          <p className="mt-2 text-sm text-[#7B6F63]">Loading your dashboard...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isMember && !isTherapist) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-semibold text-[#4A4036]">Dashboard</h1>
+          <p className="mt-2 text-sm text-[#7B6F63]">
+            Your role does not have an appointment dashboard yet.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-[#4A4036]">{dashboardState.heading}</h1>
-        <p className="mt-2 text-sm text-[#7B6F63]">{dashboardState.subheading}</p>
+    <div className="space-y-8">
+      <div className="flex flex-col gap-2">
+        <h1 className="text-2xl font-semibold text-[#4A4036]">Dashboard</h1>
+        <p className="text-sm text-[#7B6F63]">
+          {isMember
+            ? 'Track upcoming appointments, pending requests, and past session history.'
+            : 'Review appointment requests, confirm schedules, and monitor completed sessions.'}
+        </p>
+        {user?.email ? (
+          <p className="text-xs uppercase tracking-[0.18em] text-[#8A7C70]">{user.email}</p>
+        ) : null}
       </div>
 
-      <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-        <p className="text-sm text-[#7B6F63]">Signed in as</p>
-        <p className="text-lg font-medium text-[#4A4036]">{user?.email}</p>
-        {orgContext?.role ? (
-          <p className="mt-2 text-sm text-[#7B6F63]">
-            Active role: <span className="font-medium text-[#4A4036]">{orgContext.role}</span>
-          </p>
-        ) : null}
-      </section>
-
       {error ? (
-        <section className="rounded-2xl border border-[#E8CFCF] bg-[#FBECEC] p-4 text-sm text-[#9B4B4B] shadow-sm">
+        <section className="rounded-2xl border border-[#E8CFCF] bg-[#FBECEC] px-4 py-3 text-sm text-[#9B4B4B] shadow-sm">
           {error}
         </section>
       ) : null}
 
       {success ? (
-        <section className="rounded-2xl border border-[#CFE7D2] bg-[#ECF8EE] p-4 text-sm text-[#346043] shadow-sm">
+        <section className="rounded-2xl border border-[#D8E4D1] bg-[#F3F8EF] px-4 py-3 text-sm text-[#4E6B46] shadow-sm">
           {success}
         </section>
       ) : null}
 
-      {!supportedRole ? (
+      {loading ? (
         <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-          <h2 className="mb-2 text-md font-semibold text-[#4A4036]">Next</h2>
-          <p className="text-sm text-[#7B6F63]">
-            This dashboard is currently focused on therapist and member appointment flows.
-          </p>
-        </section>
-      ) : loading ? (
-        <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-          <p className="text-sm text-[#7B6F63]">Loading dashboard data...</p>
+          <p className="text-sm text-[#7B6F63]">Loading appointments...</p>
         </section>
       ) : (
         <>
           <div className="grid gap-4 md:grid-cols-3">
-            {dashboardState.cards.map((card) => (
-              <DashboardCard
-                key={card.title}
-                title={card.title}
-                value={card.value}
-                helper={card.helper}
-              />
-            ))}
+            <DashboardCard
+              title="Upcoming"
+              value={String(upcomingAppointments.length)}
+              helper={
+                isMember
+                  ? 'Appointments that are still ahead on your calendar.'
+                  : 'Confirmed or pending sessions still ahead on the schedule.'
+              }
+            />
+            <DashboardCard
+              title="Pending"
+              value={String(pendingAppointments.length)}
+              helper={
+                isMember
+                  ? 'Requests waiting for therapist confirmation.'
+                  : 'Requests that still need your review.'
+              }
+            />
+            <DashboardCard
+              title="Past"
+              value={String(pastAppointments.length)}
+              helper="Completed, cancelled, declined, or older appointments."
+            />
           </div>
 
-          <div className="space-y-8">
-            {dashboardState.sections.map((section) => (
-              <AppointmentSection
-                key={section.key}
-                title={section.title}
-                description={section.description}
-                emptyTitle={section.emptyTitle}
-                emptyDescription={section.emptyDescription}
-                appointments={section.appointments}
-                role={isMember ? 'Member' : 'Therapist'}
-                actionId={actionId}
-                onCancel={handleMemberCancel}
-                onTherapistAction={handleTherapistAction}
-              />
-            ))}
+          <AppointmentSection
+            title="Upcoming appointments"
+            description={
+              isMember
+                ? 'These are your active appointments and pending requests that still matter for planning.'
+                : 'These appointments are still upcoming for you to review or deliver.'
+            }
+            emptyTitle="No upcoming appointments"
+            emptyDescription={
+              isMember
+                ? 'Book a therapist session to see it here.'
+                : 'New member requests and confirmed sessions will appear here.'
+            }
+            appointments={upcomingAppointments}
+            role={isMember ? 'Member' : 'Therapist'}
+            actionId={actionId}
+            onCancel={handleCancel}
+            onTherapistAction={handleTherapistAction}
+          />
+
+          <AppointmentSection
+            title="Past and closed appointments"
+            description="A simple historical view of everything that is already finished or no longer active."
+            emptyTitle="No past appointments"
+            emptyDescription="Once appointments complete, decline, or get cancelled, they will appear here."
+            appointments={pastAppointments}
+            role={isMember ? 'Member' : 'Therapist'}
+            actionId={actionId}
+            onCancel={handleCancel}
+            onTherapistAction={handleTherapistAction}
+          />
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void refreshAppointments()}
+              className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8]"
+            >
+              Refresh dashboard
+            </button>
           </div>
         </>
       )}
