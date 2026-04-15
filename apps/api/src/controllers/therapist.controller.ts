@@ -17,6 +17,10 @@ import {
   type TherapistProfileInput,
 } from '../services/therapist.service';
 import type { TherapistProfilePatch } from '../models/therapist.model';
+import {
+  getUtcDayRangeForLocalDate,
+  parseTimezoneOffsetMinutes,
+} from '../utils/dateRange';
 
 const FULL_NAME_MAX = 150;
 const BIO_MAX = 2000;
@@ -165,16 +169,6 @@ function parseUpdateInput(body: unknown): TherapistProfilePatch {
   return patch;
 }
 
-function parseDayStart(value: string) {
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-
-  if (Number.isNaN(parsed.getTime())) {
-    throw new Error('DISCOVERY_DATE_INVALID');
-  }
-
-  return parsed;
-}
-
 function parseDiscoveryFilters(query: Request['query']): TherapistDiscoveryFilters {
   const specialtyRaw = query.specialty;
   const dateRaw = query.date;
@@ -196,16 +190,25 @@ function parseDiscoveryFilters(query: Request['query']): TherapistDiscoveryFilte
   }
 
   if (dateRaw != null && dateRaw !== '') {
-    if (typeof dateRaw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+    if (typeof dateRaw !== 'string') {
       throw new Error('DISCOVERY_DATE_INVALID');
     }
 
-    const startsAt = parseDayStart(dateRaw);
-    const endsAt = new Date(startsAt);
-    endsAt.setUTCDate(endsAt.getUTCDate() + 1);
+    const timezoneOffsetRaw = query.timeZoneOffsetMinutes;
 
-    filters.startsAt = startsAt;
-    filters.endsAt = endsAt;
+    if (Array.isArray(timezoneOffsetRaw)) {
+      throw new Error('DISCOVERY_FILTER_INVALID');
+    }
+
+    const timezoneOffsetMinutes =
+      timezoneOffsetRaw == null || timezoneOffsetRaw === ''
+        ? 0
+        : parseTimezoneOffsetMinutes(timezoneOffsetRaw);
+
+    const { start, end } = getUtcDayRangeForLocalDate(dateRaw, timezoneOffsetMinutes);
+
+    filters.startsAt = start;
+    filters.endsAt = end;
   }
 
   return filters;
@@ -291,6 +294,12 @@ function toValidationResponse(res: Response, error: Error) {
       return badRequest(
         res,
         'date must be a valid YYYY-MM-DD value.',
+        'VALIDATION_ERROR'
+      );
+    case 'TIMEZONE_OFFSET_INVALID':
+      return badRequest(
+        res,
+        'timeZoneOffsetMinutes must be a valid integer minute offset.',
         'VALIDATION_ERROR'
       );
     case 'DISCOVERY_SPECIALTY_TOO_LONG':
