@@ -23,6 +23,9 @@ export type Appointment = {
   cancellationReason: string | null;
   createdAt: string;
   updatedAt: string;
+  therapistName?: string;
+  memberName?: string | null;
+  memberEmail?: string;
 };
 
 export type AppointmentResponse = {

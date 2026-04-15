@@ -1,13 +1,16 @@
+import type { Knex } from 'knex';
 import { randomUUID } from 'crypto';
 import { getDb } from '../db/knex';
 import {
   createAppointment,
   getAppointmentById,
-  listAppointmentsForMemberMembership,
-  listAppointmentsForTherapist,
+  getAppointmentDashboardItemById,
+  listAppointmentDashboardItemsForMemberMembership,
+  listAppointmentDashboardItemsForTherapist,
   findSlotBlockingAppointmentByAvailabilitySlotId,
   updateAppointment,
   type Appointment,
+  type AppointmentDashboardItem,
 } from '../models/appointment.model';
 import { getAvailabilitySlotById } from '../models/availabilitySlot.model';
 import {
@@ -23,7 +26,7 @@ export async function requestAppointment(
   memberMembershipId: string,
   availabilitySlotId: string
 ): Promise<Appointment> {
-  return getDb().transaction(async (trx) => {
+  return getDb().transaction(async (trx: Knex.Transaction) => {
     const slot = await getAvailabilitySlotById(orgId, availabilitySlotId, trx);
 
     if (!slot) {
@@ -80,21 +83,28 @@ export async function requestAppointment(
 export async function listCurrentMemberAppointments(
   orgId: string,
   memberMembershipId: string
-): Promise<Appointment[]> {
-  return listAppointmentsForMemberMembership(orgId, memberMembershipId);
+): Promise<AppointmentDashboardItem[]> {
+  return listAppointmentDashboardItemsForMemberMembership(orgId, memberMembershipId);
 }
 
-export async function listCurrentTherapistPendingRequests(
+export async function listCurrentTherapistAppointments(
   orgId: string,
   membershipId: string
-): Promise<Appointment[]> {
+): Promise<AppointmentDashboardItem[]> {
   const therapist = await getTherapistByMembershipId(orgId, membershipId);
 
   if (!therapist) {
     throw new Error('THERAPIST_PROFILE_NOT_FOUND');
   }
 
-  const appointments = await listAppointmentsForTherapist(orgId, therapist.id);
+  return listAppointmentDashboardItemsForTherapist(orgId, therapist.id);
+}
+
+export async function listCurrentTherapistPendingRequests(
+  orgId: string,
+  membershipId: string
+): Promise<AppointmentDashboardItem[]> {
+  const appointments = await listCurrentTherapistAppointments(orgId, membershipId);
 
   return appointments.filter(
     (appointment) => appointment.status === THERAPIST_PENDING_STATUS
@@ -105,8 +115,8 @@ export async function confirmCurrentTherapistAppointment(
   orgId: string,
   membershipId: string,
   appointmentId: string
-): Promise<Appointment> {
-  return getDb().transaction(async (trx) => {
+): Promise<AppointmentDashboardItem> {
+  return getDb().transaction(async (trx: Knex.Transaction) => {
     const therapist = await getTherapistByMembershipId(orgId, membershipId, trx);
 
     if (!therapist) {
@@ -140,7 +150,17 @@ export async function confirmCurrentTherapistAppointment(
       throw new Error('APPOINTMENT_NOT_FOUND');
     }
 
-    return updated;
+    const dashboardItem = await getAppointmentDashboardItemById(
+      orgId,
+      appointmentId,
+      trx
+    );
+
+    if (!dashboardItem) {
+      throw new Error('APPOINTMENT_NOT_FOUND');
+    }
+
+    return dashboardItem;
   });
 }
 
@@ -148,8 +168,8 @@ export async function declineCurrentTherapistAppointment(
   orgId: string,
   membershipId: string,
   appointmentId: string
-): Promise<Appointment> {
-  return getDb().transaction(async (trx) => {
+): Promise<AppointmentDashboardItem> {
+  return getDb().transaction(async (trx: Knex.Transaction) => {
     const therapist = await getTherapistByMembershipId(orgId, membershipId, trx);
 
     if (!therapist) {
@@ -183,7 +203,17 @@ export async function declineCurrentTherapistAppointment(
       throw new Error('APPOINTMENT_NOT_FOUND');
     }
 
-    return updated;
+    const dashboardItem = await getAppointmentDashboardItemById(
+      orgId,
+      appointmentId,
+      trx
+    );
+
+    if (!dashboardItem) {
+      throw new Error('APPOINTMENT_NOT_FOUND');
+    }
+
+    return dashboardItem;
   });
 }
 
@@ -191,8 +221,8 @@ export async function cancelCurrentMemberAppointment(
   orgId: string,
   memberMembershipId: string,
   appointmentId: string
-): Promise<Appointment> {
-  return getDb().transaction(async (trx) => {
+): Promise<AppointmentDashboardItem> {
+  return getDb().transaction(async (trx: Knex.Transaction) => {
     const appointment = await getAppointmentById(orgId, appointmentId, trx);
 
     if (!appointment) {
@@ -222,6 +252,16 @@ export async function cancelCurrentMemberAppointment(
       throw new Error('APPOINTMENT_NOT_FOUND');
     }
 
-    return updated;
+    const dashboardItem = await getAppointmentDashboardItemById(
+      orgId,
+      appointmentId,
+      trx
+    );
+
+    if (!dashboardItem) {
+      throw new Error('APPOINTMENT_NOT_FOUND');
+    }
+
+    return dashboardItem;
   });
 }

@@ -12,6 +12,7 @@ import {
   confirmCurrentTherapistAppointment,
   declineCurrentTherapistAppointment,
   listCurrentMemberAppointments,
+  listCurrentTherapistAppointments,
   listCurrentTherapistPendingRequests,
   requestAppointment,
 } from '../services/appointment.service';
@@ -191,6 +192,35 @@ export async function listCurrentMemberAppointmentsHandler(
     }
 
     logDetailedError('LIST MEMBER APPOINTMENTS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listCurrentTherapistAppointmentsHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+
+    const appointments = await listCurrentTherapistAppointments(
+      ctx.orgId,
+      ctx.membershipId
+    );
+
+    return res.json({
+      ok: true,
+      appointments,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('LIST THERAPIST APPOINTMENTS ERROR:', err);
     return internalServerError(res);
   }
 }
