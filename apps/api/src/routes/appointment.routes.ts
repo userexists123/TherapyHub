@@ -7,6 +7,7 @@ import {
   confirmCurrentTherapistAppointmentHandler,
   declineCurrentTherapistAppointmentHandler,
   listCurrentMemberAppointmentsHandler,
+  listCurrentTherapistAppointmentsHandler,
   listCurrentTherapistPendingRequestsHandler,
   requestAppointmentHandler,
 } from '../controllers/appointment.controller';
@@ -27,6 +28,14 @@ appointmentRouter.get(
   requireOrg,
   requireRole('Member'),
   listCurrentMemberAppointmentsHandler
+);
+
+appointmentRouter.get(
+  '/me/schedule',
+  requireAuth,
+  requireOrg,
+  requireRole('Therapist'),
+  listCurrentTherapistAppointmentsHandler
 );
 
 appointmentRouter.get(
