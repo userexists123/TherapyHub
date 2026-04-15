@@ -8,6 +8,10 @@ import type {
   DiscoverableTherapist,
   TherapistDiscoveryResponse,
 } from '@/types/therapist-discovery';
+import type {
+  AppointmentRequestPayload,
+  AppointmentResponse,
+} from '@/types/appointment';
 
 function getTodayDateInputValue() {
   const now = new Date();
@@ -54,7 +58,9 @@ export default function TherapistDiscoveryPage() {
 
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
+  const [bookingSlotId, setBookingSlotId] = useState('');
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const [therapists, setTherapists] = useState<DiscoverableTherapist[]>([]);
   const [specialty, setSpecialty] = useState('');
   const [date, setDate] = useState(getTodayDateInputValue());
@@ -70,6 +76,7 @@ export default function TherapistDiscoveryPage() {
 
       try {
         setError('');
+        setSuccess('');
 
         const initialDate = getTodayDateInputValue();
         const data = await apiFetch<TherapistDiscoveryResponse>(
@@ -120,6 +127,7 @@ export default function TherapistDiscoveryPage() {
     try {
       setSearching(true);
       setError('');
+      setSuccess('');
 
       const data = await apiFetch<TherapistDiscoveryResponse>(
         buildDiscoveryUrl(specialty, date),
@@ -152,6 +160,7 @@ export default function TherapistDiscoveryPage() {
     try {
       setSearching(true);
       setError('');
+      setSuccess('');
       setSpecialty('');
       setDate(nextDate);
 
@@ -176,6 +185,53 @@ export default function TherapistDiscoveryPage() {
     }
   }
 
+  async function handleRequestAppointment(slotId: string) {
+    if (bookingSlotId) {
+      return;
+    }
+
+    try {
+      setBookingSlotId(slotId);
+      setError('');
+      setSuccess('');
+
+      await apiFetch<AppointmentResponse>('/appointments/request', {
+        method: 'POST',
+        body: JSON.stringify({
+          availabilitySlotId: slotId,
+        } satisfies AppointmentRequestPayload),
+      });
+
+      setTherapists((current) =>
+        current
+          .map((therapist) => ({
+            ...therapist,
+            matchingAvailabilitySlots: therapist.matchingAvailabilitySlots.filter(
+              (slot) => slot.id !== slotId
+            ),
+          }))
+          .filter(
+            (therapist) =>
+              therapist.matchingAvailabilitySlots.length > 0 || role !== 'Member'
+          )
+      );
+
+      setSuccess(
+        'Appointment request sent. It is now waiting for therapist confirmation.'
+      );
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(getErrorMessage(err.code, err.message));
+      } else if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError('Failed to request appointment.');
+      }
+    } finally {
+      setBookingSlotId('');
+    }
+  }
+
   if (!role) {
     return null;
   }
@@ -187,7 +243,7 @@ export default function TherapistDiscoveryPage() {
 
         <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
           <p className="text-sm text-[#7B6F63]">
-            Therapist discovery is intended for members and organization admins.
+            Therapist discovery is intended for members who are requesting appointments.
           </p>
         </section>
       </div>
@@ -211,7 +267,7 @@ export default function TherapistDiscoveryPage() {
       <div>
         <h1 className="text-2xl font-semibold text-[#4A4036]">Find Therapists</h1>
         <p className="mt-2 text-sm text-[#7B6F63]">
-          Search therapist profiles by specialty and see who has availability on a selected day.
+          Search therapist profiles by specialty and request a slot on a selected day.
         </p>
       </div>
 
@@ -219,6 +275,12 @@ export default function TherapistDiscoveryPage() {
         {error && (
           <div className="mb-4 rounded-lg border border-[#E8CFCF] bg-[#FBECEC] px-4 py-3 text-sm text-[#9B4B4B]">
             {error}
+          </div>
+        )}
+
+        {success && (
+          <div className="mb-4 rounded-lg border border-[#CFE7D2] bg-[#ECF8EE] px-4 py-3 text-sm text-[#346043]">
+            {success}
           </div>
         )}
 
@@ -316,13 +378,32 @@ export default function TherapistDiscoveryPage() {
                       {therapist.matchingAvailabilitySlots.map((slot) => (
                         <li
                           key={slot.id}
-                          className="rounded-xl border border-[#EEE4D8] bg-white px-3 py-2"
+                          className="rounded-xl border border-[#EEE4D8] bg-white px-3 py-3"
                         >
-                          <div className="font-medium text-[#4A4036]">
-                            {formatDateTime(slot.startsAt)} - {formatDateTime(slot.endsAt)}
-                          </div>
-                          <div className="mt-1 text-xs uppercase tracking-wide text-[#8A7C70]">
-                            {slot.sessionMode.replace('_', ' ')}
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                              <div className="font-medium text-[#4A4036]">
+                                {formatDateTime(slot.startsAt)} - {formatDateTime(slot.endsAt)}
+                              </div>
+                              <div className="mt-1 text-xs uppercase tracking-wide text-[#8A7C70]">
+                                {slot.sessionMode.replace('_', ' ')}
+                              </div>
+                            </div>
+
+                            {role === 'Member' ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleRequestAppointment(slot.id)}
+                                disabled={bookingSlotId === slot.id}
+                                className="rounded-xl bg-[#4A4036] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3E352D] disabled:cursor-not-allowed disabled:opacity-70"
+                              >
+                                {bookingSlotId === slot.id ? 'Requesting...' : 'Request appointment'}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-[#8A7C70]">
+                                View only. Members can request this slot.
+                              </span>
+                            )}
                           </div>
                         </li>
                       ))}
