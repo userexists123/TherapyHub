@@ -7,13 +7,22 @@ export function isSessionMode(value: unknown): value is SessionMode {
 }
 
 export const APPOINTMENT_STATUSES = [
-  'scheduled',
-  'completed',
+  'pending',
+  'confirmed',
+  'declined',
   'cancelled',
+  'completed',
   'no_show',
 ] as const;
 
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
+
+export const SLOT_BLOCKING_APPOINTMENT_STATUSES: AppointmentStatus[] = [
+  'pending',
+  'confirmed',
+  'completed',
+  'no_show',
+];
 
 export function isAppointmentStatus(value: unknown): value is AppointmentStatus {
   return (

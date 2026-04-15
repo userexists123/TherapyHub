@@ -28,10 +28,22 @@ export function getErrorMessage(code?: string, fallback = 'Something went wrong.
       return 'No therapist profile exists yet for this account.';
     case 'THERAPIST_PROFILE_ALREADY_EXISTS':
       return 'A therapist profile already exists for this account.';
+    case 'THERAPIST_PROFILE_INACTIVE':
+      return 'This therapist is not currently accepting bookings.';
     case 'AVAILABILITY_SLOT_NOT_FOUND':
       return 'That availability slot could not be found.';
     case 'AVAILABILITY_SLOT_OVERLAP':
       return 'This time range overlaps an existing availability slot.';
+    case 'APPOINTMENT_SLOT_NOT_FOUND':
+      return 'That appointment slot could not be found.';
+    case 'APPOINTMENT_SLOT_NOT_BOOKABLE':
+      return 'This slot is no longer bookable.';
+    case 'APPOINTMENT_SLOT_ALREADY_RESERVED':
+      return 'That slot was already reserved. Please choose another one.';
+    case 'APPOINTMENT_NOT_FOUND':
+      return 'That appointment could not be found.';
+    case 'APPOINTMENT_STATUS_INVALID':
+      return 'This appointment cannot be updated from its current status.';
     case 'VALIDATION_ERROR':
       return fallback;
     default:

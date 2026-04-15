@@ -1,7 +1,11 @@
 import { getDb } from '../db/knex';
 import type { Knex } from 'knex';
 import { scopedToOrg } from '../utils/orgScope';
-import type { AppointmentStatus, SessionMode } from '../types/booking';
+import {
+  SLOT_BLOCKING_APPOINTMENT_STATUSES,
+  type AppointmentStatus,
+  type SessionMode,
+} from '../types/booking';
 
 export interface Appointment {
   id: string;
@@ -26,16 +30,35 @@ export interface AppointmentPatch {
   cancellationReason?: string | null;
 }
 
+export type CreateAppointmentInput = {
+  id: string;
+  orgId: string;
+  therapistId: string;
+  availabilitySlotId: string;
+  memberMembershipId: string;
+  status: AppointmentStatus;
+  startsAt: Date;
+  endsAt: Date;
+  sessionMode: SessionMode;
+  bookedAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
 
 export async function createAppointment(
-  appointment: Appointment,
+  input: CreateAppointmentInput,
   trx?: Knex.Transaction
 ): Promise<Appointment> {
   const db = getExecutor(trx);
-  await db<Appointment>('Appointment').insert(appointment);
+
+  const [appointment] = await db<Appointment>('Appointment')
+    .insert(input)
+    .returning('*');
+
   return appointment;
 }
 
@@ -77,7 +100,7 @@ export async function listAppointmentsForMemberMembership(
     .orderBy('startsAt', 'asc');
 }
 
-export async function findActiveAppointmentByAvailabilitySlotId(
+export async function findSlotBlockingAppointmentByAvailabilitySlotId(
   orgId: string,
   availabilitySlotId: string,
   trx?: Knex.Transaction
@@ -87,7 +110,7 @@ export async function findActiveAppointmentByAvailabilitySlotId(
   return (
     (await scopedToOrg<Appointment>(db, 'Appointment', orgId)
       .andWhere({ availabilitySlotId })
-      .whereIn('status', ['scheduled', 'completed', 'no_show'])
+      .whereIn('status', SLOT_BLOCKING_APPOINTMENT_STATUSES)
       .first()) ?? null
   );
 }
