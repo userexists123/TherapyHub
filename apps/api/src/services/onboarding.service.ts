@@ -1,33 +1,29 @@
 import { randomUUID } from 'crypto';
 import type { Knex } from 'knex';
-import { createOrganization } from '../models/organization.model';
+import { createOrganization, type OrganizationType } from '../models/organization.model';
 import { createMembership } from '../models/membership.model';
 import type { OrgRole } from '../auth/roles';
 
-type BootstrapOrgInput = {
+type BootstrapOrganizationInput = {
   userId: string;
-  fullName?: string | null;
+  organizationName: string;
+  organizationType: OrganizationType;
 };
 
-type BootstrapOrgResult = {
+type BootstrapOrganizationResult = {
   orgId: string;
   role: OrgRole;
+  membershipId: string;
 };
-
-function buildOrgName(fullName?: string | null): string {
-  const trimmed = fullName?.trim();
-  if (trimmed) return `${trimmed}'s Workspace`;
-  return 'My Workspace';
-}
 
 function buildSlug(seed: string): string {
   return `org-${seed.slice(0, 8).toLowerCase()}`;
 }
 
-export async function bootstrapOrgForUser(
-  { userId, fullName }: BootstrapOrgInput,
+export async function bootstrapOrganizationForUser(
+  { userId, organizationName, organizationType }: BootstrapOrganizationInput,
   trx: Knex.Transaction
-): Promise<BootstrapOrgResult> {
+): Promise<BootstrapOrganizationResult> {
   const now = new Date();
 
   const orgId = randomUUID();
@@ -37,9 +33,9 @@ export async function bootstrapOrgForUser(
   await createOrganization(
     {
       id: orgId,
-      name: buildOrgName(fullName),
+      name: organizationName,
       slug: buildSlug(orgId),
-      type: 'solo',
+      type: organizationType,
       createdAt: now,
       updatedAt: now,
     },
@@ -58,5 +54,9 @@ export async function bootstrapOrgForUser(
     trx
   );
 
-  return { orgId, role };
+  return {
+    orgId,
+    role,
+    membershipId,
+  };
 }

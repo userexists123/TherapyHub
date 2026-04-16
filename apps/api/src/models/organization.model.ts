@@ -2,11 +2,27 @@ import { getDb } from '../db/knex';
 import type { Knex } from 'knex';
 import { scopedToOrg } from '../utils/orgScope';
 
+export const ORGANIZATION_TYPES = ['clinic', 'company', 'solo'] as const;
+
+export type OrganizationType = (typeof ORGANIZATION_TYPES)[number];
+
+export function isOrganizationType(value: unknown): value is OrganizationType {
+  return typeof value === 'string' && ORGANIZATION_TYPES.includes(value as OrganizationType);
+}
+
+export function isProviderOrganizationType(type: OrganizationType): boolean {
+  return type === 'solo' || type === 'clinic';
+}
+
+export function isConsumerOrganizationType(type: OrganizationType): boolean {
+  return type === 'company';
+}
+
 export interface Organization {
   id: string;
   name: string;
   slug: string;
-  type: 'clinic' | 'company' | 'solo';
+  type: OrganizationType;
   createdAt: Date;
   updatedAt: Date;
 }

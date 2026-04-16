@@ -38,6 +38,12 @@ function ProtectedNav() {
               </Link>
             )}
 
+            {(role === 'Member' || role === 'OrgAdmin') && (
+              <Link href="/benefits" className="hover:text-[#4A4036]">
+                Benefits
+              </Link>
+            )}
+
             {role === 'Therapist' && (
               <>
                 <Link href="/therapist/profile" className="hover:text-[#4A4036]">
@@ -65,7 +71,7 @@ function ProtectedNav() {
         <div className="flex items-center gap-4 text-sm">
           <span className="text-[#7B6F63]">
             {user.email}
-            {role ? ` · ${role}` : ''}
+            {role ? ` · ${role}` : ' · No org yet'}
           </span>
 
           <button

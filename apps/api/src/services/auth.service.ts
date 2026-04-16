@@ -1,14 +1,12 @@
 import { randomUUID } from 'crypto';
 import { getDb } from '../db/knex';
 import { findUserByEmail, createUser } from '../models/user.model';
-import {
-  findMembershipByUserAndOrg,
-  resolveDefaultOrgContextForUser,
-} from '../models/membership.model';
+import { resolveDefaultOrgContextForUser } from '../models/membership.model';
 import { hashPassword, verifyPassword } from '../utils/password';
 import type { User } from '../types/user';
-import { bootstrapOrgForUser } from './onboarding.service';
+import { bootstrapOrganizationForUser } from './onboarding.service';
 import type { OrgRole } from '../auth/roles';
+import type { OrganizationType } from '../models/organization.model';
 
 export type AuthenticatedUser = {
   id: string;
@@ -19,10 +17,16 @@ export type AuthenticatedUser = {
   membershipId: string | null;
 };
 
+export type RegisterOrganizationInput = {
+  name: string;
+  type: OrganizationType;
+};
+
 export async function registerUser(
   email: string,
   password: string,
-  fullName?: string
+  fullName?: string,
+  organization?: RegisterOrganizationInput
 ): Promise<AuthenticatedUser> {
   const normalizedEmail = email.trim().toLowerCase();
 
@@ -53,19 +57,20 @@ export async function registerUser(
   await db.transaction(async (trx) => {
     await createUser(user, trx);
 
-    const result = await bootstrapOrgForUser(
-      {
-        userId: user.id,
-        fullName: user.fullName,
-      },
-      trx
-    );
+    if (organization) {
+      const result = await bootstrapOrganizationForUser(
+        {
+          userId: user.id,
+          organizationName: organization.name,
+          organizationType: organization.type,
+        },
+        trx
+      );
 
-    orgId = result.orgId;
-    role = result.role;
-
-    const membership = await findMembershipByUserAndOrg(user.id, result.orgId, trx);
-    membershipId = membership?.id ?? null;
+      orgId = result.orgId;
+      role = result.role;
+      membershipId = result.membershipId;
+    }
   });
 
   return {
