@@ -1,11 +1,13 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-messages';
+
+type AccountMode = 'individual' | 'solo' | 'clinic' | 'company';
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -14,14 +16,39 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [accountMode, setAccountMode] = useState<AccountMode>('individual');
+  const [organizationName, setOrganizationName] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const needsOrganization = accountMode !== 'individual';
+
+  const helperText = useMemo(() => {
+    if (accountMode === 'solo') {
+      return 'Create a solo provider workspace and become its OrgAdmin.';
+    }
+
+    if (accountMode === 'clinic') {
+      return 'Create a provider clinic workspace and become its OrgAdmin.';
+    }
+
+    if (accountMode === 'company') {
+      return 'Create a consumer organization workspace for employees, students, or members.';
+    }
+
+    return 'Create only your user account for now. You can join an organization later through an invite.';
+  }, [accountMode]);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (submitting) return;
+
+    if (needsOrganization && !organizationName.trim()) {
+      setError('Organization name is required for this setup.');
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -31,6 +58,12 @@ export default function RegisterPage() {
         fullName,
         email,
         password,
+        orgSetup: needsOrganization
+          ? {
+              name: organizationName.trim(),
+              type: accountMode,
+            }
+          : undefined,
       });
 
       router.replace('/dashboard');
@@ -54,7 +87,7 @@ export default function RegisterPage() {
         <div className="text-center space-y-2">
           <h1 className="text-2xl font-semibold text-[#4A4036]">Create account</h1>
           <p className="text-sm text-[#7B6F63]">
-            Start with a secure organization-aware account.
+            Start with just an account, or create an organization during signup.
           </p>
         </div>
 
@@ -99,6 +132,41 @@ export default function RegisterPage() {
               className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
             />
           </div>
+
+          <div className="space-y-2">
+            <label className="text-sm text-[#6B5F53]">Account setup</label>
+            <select
+              value={accountMode}
+              onChange={(e) => setAccountMode(e.target.value as AccountMode)}
+              className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+            >
+              <option value="individual">Just my account for now</option>
+              <option value="solo">Create a solo provider workspace</option>
+              <option value="clinic">Create a clinic workspace</option>
+              <option value="company">Create a consumer org workspace</option>
+            </select>
+            <p className="text-xs text-[#8A7C70]">{helperText}</p>
+          </div>
+
+          {needsOrganization ? (
+            <div>
+              <label className="text-sm text-[#6B5F53]">Organization name</label>
+              <input
+                type="text"
+                value={organizationName}
+                onChange={(e) => setOrganizationName(e.target.value)}
+                required={needsOrganization}
+                className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+                placeholder={
+                  accountMode === 'company'
+                    ? 'Acme Benefits'
+                    : accountMode === 'clinic'
+                      ? 'Northside Wellness'
+                      : 'My Practice'
+                }
+              />
+            </div>
+          ) : null}
 
           <button
             type="submit"

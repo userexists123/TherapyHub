@@ -21,6 +21,10 @@ type RegisterInput = {
   email: string;
   password: string;
   fullName?: string;
+  orgSetup?: {
+    name: string;
+    type: 'solo' | 'clinic' | 'company';
+  };
 };
 
 type AuthContextType = {
@@ -81,10 +85,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const register = useCallback(
-    async ({ email, password, fullName }: RegisterInput) => {
+    async ({ email, password, fullName, orgSetup }: RegisterInput) => {
       await apiFetch('/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ email, password, fullName }),
+        body: JSON.stringify({ email, password, fullName, orgSetup }),
       });
 
       resetCsrfToken();

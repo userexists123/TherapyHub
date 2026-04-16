@@ -257,6 +257,7 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!role) {
       setLoading(false);
+      setAppointments([]);
       return;
     }
 
@@ -268,9 +269,7 @@ export default function DashboardPage() {
         setError('');
         setSuccess('');
 
-        const endpoint = isTherapist
-          ? '/appointments/me/schedule'
-          : '/appointments/me';
+        const endpoint = isTherapist ? '/appointments/me/schedule' : '/appointments/me';
 
         const data = await apiFetch<AppointmentListResponse>(endpoint);
 
@@ -420,8 +419,18 @@ export default function DashboardPage() {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-semibold text-[#4A4036]">Dashboard</h1>
-          <p className="mt-2 text-sm text-[#7B6F63]">Loading your dashboard...</p>
+          <p className="mt-2 text-sm text-[#7B6F63]">
+            Your account is ready, but you do not have an active organization yet.
+          </p>
         </div>
+
+        <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
+          <h2 className="text-lg font-semibold text-[#4A4036]">No organization context</h2>
+          <p className="mt-2 text-sm text-[#7B6F63]">
+            Join an organization through an invite, or register with a workspace if you want to
+            operate as a solo provider, clinic admin, or consumer organization admin.
+          </p>
+        </section>
       </div>
     );
   }

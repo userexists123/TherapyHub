@@ -1,0 +1,435 @@
+import type { Request, Response } from 'express';
+import {
+  badRequest,
+  conflict,
+  forbidden,
+  internalServerError,
+  notFound,
+} from '../utils/authResponses';
+import { getActiveOrgContext } from '../utils/orgContext';
+import {
+  assignBenefitEnrollmentForOrg,
+  createBenefitProgramForOrg,
+  getCurrentMemberBenefitSummary,
+  listBenefitEnrollmentsForOrg,
+  listBenefitProgramsForOrg,
+  listConsumerOrgMembers,
+  updateBenefitProgramForOrg,
+} from '../services/benefit.service';
+
+function parseDateValue(value: unknown, code: string): Date {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(code);
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(code);
+  }
+
+  return date;
+}
+
+function parsePositiveInteger(value: unknown, code: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new Error(code);
+  }
+
+  return value;
+}
+
+function parseCreateBenefitProgramInput(body: Request['body']) {
+  const payload = (body ?? {}) as Record<string, unknown>;
+
+  const name =
+    typeof payload.name === 'string' && payload.name.trim()
+      ? payload.name.trim()
+      : null;
+
+  if (!name) {
+    throw new Error('BENEFIT_PROGRAM_NAME_REQUIRED');
+  }
+
+  const sessionsAllowed = parsePositiveInteger(
+    payload.sessionsAllowed,
+    'BENEFIT_PROGRAM_SESSIONS_ALLOWED_INVALID'
+  );
+
+  const validFrom = parseDateValue(
+    payload.validFrom,
+    'BENEFIT_PROGRAM_VALID_FROM_INVALID'
+  );
+  const validUntil = parseDateValue(
+    payload.validUntil,
+    'BENEFIT_PROGRAM_VALID_UNTIL_INVALID'
+  );
+
+  if (validUntil <= validFrom) {
+    throw new Error('BENEFIT_PROGRAM_DATE_RANGE_INVALID');
+  }
+
+  return {
+    name,
+    description:
+      typeof payload.description === 'string' && payload.description.trim()
+        ? payload.description.trim()
+        : null,
+    sessionsAllowed,
+    validFrom,
+    validUntil,
+    isActive: payload.isActive === false ? false : true,
+  };
+}
+
+function parseUpdateBenefitProgramInput(body: Request['body']) {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const patch: {
+    name?: string;
+    description?: string | null;
+    sessionsAllowed?: number;
+    validFrom?: Date;
+    validUntil?: Date;
+    isActive?: boolean;
+  } = {};
+
+  if ('name' in payload) {
+    if (typeof payload.name !== 'string' || !payload.name.trim()) {
+      throw new Error('BENEFIT_PROGRAM_NAME_REQUIRED');
+    }
+
+    patch.name = payload.name.trim();
+  }
+
+  if ('description' in payload) {
+    patch.description =
+      typeof payload.description === 'string' && payload.description.trim()
+        ? payload.description.trim()
+        : null;
+  }
+
+  if ('sessionsAllowed' in payload) {
+    patch.sessionsAllowed = parsePositiveInteger(
+      payload.sessionsAllowed,
+      'BENEFIT_PROGRAM_SESSIONS_ALLOWED_INVALID'
+    );
+  }
+
+  if ('validFrom' in payload) {
+    patch.validFrom = parseDateValue(
+      payload.validFrom,
+      'BENEFIT_PROGRAM_VALID_FROM_INVALID'
+    );
+  }
+
+  if ('validUntil' in payload) {
+    patch.validUntil = parseDateValue(
+      payload.validUntil,
+      'BENEFIT_PROGRAM_VALID_UNTIL_INVALID'
+    );
+  }
+
+  if ('isActive' in payload) {
+    if (typeof payload.isActive !== 'boolean') {
+      throw new Error('BENEFIT_PROGRAM_IS_ACTIVE_INVALID');
+    }
+
+    patch.isActive = payload.isActive;
+  }
+
+  if (
+    patch.validFrom &&
+    patch.validUntil &&
+    patch.validUntil <= patch.validFrom
+  ) {
+    throw new Error('BENEFIT_PROGRAM_DATE_RANGE_INVALID');
+  }
+
+  return patch;
+}
+
+function parseProgramId(req: Request) {
+  const programId = req.params.programId;
+
+  if (!programId) {
+    throw new Error('BENEFIT_PROGRAM_ID_REQUIRED');
+  }
+
+  return programId;
+}
+
+function parseAssignEnrollmentInput(body: Request['body']) {
+  const payload = (body ?? {}) as Record<string, unknown>;
+
+  if (
+    typeof payload.memberMembershipId !== 'string' ||
+    !payload.memberMembershipId.trim()
+  ) {
+    throw new Error('MEMBER_MEMBERSHIP_ID_REQUIRED');
+  }
+
+  if (typeof payload.programId !== 'string' || !payload.programId.trim()) {
+    throw new Error('BENEFIT_PROGRAM_ID_REQUIRED');
+  }
+
+  return {
+    memberMembershipId: payload.memberMembershipId.trim(),
+    programId: payload.programId.trim(),
+  };
+}
+
+function toKnownErrorResponse(res: Response, err: Error) {
+  switch (err.message) {
+    case 'BENEFIT_PROGRAM_NAME_REQUIRED':
+      return badRequest(
+        res,
+        'Benefit program name is required.',
+        'VALIDATION_ERROR'
+      );
+    case 'BENEFIT_PROGRAM_SESSIONS_ALLOWED_INVALID':
+      return badRequest(
+        res,
+        'sessionsAllowed must be a positive integer.',
+        'VALIDATION_ERROR'
+      );
+    case 'BENEFIT_PROGRAM_VALID_FROM_INVALID':
+      return badRequest(
+        res,
+        'validFrom must be a valid date string.',
+        'VALIDATION_ERROR'
+      );
+    case 'BENEFIT_PROGRAM_VALID_UNTIL_INVALID':
+      return badRequest(
+        res,
+        'validUntil must be a valid date string.',
+        'VALIDATION_ERROR'
+      );
+    case 'BENEFIT_PROGRAM_DATE_RANGE_INVALID':
+      return badRequest(
+        res,
+        'validUntil must be after validFrom.',
+        'VALIDATION_ERROR'
+      );
+    case 'BENEFIT_PROGRAM_IS_ACTIVE_INVALID':
+      return badRequest(
+        res,
+        'isActive must be a boolean.',
+        'VALIDATION_ERROR'
+      );
+    case 'BENEFIT_PROGRAM_ID_REQUIRED':
+      return badRequest(
+        res,
+        'programId is required.',
+        'VALIDATION_ERROR'
+      );
+    case 'MEMBER_MEMBERSHIP_ID_REQUIRED':
+      return badRequest(
+        res,
+        'memberMembershipId is required.',
+        'VALIDATION_ERROR'
+      );
+    case 'CONSUMER_ORG_REQUIRED':
+      return forbidden(
+        res,
+        [],
+        'Benefits are available only for company organizations.',
+        'CONSUMER_ORG_REQUIRED'
+      );
+    case 'BENEFIT_PROGRAM_NOT_FOUND':
+      return notFound(
+        res,
+        'Benefit program not found.',
+        'BENEFIT_PROGRAM_NOT_FOUND'
+      );
+    case 'BENEFIT_PROGRAM_INACTIVE':
+      return conflict(
+        res,
+        'That benefit program is inactive and cannot be assigned.',
+        'BENEFIT_PROGRAM_INACTIVE'
+      );
+    case 'MEMBER_MEMBERSHIP_NOT_FOUND':
+      return notFound(
+        res,
+        'Member membership not found.',
+        'MEMBER_MEMBERSHIP_NOT_FOUND'
+      );
+    case 'MEMBER_MEMBERSHIP_ROLE_INVALID':
+      return conflict(
+        res,
+        'The selected membership does not belong to a member.',
+        'MEMBER_MEMBERSHIP_ROLE_INVALID'
+      );
+    case 'BENEFIT_ENROLLMENT_NOT_FOUND':
+      return notFound(
+        res,
+        'Benefit enrollment not found.',
+        'BENEFIT_ENROLLMENT_NOT_FOUND'
+      );
+    default:
+      return null;
+  }
+}
+
+export async function listBenefitProgramsHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const programs = await listBenefitProgramsForOrg(ctx.orgId);
+
+    return res.json({
+      ok: true,
+      programs,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('LIST BENEFIT PROGRAMS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function createBenefitProgramHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const input = parseCreateBenefitProgramInput(req.body);
+    const program = await createBenefitProgramForOrg(ctx.orgId, input);
+
+    return res.status(201).json({
+      ok: true,
+      program,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('CREATE BENEFIT PROGRAM ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function updateBenefitProgramHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const programId = parseProgramId(req);
+    const input = parseUpdateBenefitProgramInput(req.body);
+    const program = await updateBenefitProgramForOrg(ctx.orgId, programId, input);
+
+    return res.json({
+      ok: true,
+      program,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('UPDATE BENEFIT PROGRAM ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listBenefitMembersHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const members = await listConsumerOrgMembers(ctx.orgId);
+
+    return res.json({
+      ok: true,
+      members,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('LIST BENEFIT MEMBERS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listBenefitEnrollmentsHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const enrollments = await listBenefitEnrollmentsForOrg(ctx.orgId);
+
+    return res.json({
+      ok: true,
+      enrollments,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('LIST BENEFIT ENROLLMENTS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function assignBenefitEnrollmentHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const input = parseAssignEnrollmentInput(req.body);
+    const enrollment = await assignBenefitEnrollmentForOrg(ctx.orgId, input);
+
+    return res.status(201).json({
+      ok: true,
+      enrollment,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('ASSIGN BENEFIT ENROLLMENT ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function getCurrentMemberBenefitSummaryHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const summary = await getCurrentMemberBenefitSummary(
+      ctx.orgId,
+      ctx.membershipId
+    );
+
+    return res.json({
+      ok: true,
+      summary,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('GET CURRENT MEMBER BENEFIT SUMMARY ERROR:', err);
+    return internalServerError(res);
+  }
+}

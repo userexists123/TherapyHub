@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { generateCsrfToken } from '../lib/csrf';
 import { loginUser, registerUser } from '../services/auth.service';
 import { resolveDefaultOrgContextForUser } from '../models/membership.model';
+import { isOrganizationType, type OrganizationType } from '../models/organization.model';
 import {
   badRequest,
   conflict,
@@ -10,6 +11,43 @@ import {
 } from '../utils/authResponses';
 import { getSessionResponse, setAuthenticatedSession } from '../utils/sessionAuth';
 
+type RegisterOrgSetupInput = {
+  name: string;
+  type: OrganizationType;
+};
+
+function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | undefined {
+  const rawOrgSetup =
+    body?.orgSetup ??
+    (body?.organizationName || body?.organizationType
+      ? {
+          name: body.organizationName,
+          type: body.organizationType,
+        }
+      : undefined);
+
+  if (rawOrgSetup == null) {
+    return undefined;
+  }
+
+  if (
+    typeof rawOrgSetup !== 'object' ||
+    typeof rawOrgSetup.name !== 'string' ||
+    !rawOrgSetup.name.trim()
+  ) {
+    throw new Error('ORG_NAME_REQUIRED');
+  }
+
+  if (!isOrganizationType(rawOrgSetup.type)) {
+    throw new Error('INVALID_ORG_TYPE');
+  }
+
+  return {
+    name: rawOrgSetup.name.trim(),
+    type: rawOrgSetup.type,
+  };
+}
+
 export async function register(req: Request, res: Response) {
   const { email, password, fullName } = req.body ?? {};
 
@@ -17,8 +55,32 @@ export async function register(req: Request, res: Response) {
     return badRequest(res, 'Email and password are required.', 'VALIDATION_ERROR');
   }
 
+  let orgSetup: RegisterOrgSetupInput | undefined;
+
   try {
-    const user = await registerUser(email, password, fullName);
+    orgSetup = parseRegisterOrgSetup(req.body);
+  } catch (err) {
+    if (err instanceof Error && err.message === 'ORG_NAME_REQUIRED') {
+      return badRequest(
+        res,
+        'Organization name is required when creating an organization.',
+        'ORG_NAME_REQUIRED'
+      );
+    }
+
+    if (err instanceof Error && err.message === 'INVALID_ORG_TYPE') {
+      return badRequest(
+        res,
+        'Organization type must be solo, clinic, or company.',
+        'INVALID_ORG_TYPE'
+      );
+    }
+
+    return badRequest(res, 'Invalid registration payload.', 'VALIDATION_ERROR');
+  }
+
+  try {
+    const user = await registerUser(email, password, fullName, orgSetup);
 
     req.session.regenerate((err) => {
       if (err) {

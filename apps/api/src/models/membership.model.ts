@@ -18,6 +18,16 @@ export interface SessionOrgContext {
   membershipId: string | null;
 }
 
+export interface OrgMemberDirectoryItem {
+  membershipId: string;
+  userId: string;
+  role: OrgRole;
+  email: string;
+  fullName: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
@@ -59,6 +69,20 @@ export async function findMembershipByUserAndOrg(
   );
 }
 
+export async function getMembershipById(
+  orgId: string,
+  membershipId: string,
+  trx?: Knex.Transaction
+): Promise<OrgMembership | null> {
+  const db = getExecutor(trx);
+
+  return (
+    (await scopedToOrg<OrgMembership>(db, 'OrgMembership', orgId)
+      .andWhere({ id: membershipId })
+      .first()) ?? null
+  );
+}
+
 export async function findMembershipsByUserId(
   userId: string,
   trx?: Knex.Transaction
@@ -68,6 +92,29 @@ export async function findMembershipsByUserId(
   return db<OrgMembership>('OrgMembership')
     .where({ userId })
     .orderBy('createdAt', 'asc');
+}
+
+export async function listOrgMembersByRole(
+  orgId: string,
+  role: OrgRole,
+  trx?: Knex.Transaction
+): Promise<OrgMemberDirectoryItem[]> {
+  const db = getExecutor(trx);
+
+  return db('OrgMembership as membership')
+    .join('User as user', 'user.id', 'membership.userId')
+    .where('membership.orgId', orgId)
+    .andWhere('membership.role', role)
+    .select(
+      'membership.id as membershipId',
+      'membership.userId as userId',
+      'membership.role as role',
+      'membership.createdAt as createdAt',
+      'membership.updatedAt as updatedAt',
+      'user.email as email',
+      'user.fullName as fullName'
+    )
+    .orderBy('membership.createdAt', 'asc');
 }
 
 function pickDefaultMembership(memberships: OrgMembership[]): OrgMembership | null {
