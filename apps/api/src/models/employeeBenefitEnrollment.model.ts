@@ -120,6 +120,20 @@ export async function getEmployeeBenefitEnrollmentByMemberMembershipId(
   );
 }
 
+export async function getBenefitEnrollmentSummaryById(
+  orgId: string,
+  enrollmentId: string,
+  trx?: Knex.Transaction
+): Promise<BenefitEnrollmentSummary | null> {
+  const db = getExecutor(trx);
+
+  return (
+    (await createEnrollmentSummaryBaseQuery(db, orgId)
+      .andWhere('enrollment.id', enrollmentId)
+      .first()) ?? null
+  );
+}
+
 export async function getBenefitEnrollmentSummaryByMemberMembershipId(
   orgId: string,
   memberMembershipId: string,
@@ -161,4 +175,16 @@ export async function updateEmployeeBenefitEnrollment(
     });
 
   return getEmployeeBenefitEnrollmentById(orgId, enrollmentId, trx);
+}
+
+export async function deleteEmployeeBenefitEnrollment(
+  orgId: string,
+  enrollmentId: string,
+  trx?: Knex.Transaction
+): Promise<number> {
+  const db = getExecutor(trx);
+
+  return scopedToOrg<EmployeeBenefitEnrollment>(db, 'EmployeeBenefitEnrollment', orgId)
+    .andWhere({ id: enrollmentId })
+    .delete();
 }

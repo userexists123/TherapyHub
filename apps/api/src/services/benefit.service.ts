@@ -9,6 +9,8 @@ import {
 } from '../models/benefitProgram.model';
 import {
   createEmployeeBenefitEnrollment,
+  deleteEmployeeBenefitEnrollment,
+  getBenefitEnrollmentSummaryById,
   getBenefitEnrollmentSummaryByMemberMembershipId,
   getEmployeeBenefitEnrollmentByMemberMembershipId,
   listBenefitEnrollmentSummariesByOrg,
@@ -227,6 +229,27 @@ export async function assignBenefitEnrollmentForOrg(
     }
 
     return summary;
+  });
+}
+
+export async function unassignBenefitEnrollmentForOrg(
+  orgId: string,
+  enrollmentId: string
+): Promise<void> {
+  await getDb().transaction(async (trx: Knex.Transaction) => {
+    await assertConsumerOrganization(orgId, trx);
+
+    const enrollment = await getBenefitEnrollmentSummaryById(orgId, enrollmentId, trx);
+
+    if (!enrollment) {
+      throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+    }
+
+    const deletedCount = await deleteEmployeeBenefitEnrollment(orgId, enrollmentId, trx);
+
+    if (!deletedCount) {
+      throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+    }
   });
 }
 

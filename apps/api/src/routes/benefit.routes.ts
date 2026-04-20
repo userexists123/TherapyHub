@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
-import { requireAnyRole, requireRole } from '../middleware/rbac';
+import { requireRole } from '../middleware/rbac';
 import {
   assignBenefitEnrollmentHandler,
   createBenefitProgramHandler,
@@ -9,6 +9,7 @@ import {
   listBenefitEnrollmentsHandler,
   listBenefitMembersHandler,
   listBenefitProgramsHandler,
+  unassignBenefitEnrollmentHandler,
   updateBenefitProgramHandler,
 } from '../controllers/benefit.controller';
 
@@ -66,6 +67,14 @@ benefitRouter.post(
   '/enrollments',
   requireAuth,
   requireOrg,
-  requireAnyRole('OrgAdmin'),
+  requireRole('OrgAdmin'),
   assignBenefitEnrollmentHandler
+);
+
+benefitRouter.delete(
+  '/enrollments/:enrollmentId',
+  requireAuth,
+  requireOrg,
+  requireRole('OrgAdmin'),
+  unassignBenefitEnrollmentHandler
 );
