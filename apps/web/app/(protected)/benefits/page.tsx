@@ -18,6 +18,24 @@ import type {
   Organization,
 } from '@/types/benefits';
 
+type ProgramFormState = {
+  name: string;
+  description: string;
+  sessionsAllowed: string;
+  validFrom: string;
+  validUntil: string;
+  isActive: boolean;
+};
+
+const DEFAULT_PROGRAM_FORM: ProgramFormState = {
+  name: '',
+  description: '',
+  sessionsAllowed: '6',
+  validFrom: '',
+  validUntil: '',
+  isActive: true,
+};
+
 function toDateInputValue(value: string) {
   return value.slice(0, 10);
 }
@@ -32,6 +50,62 @@ function endOfDayIso(date: string) {
 
 function formatDate(value: string) {
   return new Date(value).toLocaleDateString();
+}
+
+function sortPrograms(programs: BenefitProgram[]) {
+  return [...programs].sort((a, b) => {
+    if (a.isActive !== b.isActive) {
+      return Number(b.isActive) - Number(a.isActive);
+    }
+
+    return a.validFrom.localeCompare(b.validFrom);
+  });
+}
+
+function upsertEnrollment(
+  current: BenefitEnrollment[],
+  nextEnrollment: BenefitEnrollment
+) {
+  const existingIndex = current.findIndex(
+    (item) => item.memberMembershipId === nextEnrollment.memberMembershipId
+  );
+
+  if (existingIndex === -1) {
+    return [...current, nextEnrollment];
+  }
+
+  const next = [...current];
+  next[existingIndex] = nextEnrollment;
+  return next;
+}
+
+function getProgramFormFromProgram(program: BenefitProgram): ProgramFormState {
+  return {
+    name: program.name,
+    description: program.description ?? '',
+    sessionsAllowed: String(program.sessionsAllowed),
+    validFrom: toDateInputValue(program.validFrom),
+    validUntil: toDateInputValue(program.validUntil),
+    isActive: program.isActive,
+  };
+}
+
+function validateProgramForm(form: ProgramFormState) {
+  if (!form.name.trim() || !form.validFrom || !form.validUntil || !form.sessionsAllowed.trim()) {
+    return 'Fill in all required program fields.';
+  }
+
+  const parsedSessionsAllowed = Number(form.sessionsAllowed);
+
+  if (!Number.isInteger(parsedSessionsAllowed) || parsedSessionsAllowed <= 0) {
+    return 'Sessions allowed must be a positive whole number.';
+  }
+
+  if (new Date(endOfDayIso(form.validUntil)).getTime() <= new Date(startOfDayIso(form.validFrom)).getTime()) {
+    return 'Valid until must be after valid from.';
+  }
+
+  return null;
 }
 
 function SummaryCard({
@@ -52,6 +126,140 @@ function SummaryCard({
   );
 }
 
+function ProgramForm({
+  title,
+  description,
+  form,
+  onChange,
+  onSubmit,
+  submitLabel,
+  submitting,
+  isEditing,
+  onCancelEdit,
+}: {
+  title: string;
+  description: string;
+  form: ProgramFormState;
+  onChange: (next: ProgramFormState) => void;
+  onSubmit: (e: FormEvent<HTMLFormElement>) => Promise<void>;
+  submitLabel: string;
+  submitting: boolean;
+  isEditing: boolean;
+  onCancelEdit: () => void;
+}) {
+  return (
+    <form
+      onSubmit={(e) => void onSubmit(e)}
+      className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm"
+    >
+      <div>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-[#4A4036]">{title}</h2>
+            <p className="mt-1 text-sm text-[#7B6F63]">{description}</p>
+          </div>
+
+          {isEditing ? (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8]"
+            >
+              Cancel
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <div>
+        <label className="text-sm text-[#6B5F53]">Program name</label>
+        <input
+          type="text"
+          value={form.name}
+          onChange={(e) => onChange({ ...form, name: e.target.value })}
+          className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+          placeholder="Employee Wellness 2026"
+        />
+      </div>
+
+      <div>
+        <label className="text-sm text-[#6B5F53]">Description</label>
+        <textarea
+          value={form.description}
+          onChange={(e) => onChange({ ...form, description: e.target.value })}
+          rows={3}
+          className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+          placeholder="Optional internal note or plan description"
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div>
+          <label className="text-sm text-[#6B5F53]">Sessions allowed</label>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={form.sessionsAllowed}
+            onChange={(e) => onChange({ ...form, sessionsAllowed: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+          />
+        </div>
+
+        <div>
+          <label className="text-sm text-[#6B5F53]">Valid from</label>
+          <input
+            type="date"
+            value={form.validFrom}
+            onChange={(e) => onChange({ ...form, validFrom: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+          />
+        </div>
+
+        <div>
+          <label className="text-sm text-[#6B5F53]">Valid until</label>
+          <input
+            type="date"
+            value={form.validUntil}
+            onChange={(e) => onChange({ ...form, validUntil: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+          />
+        </div>
+      </div>
+
+      <label className="flex items-center gap-3 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm text-[#4A4036]">
+        <input
+          type="checkbox"
+          checked={form.isActive}
+          onChange={(e) => onChange({ ...form, isActive: e.target.checked })}
+          className="h-4 w-4 rounded border-[#D0C3B5]"
+        />
+        Program is active and available for assignments
+      </label>
+
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="submit"
+          disabled={submitting}
+          className="rounded-xl bg-[#8B6B55] px-4 py-2 text-sm font-semibold text-[#FFF8F1] transition hover:bg-[#7B5E4B] disabled:opacity-60"
+        >
+          {submitting ? 'Saving...' : submitLabel}
+        </button>
+
+        {isEditing ? (
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm font-semibold text-[#4A4036] transition hover:bg-[#F6F1E8]"
+          >
+            Keep existing values
+          </button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
 export default function BenefitsPage() {
   const { orgContext } = useAuth();
   const role = orgContext?.role;
@@ -63,11 +271,8 @@ export default function BenefitsPage() {
   const [enrollments, setEnrollments] = useState<BenefitEnrollment[]>([]);
   const [memberSummary, setMemberSummary] = useState<CurrentMemberBenefitSummary | null>(null);
 
-  const [programName, setProgramName] = useState('');
-  const [programDescription, setProgramDescription] = useState('');
-  const [sessionsAllowed, setSessionsAllowed] = useState('6');
-  const [validFrom, setValidFrom] = useState('');
-  const [validUntil, setValidUntil] = useState('');
+  const [programForm, setProgramForm] = useState<ProgramFormState>(DEFAULT_PROGRAM_FORM);
+  const [editingProgramId, setEditingProgramId] = useState('');
 
   const [selectedMemberMembershipId, setSelectedMemberMembershipId] = useState('');
   const [selectedProgramId, setSelectedProgramId] = useState('');
@@ -83,10 +288,12 @@ export default function BenefitsPage() {
   const remainingSessions = memberSummary?.sessionsRemaining ?? 0;
   const activeEnrollment = memberSummary?.enrollment ?? null;
 
-  const activeProgramCount = useMemo(
-    () => programs.filter((program) => program.isActive).length,
+  const activePrograms = useMemo(
+    () => programs.filter((program) => program.isActive),
     [programs]
   );
+
+  const activeProgramCount = activePrograms.length;
 
   useEffect(() => {
     let cancelled = false;
@@ -124,17 +331,11 @@ export default function BenefitsPage() {
             return;
           }
 
-          setPrograms(programData.programs);
+          const nextPrograms = sortPrograms(programData.programs);
+
+          setPrograms(nextPrograms);
           setMembers(memberData.members);
           setEnrollments(enrollmentData.enrollments);
-
-          if (!selectedMemberMembershipId && memberData.members.length > 0) {
-            setSelectedMemberMembershipId(memberData.members[0].membershipId);
-          }
-
-          if (!selectedProgramId && programData.programs.length > 0) {
-            setSelectedProgramId(programData.programs[0].id);
-          }
         }
 
         if (isMember) {
@@ -172,65 +373,121 @@ export default function BenefitsPage() {
     return () => {
       cancelled = true;
     };
-  }, [isOrgAdmin, isMember, selectedMemberMembershipId, selectedProgramId]);
+  }, [isOrgAdmin, isMember]);
 
-  async function handleCreateProgram(e: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (!isOrgAdmin) {
+      return;
+    }
+
+    if (!selectedMemberMembershipId && members.length > 0) {
+      setSelectedMemberMembershipId(members[0].membershipId);
+    }
+  }, [isOrgAdmin, members, selectedMemberMembershipId]);
+
+  useEffect(() => {
+    if (!isOrgAdmin) {
+      return;
+    }
+
+    if (!selectedProgramId) {
+      const preferredProgram = activePrograms[0] ?? programs[0] ?? null;
+
+      if (preferredProgram) {
+        setSelectedProgramId(preferredProgram.id);
+      }
+
+      return;
+    }
+
+    const selectedStillExists = programs.some((program) => program.id === selectedProgramId);
+
+    if (!selectedStillExists) {
+      const fallbackProgram = activePrograms[0] ?? programs[0] ?? null;
+      setSelectedProgramId(fallbackProgram?.id ?? '');
+    }
+  }, [isOrgAdmin, programs, activePrograms, selectedProgramId]);
+
+  function resetProgramForm() {
+    setProgramForm(DEFAULT_PROGRAM_FORM);
+    setEditingProgramId('');
+  }
+
+  async function handleCreateOrUpdateProgram(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (submittingProgram) return;
 
-    if (!programName.trim() || !validFrom || !validUntil || !sessionsAllowed.trim()) {
-      setError('Fill in all required program fields.');
+    const validationError = validateProgramForm(programForm);
+
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
-    const parsedSessionsAllowed = Number(sessionsAllowed);
-
-    if (!Number.isInteger(parsedSessionsAllowed) || parsedSessionsAllowed <= 0) {
-      setError('Sessions allowed must be a positive whole number.');
-      return;
-    }
+    const parsedSessionsAllowed = Number(programForm.sessionsAllowed);
+    const payload = {
+      name: programForm.name.trim(),
+      description: programForm.description.trim() || null,
+      sessionsAllowed: parsedSessionsAllowed,
+      validFrom: startOfDayIso(programForm.validFrom),
+      validUntil: endOfDayIso(programForm.validUntil),
+      isActive: programForm.isActive,
+    };
 
     try {
       setSubmittingProgram(true);
       setError('');
       setSuccess('');
 
-      const data = await apiFetch<BenefitProgramResponse>('/benefits/programs', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: programName.trim(),
-          description: programDescription.trim() || null,
-          sessionsAllowed: parsedSessionsAllowed,
-          validFrom: startOfDayIso(validFrom),
-          validUntil: endOfDayIso(validUntil),
-          isActive: true,
-        }),
+      const endpoint = editingProgramId
+        ? `/benefits/programs/${editingProgramId}`
+        : '/benefits/programs';
+      const method = editingProgramId ? 'PATCH' : 'POST';
+
+      const data = await apiFetch<BenefitProgramResponse>(endpoint, {
+        method,
+        body: JSON.stringify(payload),
       });
 
-      const nextPrograms = [...programs, data.program].sort((a, b) =>
-        a.validFrom.localeCompare(b.validFrom)
+      const nextPrograms = sortPrograms(
+        editingProgramId
+          ? programs.map((program) =>
+              program.id === data.program.id ? data.program : program
+            )
+          : [...programs, data.program]
       );
 
       setPrograms(nextPrograms);
-      setProgramName('');
-      setProgramDescription('');
-      setSessionsAllowed('6');
-      setValidFrom('');
-      setValidUntil('');
       setSelectedProgramId(data.program.id);
-      setSuccess('Benefit program created successfully.');
+      resetProgramForm();
+      setSuccess(
+        editingProgramId
+          ? 'Benefit program updated successfully.'
+          : 'Benefit program created successfully.'
+      );
     } catch (err) {
       if (err instanceof ApiError) {
         setError(getErrorMessage(err.code, err.message));
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
-        setError('Failed to create benefit program.');
+        setError(
+          editingProgramId
+            ? 'Failed to update benefit program.'
+            : 'Failed to create benefit program.'
+        );
       }
     } finally {
       setSubmittingProgram(false);
     }
+  }
+
+  function handleStartEdit(program: BenefitProgram) {
+    setError('');
+    setSuccess('');
+    setEditingProgramId(program.id);
+    setProgramForm(getProgramFormFromProgram(program));
   }
 
   async function handleAssignEnrollment(e: FormEvent<HTMLFormElement>) {
@@ -259,20 +516,7 @@ export default function BenefitsPage() {
         }
       );
 
-      setEnrollments((current) => {
-        const existingIndex = current.findIndex(
-          (item) => item.memberMembershipId === data.enrollment.memberMembershipId
-        );
-
-        if (existingIndex === -1) {
-          return [...current, data.enrollment];
-        }
-
-        const next = [...current];
-        next[existingIndex] = data.enrollment;
-        return next;
-      });
-
+      setEnrollments((current) => upsertEnrollment(current, data.enrollment));
       setSuccess('Benefit enrollment saved successfully.');
     } catch (err) {
       if (err instanceof ApiError) {
@@ -383,7 +627,7 @@ export default function BenefitsPage() {
             <SummaryCard
               title="Active programs"
               value={String(activeProgramCount)}
-              helper="Programs currently marked as active."
+              helper="Programs currently marked as active and assignable."
             />
             <SummaryCard
               title="Enrolled members"
@@ -393,85 +637,25 @@ export default function BenefitsPage() {
           </div>
 
           <section className="grid gap-6 lg:grid-cols-2">
-            <form
-              onSubmit={handleCreateProgram}
-              className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm space-y-4"
-            >
-              <div>
-                <h2 className="text-lg font-semibold text-[#4A4036]">Create benefit program</h2>
-                <p className="mt-1 text-sm text-[#7B6F63]">
-                  Define the quota template company members can be assigned to.
-                </p>
-              </div>
-
-              <div>
-                <label className="text-sm text-[#6B5F53]">Program name</label>
-                <input
-                  type="text"
-                  value={programName}
-                  onChange={(e) => setProgramName(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-                  placeholder="Employee Mental Health 2026"
-                />
-              </div>
-
-              <div>
-                <label className="text-sm text-[#6B5F53]">Description</label>
-                <textarea
-                  value={programDescription}
-                  onChange={(e) => setProgramDescription(e.target.value)}
-                  rows={3}
-                  className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-                  placeholder="Optional internal note or plan description"
-                />
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div>
-                  <label className="text-sm text-[#6B5F53]">Sessions allowed</label>
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={sessionsAllowed}
-                    onChange={(e) => setSessionsAllowed(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-sm text-[#6B5F53]">Valid from</label>
-                  <input
-                    type="date"
-                    value={validFrom}
-                    onChange={(e) => setValidFrom(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-sm text-[#6B5F53]">Valid until</label>
-                  <input
-                    type="date"
-                    value={validUntil}
-                    onChange={(e) => setValidUntil(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={submittingProgram}
-                className="rounded-xl bg-[#8B6B55] px-4 py-2 text-sm font-semibold text-[#FFF8F1] transition hover:bg-[#7B5E4B] disabled:opacity-60"
-              >
-                {submittingProgram ? 'Saving...' : 'Create program'}
-              </button>
-            </form>
+            <ProgramForm
+              title={editingProgramId ? 'Edit benefit program' : 'Create benefit program'}
+              description={
+                editingProgramId
+                  ? 'Update quota, validity window, or active state without recreating the program.'
+                  : 'Define the quota template company members can be assigned to.'
+              }
+              form={programForm}
+              onChange={setProgramForm}
+              onSubmit={handleCreateOrUpdateProgram}
+              submitLabel={editingProgramId ? 'Save changes' : 'Create program'}
+              submitting={submittingProgram}
+              isEditing={Boolean(editingProgramId)}
+              onCancelEdit={resetProgramForm}
+            />
 
             <form
-              onSubmit={handleAssignEnrollment}
-              className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm space-y-4"
+              onSubmit={(e) => void handleAssignEnrollment(e)}
+              className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm"
             >
               <div>
                 <h2 className="text-lg font-semibold text-[#4A4036]">Assign member benefit</h2>
@@ -485,7 +669,7 @@ export default function BenefitsPage() {
                 <select
                   value={selectedMemberMembershipId}
                   onChange={(e) => setSelectedMemberMembershipId(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+                  className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
                 >
                   <option value="">Select member</option>
                   {members.map((member) => (
@@ -501,10 +685,10 @@ export default function BenefitsPage() {
                 <select
                   value={selectedProgramId}
                   onChange={(e) => setSelectedProgramId(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+                  className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
                 >
                   <option value="">Select program</option>
-                  {programs.map((program) => (
+                  {activePrograms.map((program) => (
                     <option key={program.id} value={program.id}>
                       {program.name} · {program.sessionsAllowed} sessions
                     </option>
@@ -512,9 +696,13 @@ export default function BenefitsPage() {
                 </select>
               </div>
 
+              <p className="text-sm text-[#7B6F63]">
+                Only active programs appear here so expired or paused plans are not assigned by mistake.
+              </p>
+
               <button
                 type="submit"
-                disabled={submittingEnrollment}
+                disabled={submittingEnrollment || members.length === 0 || activePrograms.length === 0}
                 className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm font-semibold text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:opacity-60"
               >
                 {submittingEnrollment ? 'Saving...' : 'Assign benefit'}
@@ -523,7 +711,15 @@ export default function BenefitsPage() {
           </section>
 
           <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-[#4A4036]">Programs</h2>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-[#4A4036]">Programs</h2>
+                <p className="mt-1 text-sm text-[#7B6F63]">
+                  Review each quota template and switch any one into edit mode when policy changes.
+                </p>
+              </div>
+            </div>
+
             <div className="mt-4 grid gap-4">
               {programs.length === 0 ? (
                 <p className="text-sm text-[#7B6F63]">No benefit programs yet.</p>
@@ -533,20 +729,41 @@ export default function BenefitsPage() {
                     key={program.id}
                     className="rounded-2xl border border-[#E5DDD2] bg-white p-4"
                   >
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
-                        <h3 className="text-base font-semibold text-[#4A4036]">{program.name}</h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-semibold text-[#4A4036]">{program.name}</h3>
+                          <span className="rounded-full bg-[#F6F1E8] px-2.5 py-1 text-xs text-[#6B5F53]">
+                            {program.isActive ? 'Active' : 'Inactive'}
+                          </span>
+                        </div>
                         {program.description ? (
                           <p className="mt-1 text-sm text-[#7B6F63]">{program.description}</p>
                         ) : null}
                       </div>
-                      <span className="text-xs text-[#8A7C70]">
-                        {program.isActive ? 'Active' : 'Inactive'}
-                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleStartEdit(program)}
+                        className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8]"
+                      >
+                        Edit
+                      </button>
                     </div>
-                    <div className="mt-3 text-sm text-[#6B5F53]">
-                      {program.sessionsAllowed} sessions · {formatDate(program.validFrom)} to{' '}
-                      {formatDate(program.validUntil)}
+
+                    <div className="mt-3 grid gap-3 text-sm text-[#6B5F53] sm:grid-cols-3">
+                      <div>
+                        <p className="font-medium text-[#4A4036]">Quota</p>
+                        <p>{program.sessionsAllowed} sessions</p>
+                      </div>
+                      <div>
+                        <p className="font-medium text-[#4A4036]">Valid from</p>
+                        <p>{formatDate(program.validFrom)}</p>
+                      </div>
+                      <div>
+                        <p className="font-medium text-[#4A4036]">Valid until</p>
+                        <p>{formatDate(program.validUntil)}</p>
+                      </div>
                     </div>
                   </article>
                 ))
@@ -577,8 +794,7 @@ export default function BenefitsPage() {
 
                     <div className="mt-3 text-sm text-[#6B5F53]">
                       Used {enrollment.sessionsUsed} of {enrollment.sessionsAllowed} sessions ·{' '}
-                      Valid {formatDate(enrollment.validFrom)} to{' '}
-                      {formatDate(enrollment.validUntil)}
+                      Valid {formatDate(enrollment.validFrom)} to {formatDate(enrollment.validUntil)}
                     </div>
                   </article>
                 ))
@@ -631,8 +847,7 @@ export default function BenefitsPage() {
                 </p>
                 <p>
                   <span className="font-medium text-[#4A4036]">Validity:</span>{' '}
-                  {formatDate(activeEnrollment.validFrom)} to{' '}
-                  {formatDate(activeEnrollment.validUntil)}
+                  {formatDate(activeEnrollment.validFrom)} to {formatDate(activeEnrollment.validUntil)}
                 </p>
                 {activeEnrollment.programDescription ? (
                   <p>
