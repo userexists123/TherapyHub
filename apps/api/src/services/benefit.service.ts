@@ -62,6 +62,12 @@ async function assertConsumerOrganization(orgId: string, trx?: Knex.Transaction)
   return org;
 }
 
+function assertBenefitProgramDateRange(validFrom: Date, validUntil: Date) {
+  if (validUntil <= validFrom) {
+    throw new Error('BENEFIT_PROGRAM_DATE_RANGE_INVALID');
+  }
+}
+
 export async function listBenefitProgramsForOrg(
   orgId: string
 ): Promise<BenefitProgram[]> {
@@ -74,6 +80,7 @@ export async function createBenefitProgramForOrg(
   input: CreateBenefitProgramInput
 ): Promise<BenefitProgram> {
   await assertConsumerOrganization(orgId);
+  assertBenefitProgramDateRange(input.validFrom, input.validUntil);
 
   const now = new Date();
 
@@ -103,6 +110,11 @@ export async function updateBenefitProgramForOrg(
   if (!existing) {
     throw new Error('BENEFIT_PROGRAM_NOT_FOUND');
   }
+
+  assertBenefitProgramDateRange(
+    input.validFrom ?? existing.validFrom,
+    input.validUntil ?? existing.validUntil
+  );
 
   const updated = await updateBenefitProgram(orgId, programId, input);
 
