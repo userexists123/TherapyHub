@@ -79,6 +79,13 @@ function upsertEnrollment(
   return next;
 }
 
+function removeEnrollment(
+  current: BenefitEnrollment[],
+  enrollmentId: string
+) {
+  return current.filter((item) => item.id !== enrollmentId);
+}
+
 function getProgramFormFromProgram(program: BenefitProgram): ProgramFormState {
   return {
     name: program.name,
@@ -279,6 +286,7 @@ export default function BenefitsPage() {
 
   const [submittingProgram, setSubmittingProgram] = useState(false);
   const [submittingEnrollment, setSubmittingEnrollment] = useState(false);
+  const [deletingEnrollmentId, setDeletingEnrollmentId] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -294,6 +302,14 @@ export default function BenefitsPage() {
   );
 
   const activeProgramCount = activePrograms.length;
+
+  const enrollmentByMemberMembershipId = useMemo(() => {
+    return new Map(enrollments.map((enrollment) => [enrollment.memberMembershipId, enrollment]));
+  }, [enrollments]);
+
+  const selectedMemberEnrollment = selectedMemberMembershipId
+    ? enrollmentByMemberMembershipId.get(selectedMemberMembershipId) ?? null
+    : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -517,7 +533,11 @@ export default function BenefitsPage() {
       );
 
       setEnrollments((current) => upsertEnrollment(current, data.enrollment));
-      setSuccess('Benefit enrollment saved successfully.');
+      setSuccess(
+        selectedMemberEnrollment
+          ? 'Benefit enrollment updated successfully.'
+          : 'Benefit enrollment assigned successfully.'
+      );
     } catch (err) {
       if (err instanceof ApiError) {
         setError(getErrorMessage(err.code, err.message));
@@ -528,6 +548,44 @@ export default function BenefitsPage() {
       }
     } finally {
       setSubmittingEnrollment(false);
+    }
+  }
+
+  async function handleUnassignEnrollment(enrollment: BenefitEnrollment) {
+    if (deletingEnrollmentId) {
+      return;
+    }
+
+    const memberLabel = enrollment.memberFullName?.trim() || enrollment.memberEmail;
+    const confirmed = window.confirm(
+      `Remove the current benefit assignment for ${memberLabel}?`
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setDeletingEnrollmentId(enrollment.id);
+      setError('');
+      setSuccess('');
+
+      await apiFetch<{ ok: boolean }>(`/benefits/enrollments/${enrollment.id}`, {
+        method: 'DELETE',
+      });
+
+      setEnrollments((current) => removeEnrollment(current, enrollment.id));
+      setSuccess('Benefit enrollment removed successfully.');
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(getErrorMessage(err.code, err.message));
+      } else if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError('Failed to remove benefit enrollment.');
+      }
+    } finally {
+      setDeletingEnrollmentId('');
     }
   }
 
@@ -672,11 +730,16 @@ export default function BenefitsPage() {
                   className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
                 >
                   <option value="">Select member</option>
-                  {members.map((member) => (
-                    <option key={member.membershipId} value={member.membershipId}>
-                      {member.fullName?.trim() || member.email} · {member.email}
-                    </option>
-                  ))}
+                  {members.map((member) => {
+                    const enrollment = enrollmentByMemberMembershipId.get(member.membershipId);
+
+                    return (
+                      <option key={member.membershipId} value={member.membershipId}>
+                        {member.fullName?.trim() || member.email} · {member.email}
+                        {enrollment ? ` · Current: ${enrollment.programName}` : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -696,6 +759,24 @@ export default function BenefitsPage() {
                 </select>
               </div>
 
+              {selectedMemberEnrollment ? (
+                <div className="rounded-2xl border border-[#E5DDD2] bg-white p-4 text-sm text-[#6B5F53]">
+                  <p className="font-medium text-[#4A4036]">Current assignment</p>
+                  <p className="mt-2">
+                    {selectedMemberEnrollment.programName} · Used {selectedMemberEnrollment.sessionsUsed}{' '}
+                    of {selectedMemberEnrollment.sessionsAllowed}
+                  </p>
+                  <p className="mt-1 text-[#7B6F63]">
+                    Valid {formatDate(selectedMemberEnrollment.validFrom)} to{' '}
+                    {formatDate(selectedMemberEnrollment.validUntil)}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-sm text-[#7B6F63]">
+                  This member does not have an active enrollment yet.
+                </p>
+              )}
+
               <p className="text-sm text-[#7B6F63]">
                 Only active programs appear here so expired or paused plans are not assigned by mistake.
               </p>
@@ -705,7 +786,11 @@ export default function BenefitsPage() {
                 disabled={submittingEnrollment || members.length === 0 || activePrograms.length === 0}
                 className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm font-semibold text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:opacity-60"
               >
-                {submittingEnrollment ? 'Saving...' : 'Assign benefit'}
+                {submittingEnrollment
+                  ? 'Saving...'
+                  : selectedMemberEnrollment
+                    ? 'Update assignment'
+                    : 'Assign benefit'}
               </button>
             </form>
           </section>
@@ -782,14 +867,27 @@ export default function BenefitsPage() {
                     key={enrollment.id}
                     className="rounded-2xl border border-[#E5DDD2] bg-white p-4"
                   >
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
-                        <h3 className="text-base font-semibold text-[#4A4036]">
-                          {enrollment.memberFullName?.trim() || enrollment.memberEmail}
-                        </h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-semibold text-[#4A4036]">
+                            {enrollment.memberFullName?.trim() || enrollment.memberEmail}
+                          </h3>
+                          <span className="rounded-full bg-[#F6F1E8] px-2.5 py-1 text-xs text-[#6B5F53]">
+                            {enrollment.programName}
+                          </span>
+                        </div>
                         <p className="mt-1 text-sm text-[#7B6F63]">{enrollment.memberEmail}</p>
                       </div>
-                      <span className="text-xs text-[#8A7C70]">{enrollment.programName}</span>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleUnassignEnrollment(enrollment)}
+                        disabled={deletingEnrollmentId === enrollment.id}
+                        className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:opacity-60"
+                      >
+                        {deletingEnrollmentId === enrollment.id ? 'Removing...' : 'Unassign'}
+                      </button>
                     </div>
 
                     <div className="mt-3 text-sm text-[#6B5F53]">

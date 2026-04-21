@@ -14,6 +14,7 @@ import {
   listBenefitEnrollmentsForOrg,
   listBenefitProgramsForOrg,
   listConsumerOrgMembers,
+  unassignBenefitEnrollmentForOrg,
   updateBenefitProgramForOrg,
 } from '../services/benefit.service';
 
@@ -158,6 +159,16 @@ function parseProgramId(req: Request) {
   return programId;
 }
 
+function parseEnrollmentId(req: Request) {
+  const enrollmentId = req.params.enrollmentId;
+
+  if (!enrollmentId) {
+    throw new Error('BENEFIT_ENROLLMENT_ID_REQUIRED');
+  }
+
+  return enrollmentId;
+}
+
 function parseAssignEnrollmentInput(body: Request['body']) {
   const payload = (body ?? {}) as Record<string, unknown>;
 
@@ -220,6 +231,12 @@ function toKnownErrorResponse(res: Response, err: Error) {
       return badRequest(
         res,
         'programId is required.',
+        'VALIDATION_ERROR'
+      );
+    case 'BENEFIT_ENROLLMENT_ID_REQUIRED':
+      return badRequest(
+        res,
+        'enrollmentId is required.',
         'VALIDATION_ERROR'
       );
     case 'MEMBER_MEMBERSHIP_ID_REQUIRED':
@@ -402,6 +419,29 @@ export async function assignBenefitEnrollmentHandler(req: Request, res: Response
     }
 
     console.error('ASSIGN BENEFIT ENROLLMENT ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function unassignBenefitEnrollmentHandler(req: Request, res: Response) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const enrollmentId = parseEnrollmentId(req);
+
+    await unassignBenefitEnrollmentForOrg(ctx.orgId, enrollmentId);
+
+    return res.json({
+      ok: true,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('UNASSIGN BENEFIT ENROLLMENT ERROR:', err);
     return internalServerError(res);
   }
 }
