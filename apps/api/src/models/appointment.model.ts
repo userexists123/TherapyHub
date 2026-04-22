@@ -13,6 +13,7 @@ export interface Appointment {
   therapistId: string;
   availabilitySlotId: string;
   memberMembershipId: string;
+  benefitEnrollmentId: string | null;
   status: AppointmentStatus;
   startsAt: Date;
   endsAt: Date;
@@ -25,6 +26,7 @@ export interface Appointment {
 }
 
 export interface AppointmentPatch {
+  benefitEnrollmentId?: string | null;
   status?: AppointmentStatus;
   cancelledAt?: Date | null;
   cancellationReason?: string | null;
@@ -36,6 +38,7 @@ export type CreateAppointmentInput = {
   therapistId: string;
   availabilitySlotId: string;
   memberMembershipId: string;
+  benefitEnrollmentId: string | null;
   status: AppointmentStatus;
   startsAt: Date;
   endsAt: Date;
@@ -49,16 +52,15 @@ export type AppointmentDashboardItem = Appointment & {
   therapistName: string;
   memberName: string | null;
   memberEmail: string;
+  providerOrgName: string;
+  providerOrgType: string;
 };
 
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
 
-function createAppointmentDashboardBaseQuery(
-  db: Knex | Knex.Transaction,
-  orgId: string
-) {
+function createAppointmentDashboardBaseQuery(db: Knex | Knex.Transaction) {
   return db('Appointment as appointment')
     .join('Therapist as therapist', function joinTherapist(this: Knex.JoinClause) {
       this.on('therapist.id', '=', 'appointment.therapistId').andOn(
@@ -67,24 +69,16 @@ function createAppointmentDashboardBaseQuery(
         'appointment.orgId'
       );
     })
-    .join(
-      'OrgMembership as memberMembership',
-      function joinMemberMembership(this: Knex.JoinClause) {
-        this.on('memberMembership.id', '=', 'appointment.memberMembershipId').andOn(
-          'memberMembership.orgId',
-          '=',
-          'appointment.orgId'
-        );
-      }
-    )
+    .join('Organization as providerOrg', 'providerOrg.id', 'appointment.orgId')
+    .join('OrgMembership as memberMembership', 'memberMembership.id', 'appointment.memberMembershipId')
     .join('User as memberUser', 'memberUser.id', 'memberMembership.userId')
-    .where('appointment.orgId', orgId)
     .select(
       'appointment.id',
       'appointment.orgId',
       'appointment.therapistId',
       'appointment.availabilitySlotId',
       'appointment.memberMembershipId',
+      'appointment.benefitEnrollmentId',
       'appointment.status',
       'appointment.startsAt',
       'appointment.endsAt',
@@ -96,7 +90,9 @@ function createAppointmentDashboardBaseQuery(
       'appointment.updatedAt',
       'therapist.fullName as therapistName',
       'memberUser.fullName as memberName',
-      'memberUser.email as memberEmail'
+      'memberUser.email as memberEmail',
+      'providerOrg.name as providerOrgName',
+      'providerOrg.type as providerOrgType'
     );
 }
 
@@ -127,6 +123,20 @@ export async function getAppointmentById(
   );
 }
 
+export async function getAppointmentByIdForMemberMembership(
+  memberMembershipId: string,
+  appointmentId: string,
+  trx?: Knex.Transaction
+): Promise<Appointment | null> {
+  const db = getExecutor(trx);
+
+  return (
+    (await db<Appointment>('Appointment')
+      .where({ id: appointmentId, memberMembershipId })
+      .first()) ?? null
+  );
+}
+
 export async function getAppointmentDashboardItemById(
   orgId: string,
   appointmentId: string,
@@ -135,58 +145,26 @@ export async function getAppointmentDashboardItemById(
   const db = getExecutor(trx);
 
   return (
-    (await createAppointmentDashboardBaseQuery(db, orgId)
+    (await createAppointmentDashboardBaseQuery(db)
+      .where('appointment.orgId', orgId)
       .andWhere('appointment.id', appointmentId)
       .first()) ?? null
   );
 }
 
-export async function listAppointmentsForTherapist(
-  orgId: string,
-  therapistId: string,
-  trx?: Knex.Transaction
-): Promise<Appointment[]> {
-  const db = getExecutor(trx);
-
-  return scopedToOrg<Appointment>(db, 'Appointment', orgId)
-    .andWhere({ therapistId })
-    .orderBy('startsAt', 'asc');
-}
-
-export async function listAppointmentDashboardItemsForTherapist(
-  orgId: string,
-  therapistId: string,
-  trx?: Knex.Transaction
-): Promise<AppointmentDashboardItem[]> {
-  const db = getExecutor(trx);
-
-  return createAppointmentDashboardBaseQuery(db, orgId)
-    .andWhere('appointment.therapistId', therapistId)
-    .orderBy('appointment.startsAt', 'asc');
-}
-
-export async function listAppointmentsForMemberMembership(
-  orgId: string,
+export async function getAppointmentDashboardItemByIdForMemberMembership(
   memberMembershipId: string,
+  appointmentId: string,
   trx?: Knex.Transaction
-): Promise<Appointment[]> {
+): Promise<AppointmentDashboardItem | null> {
   const db = getExecutor(trx);
 
-  return scopedToOrg<Appointment>(db, 'Appointment', orgId)
-    .andWhere({ memberMembershipId })
-    .orderBy('startsAt', 'asc');
-}
-
-export async function listAppointmentDashboardItemsForMemberMembership(
-  orgId: string,
-  memberMembershipId: string,
-  trx?: Knex.Transaction
-): Promise<AppointmentDashboardItem[]> {
-  const db = getExecutor(trx);
-
-  return createAppointmentDashboardBaseQuery(db, orgId)
-    .andWhere('appointment.memberMembershipId', memberMembershipId)
-    .orderBy('appointment.startsAt', 'asc');
+  return (
+    (await createAppointmentDashboardBaseQuery(db)
+      .where('appointment.memberMembershipId', memberMembershipId)
+      .andWhere('appointment.id', appointmentId)
+      .first()) ?? null
+  );
 }
 
 export async function findSlotBlockingAppointmentByAvailabilitySlotId(
@@ -200,8 +178,33 @@ export async function findSlotBlockingAppointmentByAvailabilitySlotId(
     (await scopedToOrg<Appointment>(db, 'Appointment', orgId)
       .andWhere({ availabilitySlotId })
       .whereIn('status', SLOT_BLOCKING_APPOINTMENT_STATUSES)
+      .orderBy('createdAt', 'asc')
       .first()) ?? null
   );
+}
+
+export async function listAppointmentDashboardItemsForMemberMembership(
+  memberMembershipId: string,
+  trx?: Knex.Transaction
+): Promise<AppointmentDashboardItem[]> {
+  const db = getExecutor(trx);
+
+  return createAppointmentDashboardBaseQuery(db)
+    .where('appointment.memberMembershipId', memberMembershipId)
+    .orderBy('appointment.startsAt', 'asc');
+}
+
+export async function listAppointmentDashboardItemsForTherapist(
+  orgId: string,
+  therapistId: string,
+  trx?: Knex.Transaction
+): Promise<AppointmentDashboardItem[]> {
+  const db = getExecutor(trx);
+
+  return createAppointmentDashboardBaseQuery(db)
+    .where('appointment.orgId', orgId)
+    .andWhere('appointment.therapistId', therapistId)
+    .orderBy('appointment.startsAt', 'asc');
 }
 
 export async function updateAppointment(
@@ -220,4 +223,22 @@ export async function updateAppointment(
     });
 
   return getAppointmentById(orgId, appointmentId, trx);
+}
+
+export async function updateAppointmentForMemberMembership(
+  memberMembershipId: string,
+  appointmentId: string,
+  patch: AppointmentPatch,
+  trx?: Knex.Transaction
+): Promise<Appointment | null> {
+  const db = getExecutor(trx);
+
+  await db<Appointment>('Appointment')
+    .where({ id: appointmentId, memberMembershipId })
+    .update({
+      ...patch,
+      updatedAt: new Date(),
+    });
+
+  return getAppointmentByIdForMemberMembership(memberMembershipId, appointmentId, trx);
 }

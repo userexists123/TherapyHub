@@ -93,6 +93,24 @@ function toKnownErrorResponse(res: Response, err: Error) {
         'This slot has already been reserved.',
         'APPOINTMENT_SLOT_ALREADY_RESERVED'
       );
+    case 'BENEFIT_ENROLLMENT_REQUIRED':
+      return conflict(
+        res,
+        'You need an active company benefit before booking this session.',
+        'BENEFIT_ENROLLMENT_REQUIRED'
+      );
+    case 'BENEFIT_ENROLLMENT_INACTIVE':
+      return conflict(
+        res,
+        'Your current company benefit is inactive or outside its valid dates.',
+        'BENEFIT_ENROLLMENT_INACTIVE'
+      );
+    case 'BENEFIT_ENROLLMENT_EXHAUSTED':
+      return conflict(
+        res,
+        'Your company benefit has no sessions remaining.',
+        'BENEFIT_ENROLLMENT_EXHAUSTED'
+      );
     case 'APPOINTMENT_STATUS_INVALID':
       return conflict(
         res,

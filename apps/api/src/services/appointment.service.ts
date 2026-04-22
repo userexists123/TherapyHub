@@ -4,30 +4,37 @@ import { getDb } from '../db/knex';
 import {
   createAppointment,
   getAppointmentById,
+  getAppointmentByIdForMemberMembership,
   getAppointmentDashboardItemById,
+  getAppointmentDashboardItemByIdForMemberMembership,
   listAppointmentDashboardItemsForMemberMembership,
   listAppointmentDashboardItemsForTherapist,
   findSlotBlockingAppointmentByAvailabilitySlotId,
   updateAppointment,
+  updateAppointmentForMemberMembership,
   type Appointment,
   type AppointmentDashboardItem,
 } from '../models/appointment.model';
-import { getAvailabilitySlotById } from '../models/availabilitySlot.model';
+import { getAvailabilitySlotByIdGlobal } from '../models/availabilitySlot.model';
 import {
   getTherapistById,
   getTherapistByMembershipId,
 } from '../models/therapist.model';
+import {
+  consumeBenefitEnrollmentForBooking,
+  releaseConsumedBenefitEnrollmentById,
+} from './benefit.service';
 
 const MEMBER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed']);
 const THERAPIST_PENDING_STATUS = 'pending';
 
 export async function requestAppointment(
-  orgId: string,
+  memberOrgId: string,
   memberMembershipId: string,
   availabilitySlotId: string
 ): Promise<Appointment> {
   return getDb().transaction(async (trx: Knex.Transaction) => {
-    const slot = await getAvailabilitySlotById(orgId, availabilitySlotId, trx);
+    const slot = await getAvailabilitySlotByIdGlobal(availabilitySlotId, trx);
 
     if (!slot) {
       throw new Error('APPOINTMENT_SLOT_NOT_FOUND');
@@ -37,7 +44,7 @@ export async function requestAppointment(
       throw new Error('APPOINTMENT_SLOT_NOT_BOOKABLE');
     }
 
-    const therapist = await getTherapistById(orgId, slot.therapistId, trx);
+    const therapist = await getTherapistById(slot.orgId, slot.therapistId, trx);
 
     if (!therapist) {
       throw new Error('THERAPIST_PROFILE_NOT_FOUND');
@@ -47,26 +54,32 @@ export async function requestAppointment(
       throw new Error('THERAPIST_PROFILE_INACTIVE');
     }
 
-    const existing =
-      await findSlotBlockingAppointmentByAvailabilitySlotId(
-        orgId,
-        availabilitySlotId,
-        trx
-      );
+    const existing = await findSlotBlockingAppointmentByAvailabilitySlotId(
+      slot.orgId,
+      availabilitySlotId,
+      trx
+    );
 
     if (existing) {
       throw new Error('APPOINTMENT_SLOT_ALREADY_RESERVED');
     }
+
+    const consumedEnrollment = await consumeBenefitEnrollmentForBooking(
+      memberOrgId,
+      memberMembershipId,
+      trx
+    );
 
     const now = new Date();
 
     return createAppointment(
       {
         id: randomUUID(),
-        orgId,
+        orgId: slot.orgId,
         therapistId: slot.therapistId,
         availabilitySlotId: slot.id,
         memberMembershipId,
+        benefitEnrollmentId: consumedEnrollment?.id ?? null,
         status: 'pending',
         startsAt: slot.startsAt,
         endsAt: slot.endsAt,
@@ -81,10 +94,10 @@ export async function requestAppointment(
 }
 
 export async function listCurrentMemberAppointments(
-  orgId: string,
+  _memberOrgId: string,
   memberMembershipId: string
 ): Promise<AppointmentDashboardItem[]> {
-  return listAppointmentDashboardItemsForMemberMembership(orgId, memberMembershipId);
+  return listAppointmentDashboardItemsForMemberMembership(memberMembershipId);
 }
 
 export async function listCurrentTherapistAppointments(
@@ -190,6 +203,11 @@ export async function declineCurrentTherapistAppointment(
       throw new Error('APPOINTMENT_STATUS_INVALID');
     }
 
+    await releaseConsumedBenefitEnrollmentById(
+      appointment.benefitEnrollmentId,
+      trx
+    );
+
     const updated = await updateAppointment(
       orgId,
       appointmentId,
@@ -218,12 +236,16 @@ export async function declineCurrentTherapistAppointment(
 }
 
 export async function cancelCurrentMemberAppointment(
-  orgId: string,
+  _memberOrgId: string,
   memberMembershipId: string,
   appointmentId: string
 ): Promise<AppointmentDashboardItem> {
   return getDb().transaction(async (trx: Knex.Transaction) => {
-    const appointment = await getAppointmentById(orgId, appointmentId, trx);
+    const appointment = await getAppointmentByIdForMemberMembership(
+      memberMembershipId,
+      appointmentId,
+      trx
+    );
 
     if (!appointment) {
       throw new Error('APPOINTMENT_NOT_FOUND');
@@ -237,8 +259,13 @@ export async function cancelCurrentMemberAppointment(
       throw new Error('APPOINTMENT_STATUS_INVALID');
     }
 
-    const updated = await updateAppointment(
-      orgId,
+    await releaseConsumedBenefitEnrollmentById(
+      appointment.benefitEnrollmentId,
+      trx
+    );
+
+    const updated = await updateAppointmentForMemberMembership(
+      memberMembershipId,
       appointmentId,
       {
         status: 'cancelled',
@@ -252,8 +279,8 @@ export async function cancelCurrentMemberAppointment(
       throw new Error('APPOINTMENT_NOT_FOUND');
     }
 
-    const dashboardItem = await getAppointmentDashboardItemById(
-      orgId,
+    const dashboardItem = await getAppointmentDashboardItemByIdForMemberMembership(
+      memberMembershipId,
       appointmentId,
       trx
     );

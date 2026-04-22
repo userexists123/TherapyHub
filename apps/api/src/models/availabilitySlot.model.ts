@@ -68,6 +68,15 @@ export async function getAvailabilitySlotById(
   );
 }
 
+export async function getAvailabilitySlotByIdGlobal(
+  slotId: string,
+  trx?: Knex.Transaction
+): Promise<AvailabilitySlot | null> {
+  const db = getExecutor(trx);
+
+  return (await db<AvailabilitySlot>('AvailabilitySlot').where({ id: slotId }).first()) ?? null;
+}
+
 export async function listAvailabilitySlotsForTherapist(
   orgId: string,
   therapistId: string,
@@ -105,6 +114,26 @@ export async function listAvailabilitySlotsForTherapists(
     'therapistId',
     therapistIds
   );
+
+  applyAvailabilityRangeOverlap(query, range);
+
+  return query.orderBy('startsAt', 'asc');
+}
+
+export async function listAvailabilitySlotsForTherapistsGlobal(
+  therapistIds: string[],
+  range: {
+    startsAt?: Date;
+    endsAt?: Date;
+  } = {},
+  trx?: Knex.Transaction
+): Promise<AvailabilitySlot[]> {
+  if (therapistIds.length === 0) {
+    return [];
+  }
+
+  const db = getExecutor(trx);
+  const query = db<AvailabilitySlot>('AvailabilitySlot').whereIn('therapistId', therapistIds);
 
   applyAvailabilityRangeOverlap(query, range);
 
