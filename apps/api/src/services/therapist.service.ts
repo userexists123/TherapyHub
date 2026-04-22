@@ -2,8 +2,9 @@ import { randomUUID } from 'crypto';
 import {
   createTherapist,
   getTherapistByMembershipId,
-  listTherapistsByOrg,
+  listDiscoverableTherapistsAcrossProviderOrgs,
   updateTherapist,
+  type DiscoverableTherapistRecord,
   type Therapist,
   type TherapistProfilePatch,
 } from '../models/therapist.model';
@@ -13,7 +14,7 @@ import {
   findOverlappingAvailabilitySlot,
   getAvailabilitySlotById,
   listAvailabilitySlotsForTherapist,
-  listAvailabilitySlotsForTherapists,
+  listAvailabilitySlotsForTherapistsGlobal,
   updateAvailabilitySlot,
   type AvailabilitySlot,
 } from '../models/availabilitySlot.model';
@@ -45,7 +46,7 @@ export type TherapistDiscoveryFilters = {
   endsAt?: Date;
 };
 
-export type DiscoverableTherapist = Therapist & {
+export type DiscoverableTherapist = DiscoverableTherapistRecord & {
   matchingAvailabilitySlots: AvailabilitySlot[];
 };
 
@@ -217,11 +218,10 @@ export async function deleteCurrentTherapistAvailabilitySlot(
 }
 
 export async function discoverTherapists(
-  orgId: string,
+  _memberOrgId: string,
   filters: TherapistDiscoveryFilters = {}
 ): Promise<DiscoverableTherapist[]> {
-  let therapists = await listTherapistsByOrg(orgId);
-  therapists = therapists.filter((therapist) => therapist.isActive);
+  let therapists = await listDiscoverableTherapistsAcrossProviderOrgs();
 
   if (filters.specialty) {
     const normalizedSpecialty = normalizeSearchValue(filters.specialty);
@@ -246,7 +246,7 @@ export async function discoverTherapists(
     return [];
   }
 
-  const slots = await listAvailabilitySlotsForTherapists(orgId, therapistIds, {
+  const slots = await listAvailabilitySlotsForTherapistsGlobal(therapistIds, {
     startsAt: filters.startsAt,
     endsAt: filters.endsAt,
   });
@@ -259,8 +259,10 @@ export async function discoverTherapists(
         return null;
       }
 
-      const blockingAppointment =
-        await findSlotBlockingAppointmentByAvailabilitySlotId(orgId, slot.id);
+      const blockingAppointment = await findSlotBlockingAppointmentByAvailabilitySlotId(
+        slot.orgId,
+        slot.id
+      );
 
       return blockingAppointment ? null : slot;
     })

@@ -1,6 +1,7 @@
 import { getDb } from '../db/knex';
 import type { Knex } from 'knex';
 import { scopedToOrg } from '../utils/orgScope';
+import { isProviderOrganizationType, type OrganizationType } from './organization.model';
 import type { SessionMode } from '../types/booking';
 
 export interface Therapist {
@@ -17,6 +18,11 @@ export interface Therapist {
   updatedAt: Date;
 }
 
+export interface DiscoverableTherapistRecord extends Therapist {
+  organizationName: string;
+  organizationType: OrganizationType;
+}
+
 export interface TherapistProfilePatch {
   fullName?: string;
   bio?: string | null;
@@ -29,6 +35,11 @@ export interface TherapistProfilePatch {
 type TherapistRow = Omit<Therapist, 'specialties' | 'languages'> & {
   specialties: string[] | string | null;
   languages: string[] | string | null;
+};
+
+type DiscoverableTherapistRow = TherapistRow & {
+  organizationName: string;
+  organizationType: OrganizationType;
 };
 
 function getExecutor(trx?: Knex.Transaction) {
@@ -58,7 +69,9 @@ function parseJsonStringArray(value: TherapistRow['specialties']): string[] {
 
   if (typeof value === 'string') {
     const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
   }
 
   return [];
@@ -69,6 +82,16 @@ function toTherapist(row: TherapistRow): Therapist {
     ...row,
     specialties: parseJsonStringArray(row.specialties),
     languages: parseJsonStringArray(row.languages),
+  };
+}
+
+function toDiscoverableTherapist(row: DiscoverableTherapistRow): DiscoverableTherapistRecord {
+  const therapist = toTherapist(row);
+
+  return {
+    ...therapist,
+    organizationName: row.organizationName,
+    organizationType: row.organizationType,
   };
 }
 
@@ -117,6 +140,36 @@ export async function listTherapistsByOrg(
   const rows = await scopedToOrg<TherapistRow>(db, 'Therapist', orgId).orderBy('fullName', 'asc');
 
   return rows.map(toTherapist);
+}
+
+export async function listDiscoverableTherapistsAcrossProviderOrgs(
+  trx?: Knex.Transaction
+): Promise<DiscoverableTherapistRecord[]> {
+  const db = getExecutor(trx);
+
+  const rows = await db('Therapist as therapist')
+    .join('Organization as organization', 'organization.id', 'therapist.orgId')
+    .where('therapist.isActive', true)
+    .select(
+      'therapist.id',
+      'therapist.orgId',
+      'therapist.membershipId',
+      'therapist.fullName',
+      'therapist.bio',
+      'therapist.specialties',
+      'therapist.languages',
+      'therapist.sessionMode',
+      'therapist.isActive',
+      'therapist.createdAt',
+      'therapist.updatedAt',
+      'organization.name as organizationName',
+      'organization.type as organizationType'
+    )
+    .orderBy('therapist.fullName', 'asc');
+
+  return (rows as DiscoverableTherapistRow[])
+    .map(toDiscoverableTherapist)
+    .filter((therapist) => isProviderOrganizationType(therapist.organizationType));
 }
 
 export async function updateTherapist(

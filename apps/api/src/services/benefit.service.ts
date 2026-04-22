@@ -12,7 +12,6 @@ import {
   deleteEmployeeBenefitEnrollment,
   getBenefitEnrollmentSummaryById,
   getBenefitEnrollmentSummaryByMemberMembershipId,
-  getEmployeeBenefitEnrollmentByMemberMembershipId,
   listBenefitEnrollmentSummariesByOrg,
   updateEmployeeBenefitEnrollment,
 } from '../models/employeeBenefitEnrollment.model';
@@ -30,6 +29,7 @@ import type {
   BenefitEnrollmentSummary,
   CurrentMemberBenefitSummary,
 } from '../types/benefits';
+import { isBenefitEnrollmentBookable } from '../types/benefits';
 
 export type CreateBenefitProgramInput = {
   name: string;
@@ -59,6 +59,16 @@ async function assertConsumerOrganization(orgId: string, trx?: Knex.Transaction)
 
   if (!org || !isConsumerOrganizationType(org.type)) {
     throw new Error('CONSUMER_ORG_REQUIRED');
+  }
+
+  return org;
+}
+
+async function getOrganizationIfPresent(orgId: string, trx?: Knex.Transaction) {
+  const org = await getOrganizationById(orgId, trx);
+
+  if (!org) {
+    throw new Error('ACTIVE_ORG_CONTEXT_REQUIRED');
   }
 
   return org;
@@ -172,7 +182,7 @@ export async function assignBenefitEnrollmentForOrg(
       throw new Error('BENEFIT_PROGRAM_INACTIVE');
     }
 
-    const existing = await getEmployeeBenefitEnrollmentByMemberMembershipId(
+    const existing = await getBenefitEnrollmentSummaryByMemberMembershipId(
       orgId,
       input.memberMembershipId,
       trx
@@ -272,16 +282,90 @@ export async function getCurrentMemberBenefitSummary(
     };
   }
 
-  const now = new Date();
-  const isCurrentlyActive =
-    summary.isActive &&
-    summary.validFrom <= now &&
-    summary.validUntil >= now &&
-    summary.sessionsUsed < summary.sessionsAllowed;
-
   return {
     enrollment: summary,
     sessionsRemaining: Math.max(summary.sessionsAllowed - summary.sessionsUsed, 0),
-    isCurrentlyActive,
+    isCurrentlyActive: isBenefitEnrollmentBookable(summary),
   };
+}
+
+export async function consumeBenefitEnrollmentForBooking(
+  orgId: string,
+  memberMembershipId: string,
+  trx: Knex.Transaction
+): Promise<BenefitEnrollmentSummary | null> {
+  const org = await getOrganizationIfPresent(orgId, trx);
+
+  if (!isConsumerOrganizationType(org.type)) {
+    return null;
+  }
+
+  const summary = await getBenefitEnrollmentSummaryByMemberMembershipId(
+    orgId,
+    memberMembershipId,
+    trx
+  );
+
+  if (!summary) {
+    throw new Error('BENEFIT_ENROLLMENT_REQUIRED');
+  }
+
+  if (!summary.isActive) {
+    throw new Error('BENEFIT_ENROLLMENT_INACTIVE');
+  }
+
+  const now = new Date();
+
+  if (summary.validFrom > now || summary.validUntil < now) {
+    throw new Error('BENEFIT_ENROLLMENT_INACTIVE');
+  }
+
+  if (summary.sessionsUsed >= summary.sessionsAllowed) {
+    throw new Error('BENEFIT_ENROLLMENT_EXHAUSTED');
+  }
+
+  const updated = await updateEmployeeBenefitEnrollment(
+    orgId,
+    summary.id,
+    {
+      sessionsUsed: summary.sessionsUsed + 1,
+    },
+    trx
+  );
+
+  if (!updated) {
+    throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+  }
+
+  return summary;
+}
+
+export async function releaseConsumedBenefitEnrollmentById(
+  benefitEnrollmentId: string | null,
+  trx: Knex.Transaction
+): Promise<void> {
+  if (!benefitEnrollmentId) {
+    return;
+  }
+
+  const enrollment = await getDb()('EmployeeBenefitEnrollment')
+    .where({ id: benefitEnrollmentId })
+    .first<{
+      id: string;
+      orgId: string;
+      sessionsUsed: number;
+    }>();
+
+  if (!enrollment || enrollment.sessionsUsed <= 0) {
+    return;
+  }
+
+  await updateEmployeeBenefitEnrollment(
+    enrollment.orgId,
+    enrollment.id,
+    {
+      sessionsUsed: enrollment.sessionsUsed - 1,
+    },
+    trx
+  );
 }

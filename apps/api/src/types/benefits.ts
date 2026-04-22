@@ -49,3 +49,17 @@ export function isBenefitWindowActive(
 ) {
   return validFrom <= at && validUntil >= at;
 }
+
+export function isBenefitEnrollmentBookable(
+  enrollment: Pick<
+    BenefitEnrollmentSummary,
+    'isActive' | 'validFrom' | 'validUntil' | 'sessionsUsed' | 'sessionsAllowed'
+  >,
+  at = new Date()
+) {
+  return (
+    enrollment.isActive &&
+    isBenefitWindowActive(enrollment.validFrom, enrollment.validUntil, at) &&
+    enrollment.sessionsUsed < enrollment.sessionsAllowed
+  );
+}
