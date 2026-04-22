@@ -8,7 +8,7 @@ import {
   formatLocalDateTime,
   getBrowserTimeZoneOffsetMinutes,
   getLocalDateInputValue,
-} from '@/lib/date-time'
+} from '@/lib/date-time';
 import type {
   DiscoverableTherapist,
   TherapistDiscoveryResponse,
@@ -244,7 +244,7 @@ export default function TherapistDiscoveryPage() {
       <div>
         <h1 className="text-2xl font-semibold text-[#4A4036]">Find a therapist</h1>
         <p className="mt-2 text-sm text-[#7B6F63]">
-          Search for available therapists and request an appointment from an open slot.
+          Search across clinic teams and solo providers, then request an appointment from an open slot.
         </p>
       </div>
 
@@ -335,7 +335,7 @@ export default function TherapistDiscoveryPage() {
                       {therapist.fullName}
                     </h2>
                     <p className="mt-1 text-sm text-[#7B6F63]">
-                      {therapist.sessionMode.replace('_', ' ')}
+                      {therapist.organizationName} • {therapist.organizationType} • {therapist.sessionMode.replace('_', ' ')}
                     </p>
                   </div>
 

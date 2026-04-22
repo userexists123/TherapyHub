@@ -10,6 +10,10 @@ import type {
   AppointmentListResponse,
   AppointmentResponse,
 } from '@/types/appointment';
+import type {
+  CurrentMemberBenefitSummary,
+  CurrentMemberBenefitSummaryResponse,
+} from '@/types/benefits';
 
 function getStatusLabel(status: Appointment['status']) {
   switch (status) {
@@ -66,6 +70,18 @@ function getCounterpartLabel(role: string | null | undefined, appointment: Appoi
   return 'Appointment';
 }
 
+function formatBenefitWindow(summary: CurrentMemberBenefitSummary | null) {
+  const enrollment = summary?.enrollment;
+
+  if (!enrollment) {
+    return 'No active company benefit';
+  }
+
+  return `${new Date(enrollment.validFrom).toLocaleDateString()} - ${new Date(
+    enrollment.validUntil
+  ).toLocaleDateString()}`;
+}
+
 function DashboardCard({
   title,
   value,
@@ -118,6 +134,12 @@ function AppointmentItem({
             {role === 'Therapist' && appointment.memberEmail ? (
               <p className="mt-1 text-sm text-[#7B6F63]">{appointment.memberEmail}</p>
             ) : null}
+            {role === 'Member' && appointment.providerOrgName ? (
+              <p className="mt-1 text-sm text-[#7B6F63]">
+                {appointment.providerOrgName}
+                {appointment.providerOrgType ? ` • ${appointment.providerOrgType}` : ''}
+              </p>
+            ) : null}
           </div>
 
           <div className="grid gap-3 text-sm text-[#6B5F53] sm:grid-cols-2">
@@ -143,6 +165,10 @@ function AppointmentItem({
             >
               {getStatusLabel(appointment.status)}
             </span>
+
+            {appointment.benefitEnrollmentId ? (
+              <span className="text-xs text-[#8A7C70]">Benefit-backed booking</span>
+            ) : null}
 
             {appointment.cancellationReason ? (
               <span className="text-xs text-[#8A7C70]">{appointment.cancellationReason}</span>
@@ -250,6 +276,9 @@ export default function DashboardPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [memberBenefitSummary, setMemberBenefitSummary] =
+    useState<CurrentMemberBenefitSummary | null>(null);
+  const [hasBenefitProgramView, setHasBenefitProgramView] = useState(false);
 
   const isMember = role === 'Member';
   const isTherapist = role === 'Therapist';
@@ -258,23 +287,55 @@ export default function DashboardPage() {
     if (!role) {
       setLoading(false);
       setAppointments([]);
+      setMemberBenefitSummary(null);
+      setHasBenefitProgramView(false);
       return;
     }
 
     let cancelled = false;
 
-    async function loadAppointments() {
+    async function loadDashboard() {
       try {
         setLoading(true);
         setError('');
         setSuccess('');
 
         const endpoint = isTherapist ? '/appointments/me/schedule' : '/appointments/me';
+        const appointmentData = await apiFetch<AppointmentListResponse>(endpoint);
 
-        const data = await apiFetch<AppointmentListResponse>(endpoint);
+        if (cancelled) {
+          return;
+        }
 
-        if (!cancelled) {
-          setAppointments(data.appointments);
+        setAppointments(appointmentData.appointments);
+
+        if (isMember) {
+          try {
+            const summaryData = await apiFetch<CurrentMemberBenefitSummaryResponse>(
+              '/benefits/me'
+            );
+
+            if (cancelled) {
+              return;
+            }
+
+            setMemberBenefitSummary(summaryData.summary);
+            setHasBenefitProgramView(true);
+          } catch (err) {
+            if (cancelled) {
+              return;
+            }
+
+            if (err instanceof ApiError && err.code === 'CONSUMER_ORG_REQUIRED') {
+              setMemberBenefitSummary(null);
+              setHasBenefitProgramView(false);
+            } else {
+              throw err;
+            }
+          }
+        } else {
+          setMemberBenefitSummary(null);
+          setHasBenefitProgramView(false);
         }
       } catch (err) {
         if (cancelled) {
@@ -295,12 +356,12 @@ export default function DashboardPage() {
       }
     }
 
-    void loadAppointments();
+    void loadDashboard();
 
     return () => {
       cancelled = true;
     };
-  }, [role, isTherapist]);
+  }, [role, isMember, isTherapist]);
 
   const now = Date.now();
 
@@ -344,6 +405,22 @@ export default function DashboardPage() {
     const endpoint = isTherapist ? '/appointments/me/schedule' : '/appointments/me';
     const data = await apiFetch<AppointmentListResponse>(endpoint);
     setAppointments(data.appointments);
+
+    if (isMember) {
+      try {
+        const summaryData = await apiFetch<CurrentMemberBenefitSummaryResponse>('/benefits/me');
+        setMemberBenefitSummary(summaryData.summary);
+        setHasBenefitProgramView(true);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'CONSUMER_ORG_REQUIRED') {
+          setMemberBenefitSummary(null);
+          setHasBenefitProgramView(false);
+          return;
+        }
+
+        throw err;
+      }
+    }
   }
 
   async function handleCancel(appointmentId: string) {
@@ -361,6 +438,8 @@ export default function DashboardPage() {
           appointment.id === appointmentId ? data.appointment : appointment
         )
       );
+
+      await refreshAppointments();
       setSuccess('Appointment cancelled successfully.');
     } catch (err) {
       if (err instanceof ApiError) {
@@ -396,6 +475,7 @@ export default function DashboardPage() {
           appointment.id === appointmentId ? data.appointment : appointment
         )
       );
+      await refreshAppointments();
       setSuccess(
         action === 'confirm'
           ? 'Appointment confirmed successfully.'
@@ -454,7 +534,7 @@ export default function DashboardPage() {
         <h1 className="text-2xl font-semibold text-[#4A4036]">Dashboard</h1>
         <p className="text-sm text-[#7B6F63]">
           {isMember
-            ? 'Track upcoming appointments, pending requests, and past session history.'
+            ? 'Track upcoming appointments, pending requests, past history, and benefit usage.'
             : 'Review appointment requests, confirm schedules, and monitor completed sessions.'}
         </p>
         {user?.email ? (
@@ -505,6 +585,30 @@ export default function DashboardPage() {
               helper="Completed, cancelled, declined, or older appointments."
             />
           </div>
+
+          {isMember && hasBenefitProgramView ? (
+            <div className="grid gap-4 md:grid-cols-3">
+              <DashboardCard
+                title="Sessions remaining"
+                value={String(memberBenefitSummary?.sessionsRemaining ?? 0)}
+                helper={
+                  memberBenefitSummary?.enrollment
+                    ? `Under ${memberBenefitSummary.enrollment.programName}`
+                    : 'No company benefit has been assigned yet.'
+                }
+              />
+              <DashboardCard
+                title="Sessions used"
+                value={String(memberBenefitSummary?.enrollment?.sessionsUsed ?? 0)}
+                helper="Usage updates when a booking request is created and rolls back on cancellation or decline."
+              />
+              <DashboardCard
+                title="Benefit window"
+                value={memberBenefitSummary?.isCurrentlyActive ? 'Active' : 'Inactive'}
+                helper={formatBenefitWindow(memberBenefitSummary)}
+              />
+            </div>
+          ) : null}
 
           <AppointmentSection
             title="Upcoming appointments"
