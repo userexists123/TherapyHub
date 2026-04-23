@@ -12,6 +12,7 @@ import {
   deleteEmployeeBenefitEnrollment,
   getBenefitEnrollmentSummaryById,
   getBenefitEnrollmentSummaryByMemberMembershipId,
+  getEmployeeBenefitEnrollmentByMemberMembershipIdForUpdate,
   listBenefitEnrollmentSummariesByOrg,
   updateEmployeeBenefitEnrollment,
 } from '../models/employeeBenefitEnrollment.model';
@@ -300,40 +301,46 @@ export async function consumeBenefitEnrollmentForBooking(
     return null;
   }
 
-  const summary = await getBenefitEnrollmentSummaryByMemberMembershipId(
+  const enrollment = await getEmployeeBenefitEnrollmentByMemberMembershipIdForUpdate(
     orgId,
     memberMembershipId,
     trx
   );
 
-  if (!summary) {
+  if (!enrollment) {
     throw new Error('BENEFIT_ENROLLMENT_REQUIRED');
   }
 
-  if (!summary.isActive) {
+  if (!enrollment.isActive) {
     throw new Error('BENEFIT_ENROLLMENT_INACTIVE');
   }
 
   const now = new Date();
 
-  if (summary.validFrom > now || summary.validUntil < now) {
+  if (enrollment.validFrom > now || enrollment.validUntil < now) {
     throw new Error('BENEFIT_ENROLLMENT_INACTIVE');
   }
 
-  if (summary.sessionsUsed >= summary.sessionsAllowed) {
+  if (enrollment.sessionsUsed >= enrollment.sessionsAllowed) {
     throw new Error('BENEFIT_ENROLLMENT_EXHAUSTED');
   }
 
   const updated = await updateEmployeeBenefitEnrollment(
     orgId,
-    summary.id,
+    enrollment.id,
     {
-      sessionsUsed: summary.sessionsUsed + 1,
+      sessionsUsed: enrollment.sessionsUsed + 1,
     },
     trx
   );
 
   if (!updated) {
+    throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+  }
+
+  const summary = await getBenefitEnrollmentSummaryById(orgId, enrollment.id, trx);
+
+  if (!summary) {
     throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
   }
 
@@ -348,13 +355,14 @@ export async function releaseConsumedBenefitEnrollmentById(
     return;
   }
 
-  const enrollment = await getDb()('EmployeeBenefitEnrollment')
+  const enrollment = await trx<{
+    id: string;
+    orgId: string;
+    sessionsUsed: number;
+  }>('EmployeeBenefitEnrollment')
     .where({ id: benefitEnrollmentId })
-    .first<{
-      id: string;
-      orgId: string;
-      sessionsUsed: number;
-    }>();
+    .forUpdate()
+    .first();
 
   if (!enrollment || enrollment.sessionsUsed <= 0) {
     return;

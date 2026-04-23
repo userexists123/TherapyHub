@@ -77,6 +77,18 @@ export async function getAvailabilitySlotByIdGlobal(
   return (await db<AvailabilitySlot>('AvailabilitySlot').where({ id: slotId }).first()) ?? null;
 }
 
+export async function getAvailabilitySlotByIdGlobalForUpdate(
+  slotId: string,
+  trx: Knex.Transaction
+): Promise<AvailabilitySlot | null> {
+  return (
+    (await trx<AvailabilitySlot>('AvailabilitySlot')
+      .where({ id: slotId })
+      .forUpdate()
+      .first()) ?? null
+  );
+}
+
 export async function listAvailabilitySlotsForTherapist(
   orgId: string,
   therapistId: string,
