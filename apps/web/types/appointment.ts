@@ -14,6 +14,7 @@ export type Appointment = {
   therapistId: string;
   availabilitySlotId: string;
   memberMembershipId: string;
+  benefitEnrollmentId: string | null;
   status: AppointmentStatus;
   startsAt: string;
   endsAt: string;
@@ -26,6 +27,8 @@ export type Appointment = {
   therapistName?: string;
   memberName?: string | null;
   memberEmail?: string;
+  providerOrgName?: string;
+  providerOrgType?: string;
 };
 
 export type AppointmentResponse = {

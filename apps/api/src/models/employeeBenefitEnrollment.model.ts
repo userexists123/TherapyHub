@@ -120,6 +120,19 @@ export async function getEmployeeBenefitEnrollmentByMemberMembershipId(
   );
 }
 
+export async function getEmployeeBenefitEnrollmentByMemberMembershipIdForUpdate(
+  orgId: string,
+  memberMembershipId: string,
+  trx: Knex.Transaction
+): Promise<EmployeeBenefitEnrollment | null> {
+  return (
+    (await trx<EmployeeBenefitEnrollment>('EmployeeBenefitEnrollment')
+      .where({ orgId, memberMembershipId })
+      .forUpdate()
+      .first()) ?? null
+  );
+}
+
 export async function getBenefitEnrollmentSummaryById(
   orgId: string,
   enrollmentId: string,

@@ -44,6 +44,12 @@ export function getErrorMessage(code?: string, fallback = 'Something went wrong.
       return 'That appointment could not be found.';
     case 'APPOINTMENT_STATUS_INVALID':
       return 'This appointment cannot be updated from its current status.';
+    case 'BENEFIT_ENROLLMENT_REQUIRED':
+      return 'You need an active company benefit before you can book this session.';
+    case 'BENEFIT_ENROLLMENT_INACTIVE':
+      return 'Your current company benefit is inactive or outside its valid dates.';
+    case 'BENEFIT_ENROLLMENT_EXHAUSTED':
+      return 'Your company benefit has no sessions remaining.';
     case 'VALIDATION_ERROR':
       return fallback;
     default:
