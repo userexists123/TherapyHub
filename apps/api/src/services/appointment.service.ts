@@ -17,6 +17,11 @@ import {
 } from '../models/appointment.model';
 import { getAvailabilitySlotByIdGlobalForUpdate } from '../models/availabilitySlot.model';
 import {
+  acquireRedisLock,
+  createAvailabilitySlotLockKey,
+  releaseRedisLock,
+} from '../lib/redisLock';
+import {
   getTherapistById,
   getTherapistByMembershipId,
 } from '../models/therapist.model';
@@ -28,6 +33,8 @@ import {
 const MEMBER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed']);
 const THERAPIST_PENDING_STATUS = 'pending';
 const APPOINTMENT_ACTIVE_SLOT_UNIQUE_INDEX = 'appointment_one_active_booking_per_slot_idx';
+const BOOKING_SLOT_LOCK_TTL_MS = 10000;
+const BOOKING_SLOT_LOCK_WAIT_MS = 2500;
 
 function isUniqueViolationForActiveSlot(err: unknown): boolean {
   if (!err || typeof err !== 'object') {
@@ -52,72 +59,91 @@ export async function requestAppointment(
   memberMembershipId: string,
   availabilitySlotId: string
 ): Promise<Appointment> {
-  return getDb().transaction(async (trx: Knex.Transaction) => {
-    const slot = await getAvailabilitySlotByIdGlobalForUpdate(availabilitySlotId, trx);
-
-    if (!slot) {
-      throw new Error('APPOINTMENT_SLOT_NOT_FOUND');
+  const lock = await acquireRedisLock(
+    createAvailabilitySlotLockKey(availabilitySlotId),
+    {
+      ttlMs: BOOKING_SLOT_LOCK_TTL_MS,
+      waitMs: BOOKING_SLOT_LOCK_WAIT_MS,
     }
+  );
 
-    if (slot.endsAt <= new Date()) {
-      throw new Error('APPOINTMENT_SLOT_NOT_BOOKABLE');
-    }
+  if (!lock) {
+    throw new Error('BOOKING_SLOT_LOCK_BUSY');
+  }
 
-    const therapist = await getTherapistById(slot.orgId, slot.therapistId, trx);
-
-    if (!therapist) {
-      throw new Error('THERAPIST_PROFILE_NOT_FOUND');
-    }
-
-    if (!therapist.isActive) {
-      throw new Error('THERAPIST_PROFILE_INACTIVE');
-    }
-
-    const existing = await findSlotBlockingAppointmentByAvailabilitySlotId(
-      slot.orgId,
-      availabilitySlotId,
-      trx
-    );
-
-    if (existing) {
-      throw new Error('APPOINTMENT_SLOT_ALREADY_RESERVED');
-    }
-
-    const consumedEnrollment = await consumeBenefitEnrollmentForBooking(
-      memberOrgId,
-      memberMembershipId,
-      trx
-    );
-
-    const now = new Date();
-
-    try {
-      return await createAppointment(
-        {
-          id: randomUUID(),
-          orgId: slot.orgId,
-          therapistId: slot.therapistId,
-          availabilitySlotId: slot.id,
-          memberMembershipId,
-          benefitEnrollmentId: consumedEnrollment?.id ?? null,
-          status: 'pending',
-          startsAt: slot.startsAt,
-          endsAt: slot.endsAt,
-          sessionMode: slot.sessionMode,
-          bookedAt: now,
-          createdAt: now,
-          updatedAt: now,
-        },
+  try {
+    return await getDb().transaction(async (trx: Knex.Transaction) => {
+      const slot = await getAvailabilitySlotByIdGlobalForUpdate(
+        availabilitySlotId,
         trx
       );
-    } catch (err) {
-      if (isUniqueViolationForActiveSlot(err)) {
+
+      if (!slot) {
+        throw new Error('APPOINTMENT_SLOT_NOT_FOUND');
+      }
+
+      if (slot.endsAt <= new Date()) {
+        throw new Error('APPOINTMENT_SLOT_NOT_BOOKABLE');
+      }
+
+      const therapist = await getTherapistById(slot.orgId, slot.therapistId, trx);
+
+      if (!therapist) {
+        throw new Error('THERAPIST_PROFILE_NOT_FOUND');
+      }
+
+      if (!therapist.isActive) {
+        throw new Error('THERAPIST_PROFILE_INACTIVE');
+      }
+
+      const existing = await findSlotBlockingAppointmentByAvailabilitySlotId(
+        slot.orgId,
+        availabilitySlotId,
+        trx
+      );
+
+      if (existing) {
         throw new Error('APPOINTMENT_SLOT_ALREADY_RESERVED');
       }
 
-      throw err;
-    }
-  });
+      const consumedEnrollment = await consumeBenefitEnrollmentForBooking(
+        memberOrgId,
+        memberMembershipId,
+        trx
+      );
+
+      const now = new Date();
+
+      try {
+        return await createAppointment(
+          {
+            id: randomUUID(),
+            orgId: slot.orgId,
+            therapistId: slot.therapistId,
+            availabilitySlotId: slot.id,
+            memberMembershipId,
+            benefitEnrollmentId: consumedEnrollment?.id ?? null,
+            status: 'pending',
+            startsAt: slot.startsAt,
+            endsAt: slot.endsAt,
+            sessionMode: slot.sessionMode,
+            bookedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+          trx
+        );
+      } catch (err) {
+        if (isUniqueViolationForActiveSlot(err)) {
+          throw new Error('APPOINTMENT_SLOT_ALREADY_RESERVED');
+        }
+
+        throw err;
+      }
+    });
+  } finally {
+    await releaseRedisLock(lock);
+  }
 }
 
 export async function listCurrentMemberAppointments(

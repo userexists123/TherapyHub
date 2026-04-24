@@ -93,6 +93,18 @@ function toKnownErrorResponse(res: Response, err: Error) {
         'This slot has already been reserved.',
         'APPOINTMENT_SLOT_ALREADY_RESERVED'
       );
+    case 'BOOKING_SLOT_LOCK_BUSY':
+      return conflict(
+        res,
+        'This slot is currently being booked. Please try again.',
+        'BOOKING_SLOT_LOCK_BUSY'
+      );
+    case 'BOOKING_LOCK_UNAVAILABLE':
+      return conflict(
+        res,
+        'Booking safety lock is temporarily unavailable. Please try again.',
+        'BOOKING_LOCK_UNAVAILABLE'
+      );
     case 'BENEFIT_ENROLLMENT_REQUIRED':
       return conflict(
         res,
