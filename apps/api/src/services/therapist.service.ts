@@ -19,6 +19,7 @@ import {
   type AvailabilitySlot,
 } from '../models/availabilitySlot.model';
 import { findSlotBlockingAppointmentByAvailabilitySlotId } from '../models/appointment.model';
+import { createCacheKey, deleteCacheByPattern, getJsonCache, setJsonCache } from '../lib/cache';
 import type { SessionMode } from '../types/booking';
 
 export type TherapistProfileInput = {
@@ -50,8 +51,53 @@ export type DiscoverableTherapist = DiscoverableTherapistRecord & {
   matchingAvailabilitySlots: AvailabilitySlot[];
 };
 
+const THERAPIST_DISCOVERY_CACHE_TTL_SECONDS = 30;
+const THERAPIST_AVAILABILITY_CACHE_TTL_SECONDS = 30;
+const THERAPIST_DISCOVERY_CACHE_PREFIX = 'cache:therapist-discovery';
+const THERAPIST_AVAILABILITY_CACHE_PREFIX = 'cache:therapist-availability';
+
 function normalizeSearchValue(value: string) {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function dateCachePart(value?: Date) {
+  return value ? value.toISOString() : null;
+}
+
+function createTherapistDiscoveryCacheKey(filters: TherapistDiscoveryFilters) {
+  return createCacheKey(THERAPIST_DISCOVERY_CACHE_PREFIX, [
+    filters.specialty ? normalizeSearchValue(filters.specialty) : null,
+    dateCachePart(filters.startsAt),
+    dateCachePart(filters.endsAt),
+  ]);
+}
+
+function createTherapistAvailabilityCacheKey(
+  orgId: string,
+  membershipId: string,
+  range: AvailabilitySlotRangeInput
+) {
+  return createCacheKey(THERAPIST_AVAILABILITY_CACHE_PREFIX, [
+    orgId,
+    membershipId,
+    dateCachePart(range.startsAt),
+    dateCachePart(range.endsAt),
+  ]);
+}
+
+export async function invalidateTherapistDiscoveryCache(): Promise<void> {
+  await deleteCacheByPattern(`${THERAPIST_DISCOVERY_CACHE_PREFIX}:*`);
+}
+
+async function invalidateCurrentTherapistAvailabilityCache(
+  orgId: string,
+  membershipId: string
+): Promise<void> {
+  await deleteCacheByPattern(
+    `${THERAPIST_AVAILABILITY_CACHE_PREFIX}:${encodeURIComponent(orgId)}:${encodeURIComponent(
+      membershipId
+    )}:*`
+  );
 }
 
 export async function getCurrentTherapistProfile(
@@ -74,7 +120,7 @@ export async function createCurrentTherapistProfile(
 
   const now = new Date();
 
-  return createTherapist({
+  const therapist = await createTherapist({
     id: randomUUID(),
     orgId,
     membershipId,
@@ -87,6 +133,10 @@ export async function createCurrentTherapistProfile(
     createdAt: now,
     updatedAt: now,
   });
+
+  await invalidateTherapistDiscoveryCache();
+
+  return therapist;
 }
 
 export async function updateCurrentTherapistProfile(
@@ -105,6 +155,8 @@ export async function updateCurrentTherapistProfile(
   if (!updated) {
     throw new Error('THERAPIST_PROFILE_NOT_FOUND');
   }
+
+  await invalidateTherapistDiscoveryCache();
 
   return updated;
 }
@@ -143,9 +195,19 @@ export async function listCurrentTherapistAvailabilitySlots(
   membershipId: string,
   range: AvailabilitySlotRangeInput = {}
 ): Promise<AvailabilitySlot[]> {
-  const therapist = await requireCurrentTherapist(orgId, membershipId);
+  const cacheKey = createTherapistAvailabilityCacheKey(orgId, membershipId, range);
+  const cachedSlots = await getJsonCache<AvailabilitySlot[]>(cacheKey);
 
-  return listAvailabilitySlotsForTherapist(orgId, therapist.id, range);
+  if (cachedSlots) {
+    return cachedSlots;
+  }
+
+  const therapist = await requireCurrentTherapist(orgId, membershipId);
+  const slots = await listAvailabilitySlotsForTherapist(orgId, therapist.id, range);
+
+  await setJsonCache(cacheKey, slots, THERAPIST_AVAILABILITY_CACHE_TTL_SECONDS);
+
+  return slots;
 }
 
 export async function createCurrentTherapistAvailabilitySlot(
@@ -158,7 +220,7 @@ export async function createCurrentTherapistAvailabilitySlot(
 
   const now = new Date();
 
-  return createAvailabilitySlot({
+  const slot = await createAvailabilitySlot({
     id: randomUUID(),
     orgId,
     therapistId: therapist.id,
@@ -168,6 +230,13 @@ export async function createCurrentTherapistAvailabilitySlot(
     createdAt: now,
     updatedAt: now,
   });
+
+  await Promise.all([
+    invalidateCurrentTherapistAvailabilityCache(orgId, membershipId),
+    invalidateTherapistDiscoveryCache(),
+  ]);
+
+  return slot;
 }
 
 export async function updateCurrentTherapistAvailabilitySlot(
@@ -195,6 +264,11 @@ export async function updateCurrentTherapistAvailabilitySlot(
     throw new Error('AVAILABILITY_SLOT_NOT_FOUND');
   }
 
+  await Promise.all([
+    invalidateCurrentTherapistAvailabilityCache(orgId, membershipId),
+    invalidateTherapistDiscoveryCache(),
+  ]);
+
   return updated;
 }
 
@@ -215,12 +289,24 @@ export async function deleteCurrentTherapistAvailabilitySlot(
   if (!deletedCount) {
     throw new Error('AVAILABILITY_SLOT_NOT_FOUND');
   }
+
+  await Promise.all([
+    invalidateCurrentTherapistAvailabilityCache(orgId, membershipId),
+    invalidateTherapistDiscoveryCache(),
+  ]);
 }
 
 export async function discoverTherapists(
   _memberOrgId: string,
   filters: TherapistDiscoveryFilters = {}
 ): Promise<DiscoverableTherapist[]> {
+  const cacheKey = createTherapistDiscoveryCacheKey(filters);
+  const cachedTherapists = await getJsonCache<DiscoverableTherapist[]>(cacheKey);
+
+  if (cachedTherapists) {
+    return cachedTherapists;
+  }
+
   let therapists = await listDiscoverableTherapistsAcrossProviderOrgs();
 
   if (filters.specialty) {
@@ -234,15 +320,20 @@ export async function discoverTherapists(
   }
 
   if (!filters.startsAt || !filters.endsAt) {
-    return therapists.map((therapist) => ({
+    const result = therapists.map((therapist) => ({
       ...therapist,
       matchingAvailabilitySlots: [],
     }));
+
+    await setJsonCache(cacheKey, result, THERAPIST_DISCOVERY_CACHE_TTL_SECONDS);
+
+    return result;
   }
 
   const therapistIds = therapists.map((therapist) => therapist.id);
 
   if (therapistIds.length === 0) {
+    await setJsonCache(cacheKey, [], THERAPIST_DISCOVERY_CACHE_TTL_SECONDS);
     return [];
   }
 
@@ -280,7 +371,7 @@ export async function discoverTherapists(
     slotsByTherapistId.set(slot.therapistId, existingSlots);
   }
 
-  return therapists
+  const result = therapists
     .map((therapist) => ({
       ...therapist,
       matchingAvailabilitySlots: slotsByTherapistId.get(therapist.id) ?? [],
@@ -291,4 +382,8 @@ export async function discoverTherapists(
         !filters.endsAt ||
         therapist.matchingAvailabilitySlots.length > 0
     );
+
+  await setJsonCache(cacheKey, result, THERAPIST_DISCOVERY_CACHE_TTL_SECONDS);
+
+  return result;
 }

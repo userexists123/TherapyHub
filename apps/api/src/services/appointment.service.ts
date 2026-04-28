@@ -29,6 +29,7 @@ import {
   consumeBenefitEnrollmentForBooking,
   releaseConsumedBenefitEnrollmentById,
 } from './benefit.service';
+import { invalidateTherapistDiscoveryCache } from './therapist.service';
 
 const MEMBER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed']);
 const THERAPIST_PENDING_STATUS = 'pending';
@@ -72,7 +73,7 @@ export async function requestAppointment(
   }
 
   try {
-    return await getDb().transaction(async (trx: Knex.Transaction) => {
+    const appointment = await getDb().transaction(async (trx: Knex.Transaction) => {
       const slot = await getAvailabilitySlotByIdGlobalForUpdate(
         availabilitySlotId,
         trx
@@ -141,6 +142,10 @@ export async function requestAppointment(
         throw err;
       }
     });
+
+    await invalidateTherapistDiscoveryCache();
+
+    return appointment;
   } finally {
     await releaseRedisLock(lock);
   }
@@ -235,7 +240,7 @@ export async function declineCurrentTherapistAppointment(
   membershipId: string,
   appointmentId: string
 ): Promise<AppointmentDashboardItem> {
-  return getDb().transaction(async (trx: Knex.Transaction) => {
+  const dashboardItem = await getDb().transaction(async (trx: Knex.Transaction) => {
     const therapist = await getTherapistByMembershipId(orgId, membershipId, trx);
 
     if (!therapist) {
@@ -286,6 +291,10 @@ export async function declineCurrentTherapistAppointment(
 
     return dashboardItem;
   });
+
+  await invalidateTherapistDiscoveryCache();
+
+  return dashboardItem;
 }
 
 export async function cancelCurrentMemberAppointment(
@@ -293,7 +302,7 @@ export async function cancelCurrentMemberAppointment(
   memberMembershipId: string,
   appointmentId: string
 ): Promise<AppointmentDashboardItem> {
-  return getDb().transaction(async (trx: Knex.Transaction) => {
+  const dashboardItem = await getDb().transaction(async (trx: Knex.Transaction) => {
     const appointment = await getAppointmentByIdForMemberMembership(
       memberMembershipId,
       appointmentId,
@@ -344,4 +353,8 @@ export async function cancelCurrentMemberAppointment(
 
     return dashboardItem;
   });
+
+  await invalidateTherapistDiscoveryCache();
+
+  return dashboardItem;
 }
