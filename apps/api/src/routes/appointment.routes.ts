@@ -3,6 +3,12 @@ import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
 import { requireRole } from '../middleware/rbac';
 import {
+  bookingCancellationIpLimiter,
+  bookingCancellationMemberLimiter,
+  bookingRequestIpLimiter,
+  bookingRequestMemberLimiter,
+} from '../middleware/bookingRateLimits';
+import {
   cancelCurrentMemberAppointmentHandler,
   confirmCurrentTherapistAppointmentHandler,
   declineCurrentTherapistAppointmentHandler,
@@ -16,9 +22,11 @@ export const appointmentRouter = Router();
 
 appointmentRouter.post(
   '/request',
+  bookingRequestIpLimiter,
   requireAuth,
   requireOrg,
   requireRole('Member'),
+  bookingRequestMemberLimiter,
   requestAppointmentHandler
 );
 
@@ -64,8 +72,10 @@ appointmentRouter.post(
 
 appointmentRouter.post(
   '/:appointmentId/cancel',
+  bookingCancellationIpLimiter,
   requireAuth,
   requireOrg,
   requireRole('Member'),
+  bookingCancellationMemberLimiter,
   cancelCurrentMemberAppointmentHandler
 );
