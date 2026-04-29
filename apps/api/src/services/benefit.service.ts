@@ -31,6 +31,7 @@ import type {
   CurrentMemberBenefitSummary,
 } from '../types/benefits';
 import { isBenefitEnrollmentBookable } from '../types/benefits';
+import { writeAuditLog, type AuditActor } from './auditLog.service';
 
 export type CreateBenefitProgramInput = {
   name: string;
@@ -90,14 +91,15 @@ export async function listBenefitProgramsForOrg(
 
 export async function createBenefitProgramForOrg(
   orgId: string,
-  input: CreateBenefitProgramInput
+  input: CreateBenefitProgramInput,
+  actor?: AuditActor
 ): Promise<BenefitProgram> {
   await assertConsumerOrganization(orgId);
   assertBenefitProgramDateRange(input.validFrom, input.validUntil);
 
   const now = new Date();
 
-  return createBenefitProgram({
+  const program = await createBenefitProgram({
     id: randomUUID(),
     orgId,
     name: input.name,
@@ -110,12 +112,30 @@ export async function createBenefitProgramForOrg(
     createdAt: now,
     updatedAt: now,
   });
+
+  await writeAuditLog({
+    orgId,
+    actor: actor ?? null,
+    action: 'benefit_program.created',
+    targetType: 'BenefitProgram',
+    targetId: program.id,
+    metadata: {
+      name: program.name,
+      sessionsAllowed: program.sessionsAllowed,
+      validFrom: program.validFrom.toISOString(),
+      validUntil: program.validUntil.toISOString(),
+      isActive: program.isActive,
+    },
+  });
+
+  return program;
 }
 
 export async function updateBenefitProgramForOrg(
   orgId: string,
   programId: string,
-  input: UpdateBenefitProgramInput
+  input: UpdateBenefitProgramInput,
+  actor?: AuditActor
 ): Promise<BenefitProgram> {
   await assertConsumerOrganization(orgId);
 
@@ -134,6 +154,26 @@ export async function updateBenefitProgramForOrg(
   if (!updated) {
     throw new Error('BENEFIT_PROGRAM_NOT_FOUND');
   }
+
+  await writeAuditLog({
+    orgId,
+    actor: actor ?? null,
+    action: 'benefit_program.updated',
+    targetType: 'BenefitProgram',
+    targetId: updated.id,
+    metadata: {
+      previousName: existing.name,
+      name: updated.name,
+      previousSessionsAllowed: existing.sessionsAllowed,
+      sessionsAllowed: updated.sessionsAllowed,
+      previousValidFrom: existing.validFrom.toISOString(),
+      validFrom: updated.validFrom.toISOString(),
+      previousValidUntil: existing.validUntil.toISOString(),
+      validUntil: updated.validUntil.toISOString(),
+      previousIsActive: existing.isActive,
+      isActive: updated.isActive,
+    },
+  });
 
   return updated;
 }
@@ -154,7 +194,8 @@ export async function listBenefitEnrollmentsForOrg(
 
 export async function assignBenefitEnrollmentForOrg(
   orgId: string,
-  input: AssignBenefitEnrollmentInput
+  input: AssignBenefitEnrollmentInput,
+  actor?: AuditActor
 ): Promise<BenefitEnrollmentSummary> {
   return getDb().transaction(async (trx: Knex.Transaction) => {
     await assertConsumerOrganization(orgId, trx);
@@ -239,13 +280,34 @@ export async function assignBenefitEnrollmentForOrg(
       throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
     }
 
+    await writeAuditLog(
+      {
+        orgId,
+        actor: actor ?? null,
+        action: 'benefit_enrollment.assigned',
+        targetType: 'EmployeeBenefitEnrollment',
+        targetId: summary.id,
+        metadata: {
+          programId: summary.programId,
+          memberMembershipId: summary.memberMembershipId,
+          sessionsAllowed: summary.sessionsAllowed,
+          sessionsUsed: summary.sessionsUsed,
+          validFrom: summary.validFrom.toISOString(),
+          validUntil: summary.validUntil.toISOString(),
+          isActive: summary.isActive,
+        },
+      },
+      trx
+    );
+
     return summary;
   });
 }
 
 export async function unassignBenefitEnrollmentForOrg(
   orgId: string,
-  enrollmentId: string
+  enrollmentId: string,
+  actor?: AuditActor
 ): Promise<void> {
   await getDb().transaction(async (trx: Knex.Transaction) => {
     await assertConsumerOrganization(orgId, trx);
@@ -261,6 +323,26 @@ export async function unassignBenefitEnrollmentForOrg(
     if (!deletedCount) {
       throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
     }
+
+    await writeAuditLog(
+      {
+        orgId,
+        actor: actor ?? null,
+        action: 'benefit_enrollment.unassigned',
+        targetType: 'EmployeeBenefitEnrollment',
+        targetId: enrollment.id,
+        metadata: {
+          programId: enrollment.programId,
+          memberMembershipId: enrollment.memberMembershipId,
+          sessionsAllowed: enrollment.sessionsAllowed,
+          sessionsUsed: enrollment.sessionsUsed,
+          validFrom: enrollment.validFrom.toISOString(),
+          validUntil: enrollment.validUntil.toISOString(),
+          isActive: enrollment.isActive,
+        },
+      },
+      trx
+    );
   });
 }
 

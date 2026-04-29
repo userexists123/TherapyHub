@@ -21,6 +21,7 @@ import {
 import { findSlotBlockingAppointmentByAvailabilitySlotId } from '../models/appointment.model';
 import { createCacheKey, deleteCacheByPattern, getJsonCache, setJsonCache } from '../lib/cache';
 import type { SessionMode } from '../types/booking';
+import { writeAuditLog } from './auditLog.service';
 
 export type TherapistProfileInput = {
   fullName: string;
@@ -231,6 +232,23 @@ export async function createCurrentTherapistAvailabilitySlot(
     updatedAt: now,
   });
 
+  await writeAuditLog({
+    orgId,
+    actor: {
+      userId: null,
+      membershipId,
+    },
+    action: 'availability.created',
+    targetType: 'AvailabilitySlot',
+    targetId: slot.id,
+    metadata: {
+      therapistId: therapist.id,
+      startsAt: slot.startsAt.toISOString(),
+      endsAt: slot.endsAt.toISOString(),
+      sessionMode: slot.sessionMode,
+    },
+  });
+
   await Promise.all([
     invalidateCurrentTherapistAvailabilityCache(orgId, membershipId),
     invalidateTherapistDiscoveryCache(),
@@ -264,6 +282,26 @@ export async function updateCurrentTherapistAvailabilitySlot(
     throw new Error('AVAILABILITY_SLOT_NOT_FOUND');
   }
 
+  await writeAuditLog({
+    orgId,
+    actor: {
+      userId: null,
+      membershipId,
+    },
+    action: 'availability.updated',
+    targetType: 'AvailabilitySlot',
+    targetId: updated.id,
+    metadata: {
+      therapistId: therapist.id,
+      previousStartsAt: existing.startsAt.toISOString(),
+      previousEndsAt: existing.endsAt.toISOString(),
+      previousSessionMode: existing.sessionMode,
+      startsAt: updated.startsAt.toISOString(),
+      endsAt: updated.endsAt.toISOString(),
+      sessionMode: updated.sessionMode,
+    },
+  });
+
   await Promise.all([
     invalidateCurrentTherapistAvailabilityCache(orgId, membershipId),
     invalidateTherapistDiscoveryCache(),
@@ -289,6 +327,23 @@ export async function deleteCurrentTherapistAvailabilitySlot(
   if (!deletedCount) {
     throw new Error('AVAILABILITY_SLOT_NOT_FOUND');
   }
+
+  await writeAuditLog({
+    orgId,
+    actor: {
+      userId: null,
+      membershipId,
+    },
+    action: 'availability.deleted',
+    targetType: 'AvailabilitySlot',
+    targetId: existing.id,
+    metadata: {
+      therapistId: therapist.id,
+      startsAt: existing.startsAt.toISOString(),
+      endsAt: existing.endsAt.toISOString(),
+      sessionMode: existing.sessionMode,
+    },
+  });
 
   await Promise.all([
     invalidateCurrentTherapistAvailabilityCache(orgId, membershipId),

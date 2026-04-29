@@ -16,6 +16,7 @@ import {
 } from '../models/membership.model';
 import { hashPassword } from '../utils/password';
 import type { User } from '../types/user';
+import { writeAuditLog } from './auditLog.service';
 
 type InviteableRole = Extract<OrgRole, 'OrgAdmin' | 'Therapist' | 'Member'>;
 
@@ -69,6 +70,7 @@ function deriveInviteState(invite: OrgInvite | null): InvitePreview['status'] {
 export async function createInvite(input: {
   orgId: string;
   invitedByUserId: string;
+  invitedByMembershipId?: string | null;
   email: string;
   role: string;
 }) {
@@ -105,7 +107,28 @@ export async function createInvite(input: {
     updatedAt: now,
   };
 
-  await createOrgInvite(invite);
+  await getDb().transaction(async (trx) => {
+    await createOrgInvite(invite, trx);
+
+    await writeAuditLog(
+      {
+        orgId: invite.orgId,
+        actor: {
+          userId: input.invitedByUserId,
+          membershipId: input.invitedByMembershipId ?? null,
+        },
+        action: 'invite.created',
+        targetType: 'OrgInvite',
+        targetId: invite.id,
+        metadata: {
+          email: invite.email,
+          role: invite.role,
+          expiresAt: invite.expiresAt.toISOString(),
+        },
+      },
+      trx
+    );
+  });
 
   return {
     inviteId: invite.id,
@@ -211,6 +234,25 @@ export async function acceptInvite(input: {
     }
 
     await markInviteAccepted(invite.id, user.id, trx);
+
+    await writeAuditLog(
+      {
+        orgId: invite.orgId,
+        actor: {
+          userId: user.id,
+          membershipId,
+        },
+        action: 'invite.accepted',
+        targetType: 'OrgInvite',
+        targetId: invite.id,
+        metadata: {
+          email: invite.email,
+          role: invite.role,
+          acceptedByUserId: user.id,
+        },
+      },
+      trx
+    );
   });
 
   return {

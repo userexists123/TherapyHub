@@ -34,6 +34,7 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
     const result = await createInvite({
       orgId: sessionUser.orgId,
       invitedByUserId: sessionUser.id,
+      invitedByMembershipId: sessionUser.membershipId,
       email,
       role,
     });
