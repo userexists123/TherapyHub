@@ -30,6 +30,7 @@ import {
   releaseConsumedBenefitEnrollmentById,
 } from './benefit.service';
 import { invalidateTherapistDiscoveryCache } from './therapist.service';
+import { writeAuditLog } from './auditLog.service';
 
 const MEMBER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed']);
 const THERAPIST_PENDING_STATUS = 'pending';
@@ -116,7 +117,7 @@ export async function requestAppointment(
       const now = new Date();
 
       try {
-        return await createAppointment(
+        const createdAppointment = await createAppointment(
           {
             id: randomUUID(),
             orgId: slot.orgId,
@@ -134,6 +135,32 @@ export async function requestAppointment(
           },
           trx
         );
+
+        await writeAuditLog(
+          {
+            orgId: createdAppointment.orgId,
+            actor: {
+              userId: null,
+              membershipId: memberMembershipId,
+            },
+            action: 'appointment.created',
+            targetType: 'Appointment',
+            targetId: createdAppointment.id,
+            metadata: {
+              therapistId: createdAppointment.therapistId,
+              availabilitySlotId: createdAppointment.availabilitySlotId,
+              memberMembershipId: createdAppointment.memberMembershipId,
+              benefitEnrollmentId: createdAppointment.benefitEnrollmentId,
+              status: createdAppointment.status,
+              startsAt: createdAppointment.startsAt.toISOString(),
+              endsAt: createdAppointment.endsAt.toISOString(),
+              sessionMode: createdAppointment.sessionMode,
+            },
+          },
+          trx
+        );
+
+        return createdAppointment;
       } catch (err) {
         if (isUniqueViolationForActiveSlot(err)) {
           throw new Error('APPOINTMENT_SLOT_ALREADY_RESERVED');
@@ -221,6 +248,27 @@ export async function confirmCurrentTherapistAppointment(
       throw new Error('APPOINTMENT_NOT_FOUND');
     }
 
+    await writeAuditLog(
+      {
+        orgId,
+        actor: {
+          userId: null,
+          membershipId,
+        },
+        action: 'appointment.confirmed',
+        targetType: 'Appointment',
+        targetId: appointmentId,
+        metadata: {
+          therapistId: appointment.therapistId,
+          memberMembershipId: appointment.memberMembershipId,
+          availabilitySlotId: appointment.availabilitySlotId,
+          previousStatus: appointment.status,
+          status: updated.status,
+        },
+      },
+      trx
+    );
+
     const dashboardItem = await getAppointmentDashboardItemById(
       orgId,
       appointmentId,
@@ -278,6 +326,28 @@ export async function declineCurrentTherapistAppointment(
     if (!updated) {
       throw new Error('APPOINTMENT_NOT_FOUND');
     }
+
+    await writeAuditLog(
+      {
+        orgId,
+        actor: {
+          userId: null,
+          membershipId,
+        },
+        action: 'appointment.declined',
+        targetType: 'Appointment',
+        targetId: appointmentId,
+        metadata: {
+          therapistId: appointment.therapistId,
+          memberMembershipId: appointment.memberMembershipId,
+          availabilitySlotId: appointment.availabilitySlotId,
+          benefitEnrollmentId: appointment.benefitEnrollmentId,
+          previousStatus: appointment.status,
+          status: updated.status,
+        },
+      },
+      trx
+    );
 
     const dashboardItem = await getAppointmentDashboardItemById(
       orgId,
@@ -340,6 +410,29 @@ export async function cancelCurrentMemberAppointment(
     if (!updated) {
       throw new Error('APPOINTMENT_NOT_FOUND');
     }
+
+    await writeAuditLog(
+      {
+        orgId: appointment.orgId,
+        actor: {
+          userId: null,
+          membershipId: memberMembershipId,
+        },
+        action: 'appointment.cancelled',
+        targetType: 'Appointment',
+        targetId: appointmentId,
+        metadata: {
+          therapistId: appointment.therapistId,
+          memberMembershipId: appointment.memberMembershipId,
+          availabilitySlotId: appointment.availabilitySlotId,
+          benefitEnrollmentId: appointment.benefitEnrollmentId,
+          previousStatus: appointment.status,
+          status: updated.status,
+          cancellationReason: 'Cancelled by member',
+        },
+      },
+      trx
+    );
 
     const dashboardItem = await getAppointmentDashboardItemByIdForMemberMembership(
       memberMembershipId,

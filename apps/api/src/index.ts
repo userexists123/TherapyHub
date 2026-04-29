@@ -14,9 +14,12 @@ import { orgRouter } from './routes/org.routes';
 import { therapistRouter } from './routes/therapist.routes';
 import { appointmentRouter } from './routes/appointment.routes';
 import { benefitRouter } from './routes/benefit.routes';
+import { auditLogRouter } from './routes/auditLog.routes';
+import { observabilityRouter } from './routes/observability.routes';
 import { connectRedis, redisClient } from './lib/redis';
 import { authFloodLimiter } from './middleware/authRateLimits';
 import { sessionExpiry } from './middleware/sessionExpiry';
+import { requestTiming } from './middleware/requestTiming';
 
 const app = express();
 
@@ -70,6 +73,7 @@ async function start() {
     );
 
     app.use(sessionExpiry);
+    app.use(requestTiming);
 
     app.get('/', (_req, res) => {
       res.status(200).send('OK');
@@ -88,6 +92,8 @@ async function start() {
     app.use('/therapists', therapistRouter);
     app.use('/appointments', appointmentRouter);
     app.use('/benefits', benefitRouter);
+    app.use('/audit-logs', auditLogRouter);
+    app.use('/internal', observabilityRouter);
 
     app.listen(port, '0.0.0.0', () => {
       console.log(`API server listening on port ${port}`);

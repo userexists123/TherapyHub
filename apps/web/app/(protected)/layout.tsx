@@ -60,6 +60,9 @@ function ProtectedNav() {
                 <Link href="/invites" className="hover:text-[#4A4036]">
                   Invites
                 </Link>
+                <Link href="/audit-logs" className="hover:text-[#4A4036]">
+                  Audit Logs
+                </Link>
                 <Link href="/org/settings" className="hover:text-[#4A4036]">
                   Org Settings
                 </Link>

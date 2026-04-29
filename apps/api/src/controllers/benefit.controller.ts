@@ -313,7 +313,10 @@ export async function createBenefitProgramHandler(req: Request, res: Response) {
   try {
     const ctx = getActiveOrgContext(req);
     const input = parseCreateBenefitProgramInput(req.body);
-    const program = await createBenefitProgramForOrg(ctx.orgId, input);
+    const program = await createBenefitProgramForOrg(ctx.orgId, input, {
+      userId: ctx.userId,
+      membershipId: ctx.membershipId,
+    });
 
     return res.status(201).json({
       ok: true,
@@ -337,7 +340,10 @@ export async function updateBenefitProgramHandler(req: Request, res: Response) {
     const ctx = getActiveOrgContext(req);
     const programId = parseProgramId(req);
     const input = parseUpdateBenefitProgramInput(req.body);
-    const program = await updateBenefitProgramForOrg(ctx.orgId, programId, input);
+    const program = await updateBenefitProgramForOrg(ctx.orgId, programId, input, {
+      userId: ctx.userId,
+      membershipId: ctx.membershipId,
+    });
 
     return res.json({
       ok: true,
@@ -404,7 +410,10 @@ export async function assignBenefitEnrollmentHandler(req: Request, res: Response
   try {
     const ctx = getActiveOrgContext(req);
     const input = parseAssignEnrollmentInput(req.body);
-    const enrollment = await assignBenefitEnrollmentForOrg(ctx.orgId, input);
+    const enrollment = await assignBenefitEnrollmentForOrg(ctx.orgId, input, {
+      userId: ctx.userId,
+      membershipId: ctx.membershipId,
+    });
 
     return res.status(201).json({
       ok: true,
@@ -428,7 +437,10 @@ export async function unassignBenefitEnrollmentHandler(req: Request, res: Respon
     const ctx = getActiveOrgContext(req);
     const enrollmentId = parseEnrollmentId(req);
 
-    await unassignBenefitEnrollmentForOrg(ctx.orgId, enrollmentId);
+    await unassignBenefitEnrollmentForOrg(ctx.orgId, enrollmentId, {
+      userId: ctx.userId,
+      membershipId: ctx.membershipId,
+    });
 
     return res.json({
       ok: true,
