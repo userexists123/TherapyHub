@@ -23,7 +23,8 @@
     "@types/jsonwebtoken": "^9.0.10",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
-    "prettier": "^3.7.4"
+    "prettier": "^3.7.4",
+    "signal-exit": "^4.1.0"
   },
   "dependencies": {
     "connect-redis": "^6.1.3",
