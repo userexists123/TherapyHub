@@ -68,6 +68,11 @@ export default function TherapistDiscoveryPage() {
         return;
       }
 
+      if (role !== 'Member') {
+        setLoading(false);
+        return;
+      }
+
       try {
         setError('');
         setSuccess('');

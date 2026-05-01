@@ -1,9 +1,9 @@
-// apps/web/app/(protected)/_components/AuthGate.tsx
 'use client';
 
 import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { LoadingPanel } from './Polish';
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -19,8 +19,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="text-sm text-neutral-600">Checking your session...</div>
+      <div className="min-h-screen bg-[#F6F1E8] px-4 py-10 text-[#4A4036]">
+        <main className="mx-auto max-w-3xl">
+          <LoadingPanel label="Checking your session..." />
+        </main>
       </div>
     );
   }
