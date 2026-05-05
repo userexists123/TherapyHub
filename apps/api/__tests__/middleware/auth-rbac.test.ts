@@ -10,6 +10,7 @@ type TestSessionUser = {
   email: string;
   isPlatformAdmin: boolean;
   orgId: string | null;
+  roles: OrgRole[];
   role: OrgRole | null;
   membershipId: string | null;
 };
@@ -45,12 +46,14 @@ const orgAdmin: TestSessionUser = {
   email: 'admin@example.com',
   isPlatformAdmin: false,
   orgId: 'org_1',
+  roles: ['OrgAdmin'],
   role: 'OrgAdmin',
   membershipId: 'membership_1',
 };
 
 const member: TestSessionUser = {
   ...orgAdmin,
+  roles: ['Member'],
   role: 'Member',
 };
 
@@ -73,6 +76,7 @@ describe('auth and RBAC middleware', () => {
       buildApp({
         ...orgAdmin,
         orgId: null,
+        roles: [],
         role: null,
         membershipId: null,
       })
@@ -105,6 +109,19 @@ describe('auth and RBAC middleware', () => {
     });
   });
 
+  it('allows a multi-role user through when any required role is present', async () => {
+    const res = await request(
+      buildApp({
+        ...orgAdmin,
+        roles: ['OrgAdmin', 'Member'],
+        role: 'OrgAdmin',
+      })
+    ).get('/admin-only');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+  });
+
   it('lets platform admins bypass org-role checks without an active org context', async () => {
     const res = await request(
       buildApp({
@@ -112,6 +129,7 @@ describe('auth and RBAC middleware', () => {
         email: 'platform@example.com',
         isPlatformAdmin: true,
         orgId: null,
+        roles: [],
         role: null,
         membershipId: null,
       })
