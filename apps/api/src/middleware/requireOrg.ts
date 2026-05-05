@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { normalizeOrgRoles } from '../auth/roles';
 import { forbidden, unauthorized } from '../utils/authResponses';
 
 export function requireOrg(req: Request, res: Response, next: NextFunction) {
@@ -8,7 +9,7 @@ export function requireOrg(req: Request, res: Response, next: NextFunction) {
     return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
   }
 
-  if (!user.orgId || !user.role || !user.membershipId) {
+  if (!user.orgId || !normalizeOrgRoles(user.roles).length || !user.membershipId) {
     return forbidden(
       res,
       [],

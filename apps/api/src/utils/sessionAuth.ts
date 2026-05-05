@@ -1,23 +1,28 @@
 import type { Request } from 'express';
 import { generateCsrfToken } from '../lib/csrf';
 import type { OrgRole } from '../auth/roles';
+import { getPrimaryRole, normalizeOrgRoles } from '../auth/roles';
 
 type SessionUserInput = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
   orgId: string | null;
-  role: OrgRole | null;
+  roles: OrgRole[];
+  role?: OrgRole | null;
   membershipId: string | null;
 };
 
 export function setAuthenticatedSession(req: Request, user: SessionUserInput) {
+  const roles = normalizeOrgRoles(user.roles);
+
   req.session.user = {
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
     orgId: user.orgId,
-    role: user.role,
+    roles,
+    role: user.role ?? getPrimaryRole(roles),
     membershipId: user.membershipId,
   };
 
@@ -31,6 +36,8 @@ export function setAuthenticatedSession(req: Request, user: SessionUserInput) {
 
 export function getSessionResponse(req: Request) {
   const sessionUser = req.session.user;
+  const roles = sessionUser ? normalizeOrgRoles(sessionUser.roles) : [];
+  const role = sessionUser ? sessionUser.role ?? getPrimaryRole(roles) : null;
 
   return {
     user: sessionUser
@@ -43,11 +50,13 @@ export function getSessionResponse(req: Request) {
     orgContext: sessionUser
       ? {
           orgId: sessionUser.orgId,
-          role: sessionUser.role,
+          roles,
+          role,
           membershipId: sessionUser.membershipId,
         }
       : {
           orgId: null,
+          roles: [],
           role: null,
           membershipId: null,
         },

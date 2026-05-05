@@ -193,6 +193,7 @@ export async function me(req: Request, res: Response) {
     req.session.user = {
       ...req.session.user,
       orgId: orgContext.orgId,
+      roles: orgContext.roles,
       role: orgContext.role,
       membershipId: orgContext.membershipId,
     };

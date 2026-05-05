@@ -1,19 +1,25 @@
 import { getDb } from '../db/knex';
 import type { Knex } from 'knex';
 import type { OrgRole } from '../auth/roles';
+import { getPrimaryRole, hasRole, normalizeOrgRoles } from '../auth/roles';
 import { scopedToOrg } from '../utils/orgScope';
 
 export interface OrgMembership {
   id: string;
   orgId: string;
   userId: string;
-  role: OrgRole;
+  roles: OrgRole[];
   createdAt: Date;
   updatedAt: Date;
 }
 
+type OrgMembershipRow = Omit<OrgMembership, 'roles'> & {
+  roles: unknown;
+};
+
 export interface SessionOrgContext {
   orgId: string | null;
+  roles: OrgRole[];
   role: OrgRole | null;
   membershipId: string | null;
 }
@@ -21,7 +27,8 @@ export interface SessionOrgContext {
 export interface OrgMemberDirectoryItem {
   membershipId: string;
   userId: string;
-  role: OrgRole;
+  roles: OrgRole[];
+  role: OrgRole | null;
   email: string;
   fullName: string | null;
   createdAt: Date;
@@ -32,13 +39,41 @@ function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
 
+function normalizeMembership(row: OrgMembershipRow): OrgMembership {
+  const roles = normalizeOrgRoles(row.roles);
+
+  if (!roles.length) {
+    throw new Error('INVALID_ORG_MEMBERSHIP_ROLES');
+  }
+
+  return {
+    ...row,
+    roles,
+  };
+}
+
+function normalizeMemberships(rows: OrgMembershipRow[]): OrgMembership[] {
+  return rows.map(normalizeMembership);
+}
+
 export async function createMembership(
   membership: OrgMembership,
   trx?: Knex.Transaction
 ): Promise<OrgMembership> {
   const db = getExecutor(trx);
-  await db<OrgMembership>('OrgMembership').insert(membership);
-  return membership;
+  const roles = normalizeOrgRoles(membership.roles);
+
+  if (!roles.length) {
+    throw new Error('INVALID_ORG_MEMBERSHIP_ROLES');
+  }
+
+  const normalizedMembership = {
+    ...membership,
+    roles,
+  };
+
+  await db<OrgMembership>('OrgMembership').insert(normalizedMembership);
+  return normalizedMembership;
 }
 
 export async function findMembershipByUserId(
@@ -47,12 +82,13 @@ export async function findMembershipByUserId(
 ): Promise<OrgMembership | null> {
   const db = getExecutor(trx);
 
-  return (
-    (await db<OrgMembership>('OrgMembership')
+  const row =
+    (await db<OrgMembershipRow>('OrgMembership')
       .where({ userId })
       .orderBy('createdAt', 'asc')
-      .first()) ?? null
-  );
+      .first()) ?? null;
+
+  return row ? normalizeMembership(row) : null;
 }
 
 export async function findMembershipByUserAndOrg(
@@ -62,11 +98,12 @@ export async function findMembershipByUserAndOrg(
 ): Promise<OrgMembership | null> {
   const db = getExecutor(trx);
 
-  return (
-    (await scopedToOrg<OrgMembership>(db, 'OrgMembership', orgId)
+  const row =
+    (await scopedToOrg<OrgMembershipRow>(db, 'OrgMembership', orgId)
       .andWhere({ userId })
-      .first()) ?? null
-  );
+      .first()) ?? null;
+
+  return row ? normalizeMembership(row) : null;
 }
 
 export async function getMembershipById(
@@ -76,11 +113,12 @@ export async function getMembershipById(
 ): Promise<OrgMembership | null> {
   const db = getExecutor(trx);
 
-  return (
-    (await scopedToOrg<OrgMembership>(db, 'OrgMembership', orgId)
+  const row =
+    (await scopedToOrg<OrgMembershipRow>(db, 'OrgMembership', orgId)
       .andWhere({ id: membershipId })
-      .first()) ?? null
-  );
+      .first()) ?? null;
+
+  return row ? normalizeMembership(row) : null;
 }
 
 export async function findMembershipsByUserId(
@@ -89,9 +127,11 @@ export async function findMembershipsByUserId(
 ): Promise<OrgMembership[]> {
   const db = getExecutor(trx);
 
-  return db<OrgMembership>('OrgMembership')
+  const rows = await db<OrgMembershipRow>('OrgMembership')
     .where({ userId })
     .orderBy('createdAt', 'asc');
+
+  return normalizeMemberships(rows);
 }
 
 export async function listOrgMembersByRole(
@@ -101,20 +141,39 @@ export async function listOrgMembersByRole(
 ): Promise<OrgMemberDirectoryItem[]> {
   const db = getExecutor(trx);
 
-  return db('OrgMembership as membership')
+  const rows = await db('OrgMembership as membership')
     .join('User as user', 'user.id', 'membership.userId')
     .where('membership.orgId', orgId)
-    .andWhere('membership.role', role)
+    .andWhereRaw('membership."roles" ? ?', [role])
     .select(
       'membership.id as membershipId',
       'membership.userId as userId',
-      'membership.role as role',
+      'membership.roles as roles',
       'membership.createdAt as createdAt',
       'membership.updatedAt as updatedAt',
       'user.email as email',
       'user.fullName as fullName'
     )
     .orderBy('membership.createdAt', 'asc');
+
+  return rows.map((row) => {
+    const roles = normalizeOrgRoles(row.roles);
+
+    if (!hasRole(roles, role)) {
+      throw new Error('INVALID_ORG_MEMBERSHIP_ROLES');
+    }
+
+    return {
+      membershipId: row.membershipId,
+      userId: row.userId,
+      roles,
+      role: getPrimaryRole(roles),
+      email: row.email,
+      fullName: row.fullName,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  });
 }
 
 function pickDefaultMembership(memberships: OrgMembership[]): OrgMembership | null {
@@ -132,6 +191,7 @@ export async function resolveDefaultOrgContextForUser(
   if (!membership) {
     return {
       orgId: null,
+      roles: [],
       role: null,
       membershipId: null,
     };
@@ -139,7 +199,8 @@ export async function resolveDefaultOrgContextForUser(
 
   return {
     orgId: membership.orgId,
-    role: membership.role,
+    roles: membership.roles,
+    role: getPrimaryRole(membership.roles),
     membershipId: membership.id,
   };
 }

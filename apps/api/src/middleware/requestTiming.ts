@@ -35,7 +35,7 @@ export function requestTiming(req: Request, res: Response, next: NextFunction) {
       durationMs: roundedDurationMs,
       userId: req.session?.user?.id ?? null,
       orgId: req.session?.user?.orgId ?? null,
-      role: req.session?.user?.role ?? null,
+      roles: req.session?.user?.roles ?? [],
     };
 
     if (res.statusCode >= 500) {

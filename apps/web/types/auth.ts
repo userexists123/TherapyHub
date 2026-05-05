@@ -1,5 +1,7 @@
 export type Role = 'OrgAdmin' | 'Therapist' | 'Member' | 'PlatformAdmin';
 
+export type OrgRole = Exclude<Role, 'PlatformAdmin'>;
+
 export type User = {
   id: string;
   email: string;
@@ -8,7 +10,9 @@ export type User = {
 
 export type OrgContext = {
   orgId: string | null;
-  role: Role | null;
+  roles: OrgRole[];
+  /** Temporary compatibility for pages that still read a single active role. */
+  role: OrgRole | null;
   membershipId: string | null;
 };
 

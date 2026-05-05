@@ -12,6 +12,7 @@ type BootstrapOrganizationInput = {
 
 type BootstrapOrganizationResult = {
   orgId: string;
+  roles: OrgRole[];
   role: OrgRole;
   membershipId: string;
 };
@@ -28,7 +29,7 @@ export async function bootstrapOrganizationForUser(
 
   const orgId = randomUUID();
   const membershipId = randomUUID();
-  const role: OrgRole = 'OrgAdmin';
+  const roles: OrgRole[] = ['OrgAdmin'];
 
   await createOrganization(
     {
@@ -47,7 +48,7 @@ export async function bootstrapOrganizationForUser(
       id: membershipId,
       orgId,
       userId,
-      role,
+      roles,
       createdAt: now,
       updatedAt: now,
     },
@@ -56,7 +57,8 @@ export async function bootstrapOrganizationForUser(
 
   return {
     orgId,
-    role,
+    roles,
+    role: roles[0],
     membershipId,
   };
 }
