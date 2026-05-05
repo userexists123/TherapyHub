@@ -31,6 +31,7 @@ import type {
   CurrentMemberBenefitSummary,
 } from '../types/benefits';
 import { isBenefitEnrollmentBookable } from '../types/benefits';
+import { hasRole } from '../auth/roles';
 import { writeAuditLog, type AuditActor } from './auditLog.service';
 
 export type CreateBenefitProgramInput = {
@@ -210,7 +211,7 @@ export async function assignBenefitEnrollmentForOrg(
       throw new Error('MEMBER_MEMBERSHIP_NOT_FOUND');
     }
 
-    if (memberMembership.role !== 'Member') {
+    if (!hasRole(memberMembership.roles, 'Member')) {
       throw new Error('MEMBER_MEMBERSHIP_ROLE_INVALID');
     }
 

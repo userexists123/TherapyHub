@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { OrgRole } from '../auth/roles';
+import { hasAnyRole, normalizeOrgRoles } from '../auth/roles';
 import { forbidden, unauthorized } from '../utils/authResponses';
 
 export function requireRole(role: OrgRole) {
@@ -7,8 +8,6 @@ export function requireRole(role: OrgRole) {
 }
 
 export function requireAnyRole(...roles: OrgRole[]) {
-  const allowed = new Set<OrgRole>(roles);
-
   return (req: Request, res: Response, next: NextFunction) => {
     const user = req.session.user;
 
@@ -20,7 +19,9 @@ export function requireAnyRole(...roles: OrgRole[]) {
       return next();
     }
 
-    if (!user.orgId || !user.role || !user.membershipId) {
+    const activeRoles = normalizeOrgRoles(user.roles);
+
+    if (!user.orgId || !activeRoles.length || !user.membershipId) {
       return forbidden(
         res,
         roles,
@@ -29,7 +30,7 @@ export function requireAnyRole(...roles: OrgRole[]) {
       );
     }
 
-    if (!allowed.has(user.role)) {
+    if (!hasAnyRole(activeRoles, roles)) {
       return forbidden(
         res,
         roles,

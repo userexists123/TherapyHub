@@ -8,6 +8,7 @@ declare module 'express-session' {
       email: string;
       isPlatformAdmin: boolean;
       orgId: string | null;
+      roles: OrgRole[];
       role: OrgRole | null;
       membershipId: string | null;
     };

@@ -1,6 +1,7 @@
 import crypto, { randomUUID } from 'crypto';
 import { getDb } from '../db/knex';
 import type { OrgRole } from '../auth/roles';
+import { getPrimaryRole } from '../auth/roles';
 import { getOrganizationById } from '../models/organization.model';
 import {
   createOrgInvite,
@@ -34,6 +35,7 @@ export type AcceptedInviteUser = {
   email: string;
   isPlatformAdmin: boolean;
   orgId: string | null;
+  roles: OrgRole[];
   role: OrgRole | null;
   membershipId: string | null;
 };
@@ -122,7 +124,7 @@ export async function createInvite(input: {
         targetId: invite.id,
         metadata: {
           email: invite.email,
-          role: invite.role,
+          roles: [invite.role],
           expiresAt: invite.expiresAt.toISOString(),
         },
       },
@@ -222,7 +224,7 @@ export async function acceptInvite(input: {
         id: randomUUID(),
         orgId: invite.orgId,
         userId: user.id,
-        role: invite.role,
+        roles: [invite.role],
         createdAt: now,
         updatedAt: now,
       };
@@ -247,7 +249,7 @@ export async function acceptInvite(input: {
         targetId: invite.id,
         metadata: {
           email: invite.email,
-          role: invite.role,
+          roles: [invite.role],
           acceptedByUserId: user.id,
         },
       },
@@ -260,7 +262,8 @@ export async function acceptInvite(input: {
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
     orgId: invite.orgId,
-    role: invite.role,
+    roles: [invite.role],
+    role: getPrimaryRole([invite.role]),
     membershipId,
   };
 }

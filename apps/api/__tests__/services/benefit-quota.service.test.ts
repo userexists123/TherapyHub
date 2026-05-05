@@ -96,6 +96,9 @@ describe('consumeBenefitEnrollmentForBooking', () => {
       name: 'Company Org',
       slug: 'company-org',
       type: 'company',
+      kind: 'consumer_org',
+      category: 'company',
+      isInternal: false,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -141,6 +144,9 @@ describe('consumeBenefitEnrollmentForBooking', () => {
       name: 'Provider Org',
       slug: 'provider-org',
       type: 'clinic',
+      kind: 'provider_org',
+      category: 'clinic',
+      isInternal: false,
       createdAt: new Date(),
       updatedAt: new Date(),
     });

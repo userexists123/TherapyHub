@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from '../utils/password';
 import type { User } from '../types/user';
 import { bootstrapOrganizationForUser } from './onboarding.service';
 import type { OrgRole } from '../auth/roles';
+import { getPrimaryRole } from '../auth/roles';
 import type { OrganizationType } from '../models/organization.model';
 
 export type AuthenticatedUser = {
@@ -13,6 +14,7 @@ export type AuthenticatedUser = {
   email: string;
   isPlatformAdmin: boolean;
   orgId: string | null;
+  roles: OrgRole[];
   role: OrgRole | null;
   membershipId: string | null;
 };
@@ -51,7 +53,7 @@ export async function registerUser(
   const db = getDb();
 
   let orgId: string | null = null;
-  let role: OrgRole | null = null;
+  let roles: OrgRole[] = [];
   let membershipId: string | null = null;
 
   await db.transaction(async (trx) => {
@@ -68,7 +70,7 @@ export async function registerUser(
       );
 
       orgId = result.orgId;
-      role = result.role;
+      roles = result.roles;
       membershipId = result.membershipId;
     }
   });
@@ -78,7 +80,8 @@ export async function registerUser(
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
     orgId,
-    role,
+    roles,
+    role: getPrimaryRole(roles),
     membershipId,
   };
 }
@@ -106,6 +109,7 @@ export async function loginUser(
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
     orgId: orgContext.orgId,
+    roles: orgContext.roles,
     role: orgContext.role,
     membershipId: orgContext.membershipId,
   };
