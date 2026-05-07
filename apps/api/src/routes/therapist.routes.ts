@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
-import { requireRole } from '../middleware/rbac';
+import { requireAnyRole } from '../middleware/rbac';
 import {
   createCurrentTherapistProfileHandler,
   getCurrentTherapistProfileHandler,
@@ -23,7 +23,7 @@ therapistRouter.get(
   '/me',
   requireAuth,
   requireOrg,
-  requireRole('Therapist'),
+  requireAnyRole('Therapist'),
   getCurrentTherapistProfileHandler
 );
 
@@ -31,7 +31,7 @@ therapistRouter.post(
   '/me',
   requireAuth,
   requireOrg,
-  requireRole('Therapist'),
+  requireAnyRole('Therapist'),
   createCurrentTherapistProfileHandler
 );
 
@@ -39,7 +39,7 @@ therapistRouter.patch(
   '/me',
   requireAuth,
   requireOrg,
-  requireRole('Therapist'),
+  requireAnyRole('Therapist'),
   updateCurrentTherapistProfileHandler
 );
 
@@ -47,7 +47,7 @@ therapistRouter.get(
   '/me/availability',
   requireAuth,
   requireOrg,
-  requireRole('Therapist'),
+  requireAnyRole('Therapist'),
   listCurrentTherapistAvailabilityHandler
 );
 
@@ -55,7 +55,7 @@ therapistRouter.post(
   '/me/availability',
   requireAuth,
   requireOrg,
-  requireRole('Therapist'),
+  requireAnyRole('Therapist'),
   createCurrentTherapistAvailabilityHandler
 );
 
@@ -63,7 +63,7 @@ therapistRouter.patch(
   '/me/availability/:slotId',
   requireAuth,
   requireOrg,
-  requireRole('Therapist'),
+  requireAnyRole('Therapist'),
   updateCurrentTherapistAvailabilityHandler
 );
 
@@ -71,6 +71,6 @@ therapistRouter.delete(
   '/me/availability/:slotId',
   requireAuth,
   requireOrg,
-  requireRole('Therapist'),
+  requireAnyRole('Therapist'),
   deleteCurrentTherapistAvailabilityHandler
 );
