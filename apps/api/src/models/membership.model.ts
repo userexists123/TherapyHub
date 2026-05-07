@@ -154,7 +154,7 @@ export async function listOrgMembersByRole(
   const rows = await db('OrgMembership as membership')
     .join('User as user', 'user.id', 'membership.userId')
     .where('membership.orgId', orgId)
-    .andWhereRaw('membership."roles" ? ?', [role])
+    .andWhereRaw('membership."roles" @> ?::jsonb', [serializeJsonb([role])])
     .select(
       'membership.id as membershipId',
       'membership.userId as userId',
