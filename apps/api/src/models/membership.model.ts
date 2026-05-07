@@ -39,6 +39,10 @@ function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
 
+function serializeJsonb(value: unknown) {
+  return JSON.stringify(value);
+}
+
 function normalizeMembership(row: OrgMembershipRow): OrgMembership {
   const roles = normalizeOrgRoles(row.roles);
 
@@ -67,13 +71,19 @@ export async function createMembership(
     throw new Error('INVALID_ORG_MEMBERSHIP_ROLES');
   }
 
-  const normalizedMembership = {
+  await db('OrgMembership').insert({
+    id: membership.id,
+    orgId: membership.orgId,
+    userId: membership.userId,
+    roles: serializeJsonb(roles),
+    createdAt: membership.createdAt,
+    updatedAt: membership.updatedAt,
+  });
+
+  return {
     ...membership,
     roles,
   };
-
-  await db<OrgMembership>('OrgMembership').insert(normalizedMembership);
-  return normalizedMembership;
 }
 
 export async function findMembershipByUserId(
