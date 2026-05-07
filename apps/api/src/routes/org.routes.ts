@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
-import { requireRole } from '../middleware/rbac';
+import { requireAnyRole } from '../middleware/rbac';
 import { getCurrentOrg, updateOrgSettings } from '../controllers/org.controller';
 
 export const orgRouter = Router();
@@ -12,6 +12,6 @@ orgRouter.patch(
   '/settings',
   requireAuth,
   requireOrg,
-  requireRole('OrgAdmin'),
+  requireAnyRole('OrgAdmin'),
   updateOrgSettings
 );

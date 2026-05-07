@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
-import { requireRole } from '../middleware/rbac';
+import { requireAnyRole } from '../middleware/rbac';
 import {
   assignBenefitEnrollmentHandler,
   createBenefitProgramHandler,
@@ -19,7 +19,7 @@ benefitRouter.get(
   '/me',
   requireAuth,
   requireOrg,
-  requireRole('Member'),
+  requireAnyRole('Member'),
   getCurrentMemberBenefitSummaryHandler
 );
 
@@ -27,7 +27,7 @@ benefitRouter.get(
   '/programs',
   requireAuth,
   requireOrg,
-  requireRole('OrgAdmin'),
+  requireAnyRole('OrgAdmin'),
   listBenefitProgramsHandler
 );
 
@@ -35,7 +35,7 @@ benefitRouter.post(
   '/programs',
   requireAuth,
   requireOrg,
-  requireRole('OrgAdmin'),
+  requireAnyRole('OrgAdmin'),
   createBenefitProgramHandler
 );
 
@@ -43,7 +43,7 @@ benefitRouter.patch(
   '/programs/:programId',
   requireAuth,
   requireOrg,
-  requireRole('OrgAdmin'),
+  requireAnyRole('OrgAdmin'),
   updateBenefitProgramHandler
 );
 
@@ -51,7 +51,7 @@ benefitRouter.get(
   '/members',
   requireAuth,
   requireOrg,
-  requireRole('OrgAdmin'),
+  requireAnyRole('OrgAdmin'),
   listBenefitMembersHandler
 );
 
@@ -59,7 +59,7 @@ benefitRouter.get(
   '/enrollments',
   requireAuth,
   requireOrg,
-  requireRole('OrgAdmin'),
+  requireAnyRole('OrgAdmin'),
   listBenefitEnrollmentsHandler
 );
 
@@ -67,7 +67,7 @@ benefitRouter.post(
   '/enrollments',
   requireAuth,
   requireOrg,
-  requireRole('OrgAdmin'),
+  requireAnyRole('OrgAdmin'),
   assignBenefitEnrollmentHandler
 );
 
@@ -75,6 +75,6 @@ benefitRouter.delete(
   '/enrollments/:enrollmentId',
   requireAuth,
   requireOrg,
-  requireRole('OrgAdmin'),
+  requireAnyRole('OrgAdmin'),
   unassignBenefitEnrollmentHandler
 );

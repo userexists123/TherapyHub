@@ -1,13 +1,11 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { OrgRole } from '../auth/roles';
-import { hasAnyRole, normalizeOrgRoles } from '../auth/roles';
+import { hasAllRoles, hasAnyRole, normalizeOrgRoles } from '../auth/roles';
 import { forbidden, unauthorized } from '../utils/authResponses';
 
-export function requireRole(role: OrgRole) {
-  return requireAnyRole(role);
-}
+type RoleGuardMode = 'any' | 'all';
 
-export function requireAnyRole(...roles: OrgRole[]) {
+function requireRoles(mode: RoleGuardMode, roles: readonly OrgRole[]) {
   return (req: Request, res: Response, next: NextFunction) => {
     const user = req.session.user;
 
@@ -24,16 +22,19 @@ export function requireAnyRole(...roles: OrgRole[]) {
     if (!user.orgId || !activeRoles.length || !user.membershipId) {
       return forbidden(
         res,
-        roles,
+        [...roles],
         'No active organization context.',
         'ORG_CONTEXT_REQUIRED'
       );
     }
 
-    if (!hasAnyRole(activeRoles, roles)) {
+    const isAllowed =
+      mode === 'all' ? hasAllRoles(activeRoles, roles) : hasAnyRole(activeRoles, roles);
+
+    if (!isAllowed) {
       return forbidden(
         res,
-        roles,
+        [...roles],
         'You do not have permission to access this resource.',
         'FORBIDDEN'
       );
@@ -41,4 +42,21 @@ export function requireAnyRole(...roles: OrgRole[]) {
 
     return next();
   };
+}
+
+export function requireAnyRole(...roles: OrgRole[]) {
+  return requireRoles('any', roles);
+}
+
+export function requireAllRoles(...roles: OrgRole[]) {
+  return requireRoles('all', roles);
+}
+
+/**
+ * Temporary compatibility wrapper while older routes are moved to context-specific guards.
+ * New authorization should prefer requireAnyRole/requireAllRoles and later the May 7
+ * context-specific guards.
+ */
+export function requireRole(role: OrgRole) {
+  return requireAnyRole(role);
 }
