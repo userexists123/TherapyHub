@@ -6,7 +6,7 @@ import {
 } from '../controllers/orgInvite.controller';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
-import { requireAnyRole } from '../middleware/rbac';
+import { requireInviteManagingAdmin } from '../middleware/contextGuards';
 
 export const inviteRouter = Router();
 
@@ -17,6 +17,6 @@ inviteRouter.post(
   '/',
   requireAuth,
   requireOrg,
-  requireAnyRole('OrgAdmin'),
+  requireInviteManagingAdmin,
   createOrgInviteHandler
 );

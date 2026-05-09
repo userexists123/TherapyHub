@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
-import { requireAnyRole } from '../middleware/rbac';
+import {
+  requireProviderTherapist,
+  requireServiceRecipient,
+} from '../middleware/contextGuards';
 import {
   bookingCancellationIpLimiter,
   bookingCancellationMemberLimiter,
@@ -25,7 +28,7 @@ appointmentRouter.post(
   bookingRequestIpLimiter,
   requireAuth,
   requireOrg,
-  requireAnyRole('Member'),
+  requireServiceRecipient,
   bookingRequestMemberLimiter,
   requestAppointmentHandler
 );
@@ -34,7 +37,7 @@ appointmentRouter.get(
   '/me',
   requireAuth,
   requireOrg,
-  requireAnyRole('Member'),
+  requireServiceRecipient,
   listCurrentMemberAppointmentsHandler
 );
 
@@ -42,7 +45,7 @@ appointmentRouter.get(
   '/me/schedule',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   listCurrentTherapistAppointmentsHandler
 );
 
@@ -50,7 +53,7 @@ appointmentRouter.get(
   '/me/requests',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   listCurrentTherapistPendingRequestsHandler
 );
 
@@ -58,7 +61,7 @@ appointmentRouter.post(
   '/:appointmentId/confirm',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   confirmCurrentTherapistAppointmentHandler
 );
 
@@ -66,7 +69,7 @@ appointmentRouter.post(
   '/:appointmentId/decline',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   declineCurrentTherapistAppointmentHandler
 );
 
@@ -75,7 +78,7 @@ appointmentRouter.post(
   bookingCancellationIpLimiter,
   requireAuth,
   requireOrg,
-  requireAnyRole('Member'),
+  requireServiceRecipient,
   bookingCancellationMemberLimiter,
   cancelCurrentMemberAppointmentHandler
 );

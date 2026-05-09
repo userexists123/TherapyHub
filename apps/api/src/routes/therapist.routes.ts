@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
-import { requireAnyRole } from '../middleware/rbac';
+import {
+  requireProviderTherapist,
+  requireServiceRecipient,
+} from '../middleware/contextGuards';
 import {
   createCurrentTherapistProfileHandler,
   getCurrentTherapistProfileHandler,
@@ -17,13 +20,19 @@ import {
 
 export const therapistRouter = Router();
 
-therapistRouter.get('/', requireAuth, requireOrg, listDiscoverableTherapistsHandler);
+therapistRouter.get(
+  '/',
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  listDiscoverableTherapistsHandler
+);
 
 therapistRouter.get(
   '/me',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   getCurrentTherapistProfileHandler
 );
 
@@ -31,7 +40,7 @@ therapistRouter.post(
   '/me',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   createCurrentTherapistProfileHandler
 );
 
@@ -39,7 +48,7 @@ therapistRouter.patch(
   '/me',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   updateCurrentTherapistProfileHandler
 );
 
@@ -47,7 +56,7 @@ therapistRouter.get(
   '/me/availability',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   listCurrentTherapistAvailabilityHandler
 );
 
@@ -55,7 +64,7 @@ therapistRouter.post(
   '/me/availability',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   createCurrentTherapistAvailabilityHandler
 );
 
@@ -63,7 +72,7 @@ therapistRouter.patch(
   '/me/availability/:slotId',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   updateCurrentTherapistAvailabilityHandler
 );
 
@@ -71,6 +80,6 @@ therapistRouter.delete(
   '/me/availability/:slotId',
   requireAuth,
   requireOrg,
-  requireAnyRole('Therapist'),
+  requireProviderTherapist,
   deleteCurrentTherapistAvailabilityHandler
 );

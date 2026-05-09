@@ -138,3 +138,17 @@ export const requireProviderTherapist = requireContext({
   errorCode: 'PROVIDER_THERAPIST_CONTEXT_REQUIRED',
   errorMessage: 'A provider therapist context is required for this action.',
 });
+
+export const requireManagedOrganizationAdmin = requireContext({
+  allowedKinds: ['consumer_org', 'provider_org', 'solo_provider'],
+  roles: ['OrgAdmin'],
+  errorCode: 'MANAGED_ORG_ADMIN_CONTEXT_REQUIRED',
+  errorMessage: 'An organization admin context is required for this action.',
+});
+
+export const requireInviteManagingAdmin = requireContext({
+  allowedKinds: ['consumer_org', 'provider_org'],
+  roles: ['OrgAdmin'],
+  errorCode: 'INVITE_ADMIN_CONTEXT_REQUIRED',
+  errorMessage: 'A consumer or provider organization admin context is required to manage invites.',
+});
