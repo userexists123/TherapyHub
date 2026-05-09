@@ -1,13 +1,11 @@
 import { Router } from 'express';
 import { getServiceSummaryController } from '../controllers/observability.controller';
 import { requireAuth } from '../middleware/requireAuth';
-import { requireOrg } from '../middleware/requireOrg';
-import { requireAnyRole } from '../middleware/rbac';
+import { requirePlatformAdmin } from '../middleware/requirePlatformAdmin';
 
 export const observabilityRouter = Router();
 
 observabilityRouter.use(requireAuth);
-observabilityRouter.use(requireOrg);
-observabilityRouter.use(requireAnyRole('OrgAdmin'));
+observabilityRouter.use(requirePlatformAdmin);
 
 observabilityRouter.get('/summary', getServiceSummaryController);
