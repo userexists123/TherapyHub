@@ -8,6 +8,7 @@ type RoleGuardMode = 'any' | 'all';
 function requireRoles(mode: RoleGuardMode, roles: readonly OrgRole[]) {
   return (req: Request, res: Response, next: NextFunction) => {
     const user = req.session.user;
+    const activeContext = req.session.activeContext;
 
     if (!user?.id) {
       return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
@@ -17,9 +18,9 @@ function requireRoles(mode: RoleGuardMode, roles: readonly OrgRole[]) {
       return next();
     }
 
-    const activeRoles = normalizeOrgRoles(user.roles);
+    const activeRoles = normalizeOrgRoles(activeContext?.roles);
 
-    if (!user.orgId || !activeRoles.length || !user.membershipId) {
+    if (!activeContext?.orgId || !activeRoles.length || !activeContext.membershipId) {
       return forbidden(
         res,
         [...roles],
@@ -52,11 +53,6 @@ export function requireAllRoles(...roles: OrgRole[]) {
   return requireRoles('all', roles);
 }
 
-/**
- * Temporary compatibility wrapper while older routes are moved to context-specific guards.
- * New authorization should prefer requireAnyRole/requireAllRoles and later the May 7
- * context-specific guards.
- */
 export function requireRole(role: OrgRole) {
   return requireAnyRole(role);
 }

@@ -1,5 +1,9 @@
 import 'express-session';
 import type { OrgRole } from '../auth/roles';
+import type {
+  OrganizationCategory,
+  OrganizationKind,
+} from '../models/organization.model';
 
 declare module 'express-session' {
   interface SessionData {
@@ -7,11 +11,15 @@ declare module 'express-session' {
       id: string;
       email: string;
       isPlatformAdmin: boolean;
-      orgId: string | null;
-      roles: OrgRole[];
-      role: OrgRole | null;
-      membershipId: string | null;
     };
+
+    activeContext?: {
+      orgId: string;
+      membershipId: string;
+      kind: OrganizationKind;
+      category: OrganizationCategory;
+      roles: OrgRole[];
+    } | null;
 
     csrfToken?: string;
     csrfIssuedAt?: number;

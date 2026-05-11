@@ -2,24 +2,46 @@ export type Role = 'OrgAdmin' | 'Therapist' | 'Member' | 'PlatformAdmin';
 
 export type OrgRole = Exclude<Role, 'PlatformAdmin'>;
 
+export type OrganizationKind =
+  | 'personal_consumer'
+  | 'consumer_org'
+  | 'provider_org'
+  | 'solo_provider';
+
+export type OrganizationCategory =
+  | 'company'
+  | 'school'
+  | 'college'
+  | 'clinic'
+  | 'group_practice'
+  | 'solo'
+  | 'individual'
+  | 'other';
+
 export type User = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
 };
 
-export type OrgContext = {
-  orgId: string | null;
+export type ActiveContext = {
+  orgId: string;
+  membershipId: string;
+  kind: OrganizationKind;
+  category: OrganizationCategory;
   roles: OrgRole[];
+};
+
+export type OrgContext = ActiveContext & {
   /** Temporary compatibility for pages that still read a single active role. */
   role: OrgRole | null;
-  membershipId: string | null;
 };
 
 export type AuthResponse = {
   ok: boolean;
   user: User | null;
-  orgContext: OrgContext | null;
+  activeContext?: ActiveContext | null;
+  orgContext?: OrgContext | null;
 };
 
 export type ApiErrorPayload = {
