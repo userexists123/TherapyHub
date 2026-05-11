@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { resetCsrfToken } from '@/lib/csrf';
-import type { AuthResponse, OrgContext, User } from '@/types/auth';
+import type { ActiveContext, AuthResponse, OrgContext, OrgRole, User } from '@/types/auth';
 
 type LoginInput = {
   email: string;
@@ -29,6 +29,8 @@ type RegisterInput = {
 
 type AuthContextType = {
   user: User | null;
+  activeContext: ActiveContext | null;
+  /** Temporary compatibility for pages that still read orgContext.role. */
   orgContext: OrgContext | null;
   loading: boolean;
   isAuthenticated: boolean;
@@ -41,15 +43,38 @@ type AuthContextType = {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+function getPrimaryRole(roles: readonly OrgRole[] | null | undefined): OrgRole | null {
+  return roles?.[0] ?? null;
+}
+
+function deriveOrgContext(activeContext: ActiveContext | null, responseOrgContext?: OrgContext | null) {
+  if (!activeContext) return null;
+
+  return {
+    ...activeContext,
+    role: responseOrgContext?.role ?? getPrimaryRole(activeContext.roles),
+  };
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [activeContext, setActiveContext] = useState<ActiveContext | null>(null);
   const [orgContext, setOrgContext] = useState<OrgContext | null>(null);
   const [loading, setLoading] = useState(true);
 
   const clearAuth = useCallback(() => {
     setUser(null);
+    setActiveContext(null);
     setOrgContext(null);
     resetCsrfToken();
+  }, []);
+
+  const applyAuthResponse = useCallback((data: AuthResponse) => {
+    const nextActiveContext = data.activeContext ?? null;
+
+    setUser(data.user);
+    setActiveContext(nextActiveContext);
+    setOrgContext(deriveOrgContext(nextActiveContext, data.orgContext ?? null));
   }, []);
 
   const refreshAuth = useCallback(async () => {
@@ -59,8 +84,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         skipAuthExpiredEvent: true,
       });
 
-      setUser(data.user);
-      setOrgContext(data.orgContext ?? null);
+      applyAuthResponse(data);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         clearAuth();
@@ -69,7 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       throw error;
     }
-  }, [clearAuth]);
+  }, [applyAuthResponse, clearAuth]);
 
   const login = useCallback(
     async ({ email, password }: LoginInput) => {
@@ -150,6 +174,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AuthContextType>(
     () => ({
       user,
+      activeContext,
       orgContext,
       loading,
       isAuthenticated: !!user,
@@ -159,7 +184,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       refreshAuth,
       clearAuth,
     }),
-    [user, orgContext, loading, login, register, logout, refreshAuth, clearAuth]
+    [
+      user,
+      activeContext,
+      orgContext,
+      loading,
+      login,
+      register,
+      logout,
+      refreshAuth,
+      clearAuth,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -2,6 +2,11 @@ import { getDb } from '../db/knex';
 import type { Knex } from 'knex';
 import type { OrgRole } from '../auth/roles';
 import { getPrimaryRole, hasRole, normalizeOrgRoles } from '../auth/roles';
+import type {
+  OrganizationCategory,
+  OrganizationKind,
+} from './organization.model';
+import { getOrganizationById } from './organization.model';
 import { scopedToOrg } from '../utils/orgScope';
 
 export interface OrgMembership {
@@ -17,11 +22,12 @@ type OrgMembershipRow = Omit<OrgMembership, 'roles'> & {
   roles: unknown;
 };
 
-export interface SessionOrgContext {
-  orgId: string | null;
+export interface SessionActiveContext {
+  orgId: string;
+  membershipId: string;
+  kind: OrganizationKind;
+  category: OrganizationCategory;
   roles: OrgRole[];
-  role: OrgRole | null;
-  membershipId: string | null;
 }
 
 export interface OrgMemberDirectoryItem {
@@ -191,26 +197,30 @@ function pickDefaultMembership(memberships: OrgMembership[]): OrgMembership | nu
   return memberships[0];
 }
 
-export async function resolveDefaultOrgContextForUser(
+export async function resolveDefaultActiveContextForUser(
   userId: string,
   trx?: Knex.Transaction
-): Promise<SessionOrgContext> {
+): Promise<SessionActiveContext | null> {
   const memberships = await findMembershipsByUserId(userId, trx);
   const membership = pickDefaultMembership(memberships);
 
   if (!membership) {
-    return {
-      orgId: null,
-      roles: [],
-      role: null,
-      membershipId: null,
-    };
+    return null;
+  }
+
+  const organization = await getOrganizationById(membership.orgId, trx);
+
+  if (!organization) {
+    return null;
   }
 
   return {
     orgId: membership.orgId,
-    roles: membership.roles,
-    role: getPrimaryRole(membership.roles),
     membershipId: membership.id,
+    kind: organization.kind,
+    category: organization.category,
+    roles: membership.roles,
   };
 }
+
+export const resolveDefaultOrgContextForUser = resolveDefaultActiveContextForUser;

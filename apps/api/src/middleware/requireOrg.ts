@@ -4,12 +4,17 @@ import { forbidden, unauthorized } from '../utils/authResponses';
 
 export function requireOrg(req: Request, res: Response, next: NextFunction) {
   const user = req.session.user;
+  const activeContext = req.session.activeContext;
 
   if (!user?.id) {
     return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
   }
 
-  if (!user.orgId || !normalizeOrgRoles(user.roles).length || !user.membershipId) {
+  if (
+    !activeContext?.orgId ||
+    !activeContext.membershipId ||
+    !normalizeOrgRoles(activeContext.roles).length
+  ) {
     return forbidden(
       res,
       [],

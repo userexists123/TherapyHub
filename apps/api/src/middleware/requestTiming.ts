@@ -20,6 +20,7 @@ export function requestTiming(req: Request, res: Response, next: NextFunction) {
     const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
     const route = resolveRouteLabel(req);
     const roundedDurationMs = Number(durationMs.toFixed(2));
+    const activeContext = req.session?.activeContext ?? null;
 
     recordRequestMetric({
       method: req.method,
@@ -34,8 +35,9 @@ export function requestTiming(req: Request, res: Response, next: NextFunction) {
       statusCode: res.statusCode,
       durationMs: roundedDurationMs,
       userId: req.session?.user?.id ?? null,
-      orgId: req.session?.user?.orgId ?? null,
-      roles: req.session?.user?.roles ?? [],
+      orgId: activeContext?.orgId ?? null,
+      contextKind: activeContext?.kind ?? null,
+      roles: activeContext?.roles ?? [],
     };
 
     if (res.statusCode >= 500) {

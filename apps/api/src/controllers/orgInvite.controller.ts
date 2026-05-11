@@ -17,8 +17,9 @@ import { getSessionResponse, setAuthenticatedSession } from '../utils/sessionAut
 export async function createOrgInviteHandler(req: Request, res: Response) {
   const { email, role } = req.body ?? {};
   const sessionUser = req.session.user;
+  const activeContext = req.session.activeContext;
 
-  if (!sessionUser?.id || !sessionUser.orgId) {
+  if (!sessionUser?.id || !activeContext?.orgId) {
     return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
   }
 
@@ -32,9 +33,9 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
 
   try {
     const result = await createInvite({
-      orgId: sessionUser.orgId,
+      orgId: activeContext.orgId,
       invitedByUserId: sessionUser.id,
-      invitedByMembershipId: sessionUser.membershipId,
+      invitedByMembershipId: activeContext.membershipId,
       email,
       role,
     });
@@ -157,6 +158,10 @@ export async function acceptInviteHandler(req: Request, res: Response) {
         'An account with this invite email already exists. Please log in instead.',
         'INVITE_EMAIL_ALREADY_REGISTERED'
       );
+    }
+
+    if (err instanceof Error && err.message === 'ORG_NOT_FOUND') {
+      return notFound(res, 'Organization not found.', 'ORG_NOT_FOUND');
     }
 
     return internalServerError(res);

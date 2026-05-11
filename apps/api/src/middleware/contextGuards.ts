@@ -1,12 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { OrgRole } from '../auth/roles';
 import { hasAllRoles, hasAnyRole, normalizeOrgRoles } from '../auth/roles';
-import {
-  getOrganizationById,
-  type Organization,
-  type OrganizationKind,
-} from '../models/organization.model';
-import { forbidden, internalServerError, unauthorized } from '../utils/authResponses';
+import type { OrganizationKind } from '../models/organization.model';
+import { forbidden, unauthorized } from '../utils/authResponses';
 
 type ContextGuardMode = 'any' | 'all';
 
@@ -21,27 +17,35 @@ type ContextGuardConfig = {
 type ActiveContextForGuard = {
   orgId: string;
   membershipId: string;
+  kind: OrganizationKind;
   roles: OrgRole[];
 };
 
 function requireActiveContext(req: Request, res: Response): ActiveContextForGuard | null {
   const user = req.session.user;
+  const activeContext = req.session.activeContext;
 
   if (!user?.id) {
     unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
     return null;
   }
 
-  const roles = normalizeOrgRoles(user.roles);
+  const roles = normalizeOrgRoles(activeContext?.roles);
 
-  if (!user.orgId || !user.membershipId || !roles.length) {
+  if (
+    !activeContext?.orgId ||
+    !activeContext.membershipId ||
+    !activeContext.kind ||
+    !roles.length
+  ) {
     forbidden(res, [], 'No active organization context.', 'ORG_CONTEXT_REQUIRED');
     return null;
   }
 
   return {
-    orgId: user.orgId,
-    membershipId: user.membershipId,
+    orgId: activeContext.orgId,
+    membershipId: activeContext.membershipId,
+    kind: activeContext.kind,
     roles,
   };
 }
@@ -59,8 +63,7 @@ function hasRequiredRoles(
 function sendContextForbidden(
   res: Response,
   config: ContextGuardConfig,
-  organization: Organization,
-  roles: readonly OrgRole[]
+  activeContext: ActiveContextForGuard
 ) {
   return res.status(403).json({
     ok: false,
@@ -70,8 +73,8 @@ function sendContextForbidden(
       details: {
         requiredKinds: [...config.allowedKinds],
         requiredRoles: [...config.roles],
-        activeKind: organization.kind,
-        activeRoles: [...roles],
+        activeKind: activeContext.kind,
+        activeRoles: [...activeContext.roles],
       },
     },
   });
@@ -80,34 +83,19 @@ function sendContextForbidden(
 function requireContext(config: ContextGuardConfig) {
   const roleMode = config.roleMode ?? 'any';
 
-  return async (req: Request, res: Response, next: NextFunction) => {
+  return (req: Request, res: Response, next: NextFunction) => {
     const activeContext = requireActiveContext(req, res);
 
     if (!activeContext) return;
 
-    try {
-      const organization = await getOrganizationById(activeContext.orgId);
+    const kindAllowed = config.allowedKinds.includes(activeContext.kind);
+    const rolesAllowed = hasRequiredRoles(activeContext.roles, config.roles, roleMode);
 
-      if (!organization) {
-        return forbidden(
-          res,
-          [...config.roles],
-          'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
-        );
-      }
-
-      const kindAllowed = config.allowedKinds.includes(organization.kind);
-      const rolesAllowed = hasRequiredRoles(activeContext.roles, config.roles, roleMode);
-
-      if (!kindAllowed || !rolesAllowed) {
-        return sendContextForbidden(res, config, organization, activeContext.roles);
-      }
-
-      return next();
-    } catch {
-      return internalServerError(res);
+    if (!kindAllowed || !rolesAllowed) {
+      return sendContextForbidden(res, config, activeContext);
     }
+
+    return next();
   };
 }
 

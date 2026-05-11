@@ -1,6 +1,12 @@
 import { randomUUID } from 'crypto';
 import type { Knex } from 'knex';
-import { createOrganization, type OrganizationType } from '../models/organization.model';
+import {
+  createOrganization,
+  getContextForOrganizationType,
+  type OrganizationCategory,
+  type OrganizationKind,
+  type OrganizationType,
+} from '../models/organization.model';
 import { createMembership } from '../models/membership.model';
 import type { OrgRole } from '../auth/roles';
 
@@ -13,7 +19,8 @@ type BootstrapOrganizationInput = {
 type BootstrapOrganizationResult = {
   orgId: string;
   roles: OrgRole[];
-  role: OrgRole;
+  kind: OrganizationKind;
+  category: OrganizationCategory;
   membershipId: string;
 };
 
@@ -26,6 +33,7 @@ export async function bootstrapOrganizationForUser(
   trx: Knex.Transaction
 ): Promise<BootstrapOrganizationResult> {
   const now = new Date();
+  const context = getContextForOrganizationType(organizationType);
 
   const orgId = randomUUID();
   const membershipId = randomUUID();
@@ -37,6 +45,8 @@ export async function bootstrapOrganizationForUser(
       name: organizationName,
       slug: buildSlug(orgId),
       type: organizationType,
+      kind: context.kind,
+      category: context.category,
       createdAt: now,
       updatedAt: now,
     },
@@ -58,7 +68,8 @@ export async function bootstrapOrganizationForUser(
   return {
     orgId,
     roles,
-    role: roles[0],
+    kind: context.kind,
+    category: context.category,
     membershipId,
   };
 }

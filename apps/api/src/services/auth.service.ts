@@ -1,22 +1,20 @@
 import { randomUUID } from 'crypto';
 import { getDb } from '../db/knex';
 import { findUserByEmail, createUser } from '../models/user.model';
-import { resolveDefaultOrgContextForUser } from '../models/membership.model';
+import {
+  resolveDefaultActiveContextForUser,
+  type SessionActiveContext,
+} from '../models/membership.model';
 import { hashPassword, verifyPassword } from '../utils/password';
 import type { User } from '../types/user';
 import { bootstrapOrganizationForUser } from './onboarding.service';
-import type { OrgRole } from '../auth/roles';
-import { getPrimaryRole } from '../auth/roles';
 import type { OrganizationType } from '../models/organization.model';
 
 export type AuthenticatedUser = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
-  orgId: string | null;
-  roles: OrgRole[];
-  role: OrgRole | null;
-  membershipId: string | null;
+  activeContext: SessionActiveContext | null;
 };
 
 export type RegisterOrganizationInput = {
@@ -51,10 +49,7 @@ export async function registerUser(
   };
 
   const db = getDb();
-
-  let orgId: string | null = null;
-  let roles: OrgRole[] = [];
-  let membershipId: string | null = null;
+  let activeContext: SessionActiveContext | null = null;
 
   await db.transaction(async (trx) => {
     await createUser(user, trx);
@@ -69,9 +64,13 @@ export async function registerUser(
         trx
       );
 
-      orgId = result.orgId;
-      roles = result.roles;
-      membershipId = result.membershipId;
+      activeContext = {
+        orgId: result.orgId,
+        membershipId: result.membershipId,
+        kind: result.kind,
+        category: result.category,
+        roles: result.roles,
+      };
     }
   });
 
@@ -79,10 +78,7 @@ export async function registerUser(
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
-    orgId,
-    roles,
-    role: getPrimaryRole(roles),
-    membershipId,
+    activeContext,
   };
 }
 
@@ -102,15 +98,12 @@ export async function loginUser(
     throw new Error('INVALID_CREDENTIALS');
   }
 
-  const orgContext = await resolveDefaultOrgContextForUser(user.id);
+  const activeContext = await resolveDefaultActiveContextForUser(user.id);
 
   return {
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
-    orgId: orgContext.orgId,
-    roles: orgContext.roles,
-    role: orgContext.role,
-    membershipId: orgContext.membershipId,
+    activeContext,
   };
 }

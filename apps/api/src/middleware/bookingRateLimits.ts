@@ -5,12 +5,13 @@ const ipKey = (req: Request) => req.ip ?? req.socket.remoteAddress ?? "unknown";
 
 const activeMemberKey = (req: Request) => {
   const user = req.session.user;
+  const activeContext = req.session.activeContext;
 
   if (!user?.id) {
     return "anonymous";
   }
 
-  return `${user.orgId ?? "no-org"}:${user.membershipId ?? "no-membership"}:${user.id}`;
+  return `${activeContext?.orgId ?? "no-org"}:${activeContext?.membershipId ?? "no-membership"}:${user.id}`;
 };
 
 export const bookingRequestIpLimiter = rateLimit({

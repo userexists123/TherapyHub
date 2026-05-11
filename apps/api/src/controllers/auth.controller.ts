@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { generateCsrfToken } from '../lib/csrf';
 import { loginUser, registerUser } from '../services/auth.service';
-import { resolveDefaultOrgContextForUser } from '../models/membership.model';
+import { resolveDefaultActiveContextForUser } from '../models/membership.model';
 import { isOrganizationType, type OrganizationType } from '../models/organization.model';
 import {
   badRequest,
@@ -188,16 +188,9 @@ export async function me(req: Request, res: Response) {
   }
 
   try {
-    const orgContext = await resolveDefaultOrgContextForUser(req.session.user.id);
-
-    req.session.user = {
-      ...req.session.user,
-      orgId: orgContext.orgId,
-      roles: orgContext.roles,
-      role: orgContext.role,
-      membershipId: orgContext.membershipId,
-    };
-
+    req.session.activeContext = await resolveDefaultActiveContextForUser(
+      req.session.user.id
+    );
     req.session.lastSeenAt = Date.now();
 
     return res.json({

@@ -1,8 +1,11 @@
 import crypto, { randomUUID } from 'crypto';
 import { getDb } from '../db/knex';
 import type { OrgRole } from '../auth/roles';
-import { getPrimaryRole } from '../auth/roles';
-import { getOrganizationById } from '../models/organization.model';
+import {
+  getOrganizationById,
+  type OrganizationCategory,
+  type OrganizationKind,
+} from '../models/organization.model';
 import {
   createOrgInvite,
   findOrgInviteByTokenHash,
@@ -34,10 +37,13 @@ export type AcceptedInviteUser = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
-  orgId: string | null;
-  roles: OrgRole[];
-  role: OrgRole | null;
-  membershipId: string | null;
+  activeContext: {
+    orgId: string;
+    membershipId: string;
+    kind: OrganizationKind;
+    category: OrganizationCategory;
+    roles: OrgRole[];
+  } | null;
 };
 
 const INVITE_TTL_DAYS = 7;
@@ -257,13 +263,22 @@ export async function acceptInvite(input: {
     );
   });
 
+  const org = await getOrganizationById(invite.orgId);
+
+  if (!org || !membershipId) {
+    throw new Error('ORG_NOT_FOUND');
+  }
+
   return {
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
-    orgId: invite.orgId,
-    roles: [invite.role],
-    role: getPrimaryRole([invite.role]),
-    membershipId,
+    activeContext: {
+      orgId: invite.orgId,
+      membershipId,
+      kind: org.kind,
+      category: org.category,
+      roles: [invite.role],
+    },
   };
 }
