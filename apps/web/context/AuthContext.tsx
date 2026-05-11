@@ -10,7 +10,13 @@ import {
 } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { resetCsrfToken } from '@/lib/csrf';
-import type { ActiveContext, AuthResponse, OrgContext, OrgRole, User } from '@/types/auth';
+import type {
+  ActiveContext,
+  AuthResponse,
+  OrgContext,
+  OrgRole,
+  User,
+} from '@/types/auth';
 
 type LoginInput = {
   email: string;
@@ -30,7 +36,7 @@ type RegisterInput = {
 type AuthContextType = {
   user: User | null;
   activeContext: ActiveContext | null;
-  /** Temporary compatibility for pages that still read orgContext.role. */
+  /** Temporary compatibility for pages/tests that still read orgContext.role. */
   orgContext: OrgContext | null;
   loading: boolean;
   isAuthenticated: boolean;
@@ -47,8 +53,32 @@ function getPrimaryRole(roles: readonly OrgRole[] | null | undefined): OrgRole |
   return roles?.[0] ?? null;
 }
 
-function deriveOrgContext(activeContext: ActiveContext | null, responseOrgContext?: OrgContext | null) {
-  if (!activeContext) return null;
+function toActiveContext(
+  activeContext: ActiveContext | null | undefined,
+  orgContext: OrgContext | null | undefined
+): ActiveContext | null {
+  const source = activeContext ?? orgContext ?? null;
+
+  if (!source) {
+    return null;
+  }
+
+  return {
+    orgId: source.orgId,
+    membershipId: source.membershipId,
+    kind: source.kind,
+    category: source.category,
+    roles: source.roles,
+  };
+}
+
+function deriveOrgContext(
+  activeContext: ActiveContext | null,
+  responseOrgContext?: OrgContext | null
+): OrgContext | null {
+  if (!activeContext) {
+    return null;
+  }
 
   return {
     ...activeContext,
@@ -70,7 +100,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const applyAuthResponse = useCallback((data: AuthResponse) => {
-    const nextActiveContext = data.activeContext ?? null;
+    const nextActiveContext = toActiveContext(
+      data.activeContext ?? null,
+      data.orgContext ?? null
+    );
 
     setUser(data.user);
     setActiveContext(nextActiveContext);
@@ -166,6 +199,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     window.addEventListener('auth:expired', handleAuthExpired);
+
     return () => {
       window.removeEventListener('auth:expired', handleAuthExpired);
     };
