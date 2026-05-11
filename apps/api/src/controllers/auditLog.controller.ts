@@ -41,7 +41,11 @@ function parseAction(raw: unknown): AuditAction | undefined {
     return undefined;
   }
 
-  if (Array.isArray(raw) || typeof raw !== 'string' || !VALID_ACTIONS.has(raw as AuditAction)) {
+  if (
+    Array.isArray(raw) ||
+    typeof raw !== 'string' ||
+    !VALID_ACTIONS.has(raw as AuditAction)
+  ) {
     throw new Error('AUDIT_ACTION_INVALID');
   }
 
@@ -54,7 +58,7 @@ export async function listAuditLogsController(
   next: NextFunction
 ) {
   try {
-    const orgId = req.session.user?.orgId;
+    const orgId = req.session.activeContext?.orgId;
 
     if (!orgId) {
       return res.status(403).json({
@@ -71,7 +75,7 @@ export async function listAuditLogsController(
       action: parseAction(req.query.action),
     });
 
-    res.json({ ok: true, logs });
+    return res.json({ ok: true, logs });
   } catch (err) {
     if (err instanceof Error && err.message === 'AUDIT_LIMIT_INVALID') {
       return res.status(400).json({
@@ -93,6 +97,6 @@ export async function listAuditLogsController(
       });
     }
 
-    next(err);
+    return next(err);
   }
 }
