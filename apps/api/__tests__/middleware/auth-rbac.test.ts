@@ -9,18 +9,36 @@ type TestSessionUser = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
-  orgId: string | null;
-  roles: OrgRole[];
-  role: OrgRole | null;
-  membershipId: string | null;
 };
 
-function buildApp(sessionUser?: TestSessionUser) {
+type TestActiveContext = {
+  orgId: string;
+  membershipId: string;
+  kind: 'consumer_org';
+  category: 'company';
+  roles: OrgRole[];
+};
+
+function buildActiveContext(roles: OrgRole[]): TestActiveContext {
+  return {
+    orgId: 'org_1',
+    membershipId: 'membership_1',
+    kind: 'consumer_org',
+    category: 'company',
+    roles,
+  };
+}
+
+function buildApp(
+  sessionUser?: TestSessionUser,
+  activeContext?: TestActiveContext | null
+) {
   const app = express();
 
   app.use(((req, _res, next) => {
     req.session = {
       user: sessionUser,
+      activeContext: activeContext ?? null,
     } as unknown as typeof req.session;
 
     next();
@@ -45,16 +63,12 @@ const orgAdmin: TestSessionUser = {
   id: 'user_1',
   email: 'admin@example.com',
   isPlatformAdmin: false,
-  orgId: 'org_1',
-  roles: ['OrgAdmin'],
-  role: 'OrgAdmin',
-  membershipId: 'membership_1',
 };
 
 const member: TestSessionUser = {
-  ...orgAdmin,
-  roles: ['Member'],
-  role: 'Member',
+  id: 'user_2',
+  email: 'member@example.com',
+  isPlatformAdmin: false,
 };
 
 describe('auth and RBAC middleware', () => {
@@ -72,29 +86,25 @@ describe('auth and RBAC middleware', () => {
   });
 
   it('requires a complete active organization context on org-scoped routes', async () => {
-    const res = await request(
-      buildApp({
-        ...orgAdmin,
-        orgId: null,
-        roles: [],
-        role: null,
-        membershipId: null,
-      })
-    ).get('/org-only');
+    const res = await request(buildApp(orgAdmin, null)).get('/org-only');
 
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('ORG_CONTEXT_REQUIRED');
   });
 
   it('allows the required org role through protected route handlers', async () => {
-    const res = await request(buildApp(orgAdmin)).get('/admin-only');
+    const res = await request(
+      buildApp(orgAdmin, buildActiveContext(['OrgAdmin']))
+    ).get('/admin-only');
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true });
   });
 
   it('rejects authenticated users with the wrong org role using the standard 403 shape', async () => {
-    const res = await request(buildApp(member)).get('/admin-only');
+    const res = await request(
+      buildApp(member, buildActiveContext(['Member']))
+    ).get('/admin-only');
 
     expect(res.status).toBe(403);
     expect(res.body).toEqual({
@@ -111,11 +121,7 @@ describe('auth and RBAC middleware', () => {
 
   it('allows a multi-role user through when any required role is present', async () => {
     const res = await request(
-      buildApp({
-        ...orgAdmin,
-        roles: ['OrgAdmin', 'Member'],
-        role: 'OrgAdmin',
-      })
+      buildApp(orgAdmin, buildActiveContext(['OrgAdmin', 'Member']))
     ).get('/admin-only');
 
     expect(res.status).toBe(200);
@@ -124,15 +130,14 @@ describe('auth and RBAC middleware', () => {
 
   it('lets platform admins bypass org-role checks without an active org context', async () => {
     const res = await request(
-      buildApp({
-        id: 'platform_admin_1',
-        email: 'platform@example.com',
-        isPlatformAdmin: true,
-        orgId: null,
-        roles: [],
-        role: null,
-        membershipId: null,
-      })
+      buildApp(
+        {
+          id: 'platform_admin_1',
+          email: 'platform@example.com',
+          isPlatformAdmin: true,
+        },
+        null
+      )
     ).get('/admin-only');
 
     expect(res.status).toBe(200);
