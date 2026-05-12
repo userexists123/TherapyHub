@@ -13,9 +13,11 @@ import { resetCsrfToken } from '@/lib/csrf';
 import type {
   ActiveContext,
   AuthResponse,
+  ContextsResponse,
   OrgContext,
   OrgRole,
   User,
+  UserContext,
 } from '@/types/auth';
 
 type LoginInput = {
@@ -38,12 +40,16 @@ type AuthContextType = {
   activeContext: ActiveContext | null;
   /** Temporary compatibility for pages/tests that still read orgContext.role. */
   orgContext: OrgContext | null;
+  contexts: UserContext[];
+  contextsLoading: boolean;
   loading: boolean;
   isAuthenticated: boolean;
   login: (input: LoginInput) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
+  refreshContexts: () => Promise<void>;
+  switchContext: (membershipId: string) => Promise<void>;
   clearAuth: () => void;
 };
 
@@ -90,12 +96,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [activeContext, setActiveContext] = useState<ActiveContext | null>(null);
   const [orgContext, setOrgContext] = useState<OrgContext | null>(null);
+  const [contexts, setContexts] = useState<UserContext[]>([]);
+  const [contextsLoading, setContextsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const clearAuth = useCallback(() => {
     setUser(null);
     setActiveContext(null);
     setOrgContext(null);
+    setContexts([]);
     resetCsrfToken();
   }, []);
 
@@ -164,6 +173,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [clearAuth]);
 
+  const refreshContexts = useCallback(async () => {
+    if (!user) {
+      setContexts([]);
+      return;
+    }
+
+    setContextsLoading(true);
+
+    try {
+      const data = await apiFetch<ContextsResponse>('/auth/contexts', {
+        method: 'GET',
+      });
+
+      setContexts(data.contexts);
+    } finally {
+      setContextsLoading(false);
+    }
+  }, [user]);
+
+  const switchContext = useCallback(
+    async (membershipId: string) => {
+      const data = await apiFetch<AuthResponse>('/auth/switch-context', {
+        method: 'POST',
+        body: JSON.stringify({ membershipId }),
+      });
+
+      applyAuthResponse(data);
+      await refreshContexts();
+    },
+    [applyAuthResponse, refreshContexts]
+  );
+
   useEffect(() => {
     let mounted = true;
 
@@ -188,6 +229,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAuth, clearAuth]);
 
   useEffect(() => {
+    if (!user) {
+      setContexts([]);
+      return;
+    }
+
+    void refreshContexts();
+  }, [user, activeContext?.membershipId, refreshContexts]);
+
+  useEffect(() => {
     function handleAuthExpired() {
       clearAuth();
 
@@ -210,23 +260,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       activeContext,
       orgContext,
+      contexts,
+      contextsLoading,
       loading,
       isAuthenticated: !!user,
       login,
       register,
       logout,
       refreshAuth,
+      refreshContexts,
+      switchContext,
       clearAuth,
     }),
     [
       user,
       activeContext,
       orgContext,
+      contexts,
+      contextsLoading,
       loading,
       login,
       register,
       logout,
       refreshAuth,
+      refreshContexts,
+      switchContext,
       clearAuth,
     ]
   );

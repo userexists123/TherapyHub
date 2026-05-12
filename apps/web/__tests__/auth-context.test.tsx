@@ -4,7 +4,17 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { resetCsrfToken } from '@/lib/csrf';
 
 function AuthProbe() {
-  const { user, orgContext, loading, isAuthenticated, login, logout } = useAuth();
+  const {
+    user,
+    activeContext,
+    orgContext,
+    contexts,
+    loading,
+    isAuthenticated,
+    login,
+    logout,
+    switchContext,
+  } = useAuth();
 
   return (
     <div>
@@ -12,12 +22,25 @@ function AuthProbe() {
       <p data-testid="auth-state">{isAuthenticated ? 'authenticated' : 'guest'}</p>
       <p data-testid="email">{user?.email ?? 'no-user'}</p>
       <p data-testid="role">{orgContext?.role ?? 'no-role'}</p>
+      <p data-testid="active-membership">
+        {activeContext?.membershipId ?? 'no-membership'}
+      </p>
+      <p data-testid="context-count">{contexts.length}</p>
+
       <button
         type="button"
         onClick={() => void login({ email: 'member@example.com', password: 'password123' })}
       >
         Login
       </button>
+
+      <button
+        type="button"
+        onClick={() => void switchContext('membership_provider_1')}
+      >
+        Switch Context
+      </button>
+
       <button type="button" onClick={() => void logout()}>
         Logout
       </button>
@@ -43,19 +66,92 @@ function jsonResponse(body: unknown, status = 200) {
   } as Response;
 }
 
-const authPayload = {
+const memberAuthPayload = {
   ok: true,
   user: {
     id: 'user_1',
     email: 'member@example.com',
     isPlatformAdmin: false,
   },
+  activeContext: {
+    orgId: 'consumer_org_1',
+    membershipId: 'membership_consumer_1',
+    kind: 'consumer_org',
+    category: 'company',
+    roles: ['OrgAdmin', 'Member'],
+  },
   orgContext: {
-    orgId: 'org_1',
-    role: 'Member',
-    membershipId: 'membership_1',
+    orgId: 'consumer_org_1',
+    membershipId: 'membership_consumer_1',
+    kind: 'consumer_org',
+    category: 'company',
+    roles: ['OrgAdmin', 'Member'],
+    role: 'OrgAdmin',
   },
 };
+
+const providerAuthPayload = {
+  ok: true,
+  user: {
+    id: 'user_1',
+    email: 'member@example.com',
+    isPlatformAdmin: false,
+  },
+  activeContext: {
+    orgId: 'provider_org_1',
+    membershipId: 'membership_provider_1',
+    kind: 'provider_org',
+    category: 'clinic',
+    roles: ['OrgAdmin'],
+  },
+  orgContext: {
+    orgId: 'provider_org_1',
+    membershipId: 'membership_provider_1',
+    kind: 'provider_org',
+    category: 'clinic',
+    roles: ['OrgAdmin'],
+    role: 'OrgAdmin',
+  },
+};
+
+const contextsPayload = {
+  ok: true,
+  contexts: [
+    {
+      orgId: 'consumer_org_1',
+      membershipId: 'membership_consumer_1',
+      kind: 'consumer_org',
+      category: 'company',
+      roles: ['OrgAdmin', 'Member'],
+      orgName: 'Acme Company',
+      orgSlug: 'acme-company',
+      isInternal: false,
+      membershipCreatedAt: '2026-05-01T00:00:00.000Z',
+      isActive: true,
+    },
+    {
+      orgId: 'provider_org_1',
+      membershipId: 'membership_provider_1',
+      kind: 'provider_org',
+      category: 'clinic',
+      roles: ['OrgAdmin'],
+      orgName: 'Care Clinic',
+      orgSlug: 'care-clinic',
+      isInternal: false,
+      membershipCreatedAt: '2026-05-02T00:00:00.000Z',
+      isActive: false,
+    },
+  ],
+};
+
+function findFetchCall(fetchMock: jest.Mock, path: string, method?: string) {
+  return fetchMock.mock.calls.find(([url, init]) => {
+    const requestUrl = String(url);
+    const requestMethod = (init?.method ?? 'GET') as string;
+
+    return requestUrl.includes(path) && (!method || requestMethod === method);
+  });
+}
 
 describe('AuthProvider integration behavior', () => {
   beforeEach(() => {
@@ -63,8 +159,12 @@ describe('AuthProvider integration behavior', () => {
     jest.restoreAllMocks();
   });
 
-  it('restores an authenticated session from /auth/me on bootstrap', async () => {
-    const fetchMock = jest.fn().mockResolvedValue(jsonResponse(authPayload));
+  it('restores an authenticated session from /auth/me and loads contexts on bootstrap', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(memberAuthPayload))
+      .mockResolvedValueOnce(jsonResponse(contextsPayload));
+
     global.fetch = fetchMock;
 
     render(
@@ -79,26 +179,33 @@ describe('AuthProvider integration behavior', () => {
 
     expect(screen.getByTestId('auth-state')).toHaveTextContent('authenticated');
     expect(screen.getByTestId('email')).toHaveTextContent('member@example.com');
-    expect(screen.getByTestId('role')).toHaveTextContent('Member');
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/auth/me'),
-      expect.objectContaining({
-        credentials: 'include',
-        method: 'GET',
-      })
+    expect(screen.getByTestId('role')).toHaveTextContent('OrgAdmin');
+    expect(screen.getByTestId('active-membership')).toHaveTextContent(
+      'membership_consumer_1'
     );
+
+    await waitFor(() => expect(screen.getByTestId('context-count')).toHaveTextContent('2'));
+
+    expect(findFetchCall(fetchMock, '/auth/me', 'GET')).toBeTruthy();
+    expect(findFetchCall(fetchMock, '/auth/contexts', 'GET')).toBeTruthy();
   });
 
-  it('logs in with CSRF protection, refreshes /auth/me, and logs out cleanly', async () => {
+  it('logs in with CSRF protection, refreshes /auth/me, loads contexts, and logs out cleanly', async () => {
     const fetchMock = jest
       .fn()
-      .mockResolvedValueOnce(jsonResponse({
-        ok: false,
-        error: { code: 'UNAUTHORIZED', message: 'Not authenticated.' },
-      }, 401))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            ok: false,
+            error: { code: 'UNAUTHORIZED', message: 'Not authenticated.' },
+          },
+          401
+        )
+      )
       .mockResolvedValueOnce(jsonResponse({ csrfToken: 'csrf-login-token' }))
       .mockResolvedValueOnce(jsonResponse({ ok: true }))
-      .mockResolvedValueOnce(jsonResponse(authPayload))
+      .mockResolvedValueOnce(jsonResponse(memberAuthPayload))
+      .mockResolvedValueOnce(jsonResponse(contextsPayload))
       .mockResolvedValueOnce(jsonResponse({ csrfToken: 'csrf-logout-token' }))
       .mockResolvedValueOnce(jsonResponse({ ok: true }));
 
@@ -117,8 +224,9 @@ describe('AuthProvider integration behavior', () => {
     await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent('authenticated'));
     expect(screen.getByTestId('email')).toHaveTextContent('member@example.com');
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/auth/login'),
+    const loginCall = findFetchCall(fetchMock, '/auth/login', 'POST');
+    expect(loginCall).toBeTruthy();
+    expect(loginCall?.[1]).toEqual(
       expect.objectContaining({
         credentials: 'include',
         method: 'POST',
@@ -127,7 +235,7 @@ describe('AuthProvider integration behavior', () => {
       })
     );
 
-    const loginHeaders = fetchMock.mock.calls[2][1].headers as Headers;
+    const loginHeaders = loginCall?.[1]?.headers as Headers;
     expect(loginHeaders.get('x-csrf-token')).toBe('csrf-login-token');
 
     await userEvent.click(screen.getByRole('button', { name: /logout/i }));
@@ -135,7 +243,56 @@ describe('AuthProvider integration behavior', () => {
     await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent('guest'));
     expect(screen.getByTestId('email')).toHaveTextContent('no-user');
 
-    const logoutHeaders = fetchMock.mock.calls[5][1].headers as Headers;
+    const logoutCall = findFetchCall(fetchMock, '/auth/logout', 'POST');
+    expect(logoutCall).toBeTruthy();
+
+    const logoutHeaders = logoutCall?.[1]?.headers as Headers;
     expect(logoutHeaders.get('x-csrf-token')).toBe('csrf-logout-token');
+  });
+
+  it('switches active context and refreshes the available context list', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(memberAuthPayload))
+      .mockResolvedValueOnce(jsonResponse(contextsPayload))
+      .mockResolvedValueOnce(jsonResponse({ csrfToken: 'csrf-switch-token' }))
+      .mockResolvedValueOnce(jsonResponse(providerAuthPayload))
+      .mockResolvedValue(jsonResponse(contextsPayload));
+
+    global.fetch = fetchMock;
+
+    render(
+      <AuthProvider>
+        <AuthProbe />
+      </AuthProvider>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('active-membership')).toHaveTextContent(
+        'membership_consumer_1'
+      )
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: /switch context/i }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('active-membership')).toHaveTextContent(
+        'membership_provider_1'
+      )
+    );
+
+    const switchCall = findFetchCall(fetchMock, '/auth/switch-context', 'POST');
+    expect(switchCall).toBeTruthy();
+    expect(switchCall?.[1]).toEqual(
+      expect.objectContaining({
+        credentials: 'include',
+        method: 'POST',
+        headers: expect.any(Headers),
+        body: JSON.stringify({ membershipId: 'membership_provider_1' }),
+      })
+    );
+
+    const switchHeaders = switchCall?.[1]?.headers as Headers;
+    expect(switchHeaders.get('x-csrf-token')).toBe('csrf-switch-token');
   });
 });
