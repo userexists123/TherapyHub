@@ -30,6 +30,13 @@ export interface SessionActiveContext {
   roles: OrgRole[];
 }
 
+export interface UserContextSummary extends SessionActiveContext {
+  orgName: string;
+  orgSlug: string;
+  isInternal: boolean;
+  membershipCreatedAt: Date;
+}
+
 export interface OrgMemberDirectoryItem {
   membershipId: string;
   userId: string;
@@ -40,6 +47,18 @@ export interface OrgMemberDirectoryItem {
   createdAt: Date;
   updatedAt: Date;
 }
+
+type UserContextRow = {
+  membershipId: string;
+  orgId: string;
+  roles: unknown;
+  membershipCreatedAt: Date;
+  orgName: string;
+  orgSlug: string;
+  kind: OrganizationKind;
+  category: OrganizationCategory;
+  isInternal: boolean;
+};
 
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
@@ -64,6 +83,36 @@ function normalizeMembership(row: OrgMembershipRow): OrgMembership {
 
 function normalizeMemberships(rows: OrgMembershipRow[]): OrgMembership[] {
   return rows.map(normalizeMembership);
+}
+
+function normalizeUserContext(row: UserContextRow): UserContextSummary {
+  const roles = normalizeOrgRoles(row.roles);
+
+  if (!roles.length) {
+    throw new Error('INVALID_ORG_MEMBERSHIP_ROLES');
+  }
+
+  return {
+    orgId: row.orgId,
+    membershipId: row.membershipId,
+    kind: row.kind,
+    category: row.category,
+    roles,
+    orgName: row.orgName,
+    orgSlug: row.orgSlug,
+    isInternal: row.isInternal,
+    membershipCreatedAt: row.membershipCreatedAt,
+  };
+}
+
+function toSessionActiveContext(context: UserContextSummary): SessionActiveContext {
+  return {
+    orgId: context.orgId,
+    membershipId: context.membershipId,
+    kind: context.kind,
+    category: context.category,
+    roles: context.roles,
+  };
 }
 
 export async function createMembership(
@@ -148,6 +197,62 @@ export async function findMembershipsByUserId(
     .orderBy('createdAt', 'asc');
 
   return normalizeMemberships(rows);
+}
+
+export async function listContextsForUser(
+  userId: string,
+  trx?: Knex.Transaction
+): Promise<UserContextSummary[]> {
+  const db = getExecutor(trx);
+
+  const rows = await db('OrgMembership as membership')
+    .join('Organization as org', 'org.id', 'membership.orgId')
+    .where('membership.userId', userId)
+    .select(
+      'membership.id as membershipId',
+      'membership.orgId as orgId',
+      'membership.roles as roles',
+      'membership.createdAt as membershipCreatedAt',
+      'org.name as orgName',
+      'org.slug as orgSlug',
+      'org.kind as kind',
+      'org.category as category',
+      'org.isInternal as isInternal'
+    )
+    .orderBy('membership.createdAt', 'asc');
+
+  return rows.map(normalizeUserContext);
+}
+
+export async function resolveActiveContextForUser(
+  userId: string,
+  membershipId: string,
+  trx?: Knex.Transaction
+): Promise<SessionActiveContext | null> {
+  const contexts = await listContextsForUser(userId, trx);
+  const context = contexts.find((item) => item.membershipId === membershipId);
+
+  return context ? toSessionActiveContext(context) : null;
+}
+
+export async function resolveCurrentOrDefaultActiveContextForUser(
+  userId: string,
+  currentContext?: SessionActiveContext | null,
+  trx?: Knex.Transaction
+): Promise<SessionActiveContext | null> {
+  if (currentContext?.membershipId) {
+    const activeContext = await resolveActiveContextForUser(
+      userId,
+      currentContext.membershipId,
+      trx
+    );
+
+    if (activeContext) {
+      return activeContext;
+    }
+  }
+
+  return resolveDefaultActiveContextForUser(userId, trx);
 }
 
 export async function listOrgMembersByRole(

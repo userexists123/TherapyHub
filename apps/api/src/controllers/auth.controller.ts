@@ -1,11 +1,16 @@
 import type { Request, Response } from 'express';
 import { generateCsrfToken } from '../lib/csrf';
 import { loginUser, registerUser } from '../services/auth.service';
-import { resolveDefaultActiveContextForUser } from '../models/membership.model';
+import {
+  listContextsForUser,
+  resolveActiveContextForUser,
+  resolveCurrentOrDefaultActiveContextForUser,
+} from '../models/membership.model';
 import { isOrganizationType, type OrganizationType } from '../models/organization.model';
 import {
   badRequest,
   conflict,
+  forbidden,
   internalServerError,
   unauthorized,
 } from '../utils/authResponses';
@@ -188,8 +193,9 @@ export async function me(req: Request, res: Response) {
   }
 
   try {
-    req.session.activeContext = await resolveDefaultActiveContextForUser(
-      req.session.user.id
+    req.session.activeContext = await resolveCurrentOrDefaultActiveContextForUser(
+      req.session.user.id,
+      req.session.activeContext ?? null
     );
     req.session.lastSeenAt = Date.now();
 
@@ -199,6 +205,71 @@ export async function me(req: Request, res: Response) {
     });
   } catch (err) {
     console.error('ME ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function getContexts(req: Request, res: Response) {
+  if (!req.session.user?.id) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
+
+  try {
+    const contexts = await listContextsForUser(req.session.user.id);
+    const activeMembershipId = req.session.activeContext?.membershipId ?? null;
+
+    return res.json({
+      ok: true,
+      contexts: contexts.map((context) => ({
+        ...context,
+        isActive: context.membershipId === activeMembershipId,
+      })),
+    });
+  } catch (err) {
+    console.error('GET CONTEXTS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function switchContext(req: Request, res: Response) {
+  if (!req.session.user?.id) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
+
+  const rawMembershipId = req.body?.membershipId ?? req.body?.contextId;
+
+  if (typeof rawMembershipId !== 'string' || !rawMembershipId.trim()) {
+    return badRequest(
+      res,
+      'Membership id is required.',
+      'MEMBERSHIP_ID_REQUIRED'
+    );
+  }
+
+  try {
+    const activeContext = await resolveActiveContextForUser(
+      req.session.user.id,
+      rawMembershipId.trim()
+    );
+
+    if (!activeContext) {
+      return forbidden(
+        res,
+        [],
+        'You do not have access to that context.',
+        'CONTEXT_ACCESS_DENIED'
+      );
+    }
+
+    req.session.activeContext = activeContext;
+    req.session.lastSeenAt = Date.now();
+
+    return res.json({
+      ok: true,
+      ...getSessionResponse(req),
+    });
+  } catch (err) {
+    console.error('SWITCH CONTEXT ERROR:', err);
     return internalServerError(res);
   }
 }

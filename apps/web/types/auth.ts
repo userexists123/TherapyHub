@@ -37,6 +37,19 @@ export type OrgContext = ActiveContext & {
   role: OrgRole | null;
 };
 
+export type UserContext = ActiveContext & {
+  orgName: string;
+  orgSlug: string;
+  isInternal: boolean;
+  membershipCreatedAt: string;
+  isActive: boolean;
+};
+
+export type ContextsResponse = {
+  ok: boolean;
+  contexts: UserContext[];
+};
+
 export type AuthResponse = {
   ok: boolean;
   user: User | null;
