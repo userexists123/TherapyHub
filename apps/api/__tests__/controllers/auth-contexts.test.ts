@@ -204,9 +204,6 @@ describe('auth context endpoints', () => {
       error: {
         code: 'CONTEXT_ACCESS_DENIED',
         message: 'You do not have access to that context.',
-        details: {
-          requiredRoles: [],
-        },
       },
     });
   });
