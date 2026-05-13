@@ -7,7 +7,10 @@ import {
 } from '../models/membership.model';
 import { hashPassword, verifyPassword } from '../utils/password';
 import type { User } from '../types/user';
-import { bootstrapOrganizationForUser } from './onboarding.service';
+import {
+  bootstrapOrganizationForUser,
+  bootstrapPersonalConsumerForUser,
+} from './onboarding.service';
 import type { OrganizationType } from '../models/organization.model';
 
 export type AuthenticatedUser = {
@@ -54,24 +57,31 @@ export async function registerUser(
   await db.transaction(async (trx) => {
     await createUser(user, trx);
 
-    if (organization) {
-      const result = await bootstrapOrganizationForUser(
-        {
-          userId: user.id,
-          organizationName: organization.name,
-          organizationType: organization.type,
-        },
-        trx
-      );
+    const result = organization
+      ? await bootstrapOrganizationForUser(
+          {
+            userId: user.id,
+            organizationName: organization.name,
+            organizationType: organization.type,
+          },
+          trx
+        )
+      : await bootstrapPersonalConsumerForUser(
+          {
+            userId: user.id,
+            email: user.email,
+            fullName: user.fullName,
+          },
+          trx
+        );
 
-      activeContext = {
-        orgId: result.orgId,
-        membershipId: result.membershipId,
-        kind: result.kind,
-        category: result.category,
-        roles: result.roles,
-      };
-    }
+    activeContext = {
+      orgId: result.orgId,
+      membershipId: result.membershipId,
+      kind: result.kind,
+      category: result.category,
+      roles: result.roles,
+    };
   });
 
   return {

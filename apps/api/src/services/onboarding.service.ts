@@ -16,6 +16,12 @@ type BootstrapOrganizationInput = {
   organizationType: OrganizationType;
 };
 
+type BootstrapPersonalConsumerInput = {
+  userId: string;
+  email: string;
+  fullName?: string | null;
+};
+
 type BootstrapOrganizationResult = {
   orgId: string;
   roles: OrgRole[];
@@ -26,6 +32,16 @@ type BootstrapOrganizationResult = {
 
 function buildSlug(seed: string): string {
   return `org-${seed.slice(0, 8).toLowerCase()}`;
+}
+
+function buildPersonalConsumerName(input: BootstrapPersonalConsumerInput): string {
+  const displayName = input.fullName?.trim();
+
+  if (displayName) {
+    return `${displayName}'s personal account`;
+  }
+
+  return `${input.email}'s personal account`;
 }
 
 export async function bootstrapOrganizationForUser(
@@ -70,6 +86,52 @@ export async function bootstrapOrganizationForUser(
     roles,
     kind: context.kind,
     category: context.category,
+    membershipId,
+  };
+}
+
+export async function bootstrapPersonalConsumerForUser(
+  input: BootstrapPersonalConsumerInput,
+  trx: Knex.Transaction
+): Promise<BootstrapOrganizationResult> {
+  const now = new Date();
+  const orgId = randomUUID();
+  const membershipId = randomUUID();
+  const roles: OrgRole[] = ['Member'];
+
+  await createOrganization(
+    {
+      id: orgId,
+      name: buildPersonalConsumerName(input),
+      slug: buildSlug(orgId),
+      // Keep the legacy type populated with an existing allowed value while the
+      // product-facing context is represented by kind/category.
+      type: 'company',
+      kind: 'personal_consumer',
+      category: 'individual',
+      createdAt: now,
+      updatedAt: now,
+    },
+    trx
+  );
+
+  await createMembership(
+    {
+      id: membershipId,
+      orgId,
+      userId: input.userId,
+      roles,
+      createdAt: now,
+      updatedAt: now,
+    },
+    trx
+  );
+
+  return {
+    orgId,
+    roles,
+    kind: 'personal_consumer',
+    category: 'individual',
     membershipId,
   };
 }
