@@ -37,7 +37,7 @@ export default function RegisterPage() {
       return 'Create a consumer organization workspace for employees, students, or members.';
     }
 
-    return 'Create only your user account for now. You can join an organization later through an invite.';
+    return 'Create a private personal consumer context so you can immediately search providers and book care.';
   }, [accountMode]);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -87,7 +87,7 @@ export default function RegisterPage() {
         <div className="text-center space-y-2">
           <h1 className="text-2xl font-semibold text-[#4A4036]">Create account</h1>
           <p className="text-sm text-[#7B6F63]">
-            Start with just an account, or create an organization during signup.
+            Start as an individual consumer, or create an organization during signup.
           </p>
         </div>
 
@@ -140,7 +140,7 @@ export default function RegisterPage() {
               onChange={(e) => setAccountMode(e.target.value as AccountMode)}
               className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
             >
-              <option value="individual">Just my account for now</option>
+              <option value="individual">Individual consumer</option>
               <option value="solo">Create a solo provider workspace</option>
               <option value="clinic">Create a clinic workspace</option>
               <option value="company">Create a consumer org workspace</option>
