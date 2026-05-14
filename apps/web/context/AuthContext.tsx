@@ -29,10 +29,14 @@ type RegisterInput = {
   email: string;
   password: string;
   fullName?: string;
-  orgSetup?: {
-    name: string;
-    type: 'solo' | 'clinic' | 'company';
-  };
+  orgSetup?:
+    | {
+        type: 'solo';
+      }
+    | {
+        name: string;
+        type: 'clinic' | 'company';
+      };
 };
 
 type AuthContextType = {

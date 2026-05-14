@@ -22,11 +22,11 @@ export default function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const needsOrganization = accountMode !== 'individual';
+  const needsOrganizationName = accountMode === 'clinic' || accountMode === 'company';
 
   const helperText = useMemo(() => {
     if (accountMode === 'solo') {
-      return 'Create a solo provider workspace and become its OrgAdmin.';
+      return 'Create a hidden solo provider context with profile and availability access. No organization name is required.';
     }
 
     if (accountMode === 'clinic') {
@@ -45,25 +45,30 @@ export default function RegisterPage() {
 
     if (submitting) return;
 
-    if (needsOrganization && !organizationName.trim()) {
-      setError('Organization name is required for this setup.');
+    if (needsOrganizationName && !organizationName.trim()) {
+      setError('Organization name is required for clinic and consumer organization setup.');
       return;
     }
 
     setSubmitting(true);
     setError(null);
 
+    const orgSetup =
+      accountMode === 'solo'
+        ? { type: 'solo' as const }
+        : accountMode === 'clinic' || accountMode === 'company'
+          ? {
+              name: organizationName.trim(),
+              type: accountMode,
+            }
+          : undefined;
+
     try {
       await register({
         fullName,
         email,
         password,
-        orgSetup: needsOrganization
-          ? {
-              name: organizationName.trim(),
-              type: accountMode,
-            }
-          : undefined,
+        orgSetup,
       });
 
       router.replace('/dashboard');
@@ -148,14 +153,14 @@ export default function RegisterPage() {
             <p className="text-xs text-[#8A7C70]">{helperText}</p>
           </div>
 
-          {needsOrganization ? (
+          {needsOrganizationName ? (
             <div>
               <label className="text-sm text-[#6B5F53]">Organization name</label>
               <input
                 type="text"
                 value={organizationName}
                 onChange={(e) => setOrganizationName(e.target.value)}
-                required={needsOrganization}
+                required={needsOrganizationName}
                 className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
                 placeholder={
                   accountMode === 'company'

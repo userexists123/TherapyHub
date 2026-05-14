@@ -10,6 +10,7 @@ import type { User } from '../types/user';
 import {
   bootstrapOrganizationForUser,
   bootstrapPersonalConsumerForUser,
+  bootstrapSoloProviderForUser,
 } from './onboarding.service';
 import type { OrganizationType } from '../models/organization.model';
 
@@ -20,10 +21,15 @@ export type AuthenticatedUser = {
   activeContext: SessionActiveContext | null;
 };
 
-export type RegisterOrganizationInput = {
-  name: string;
-  type: OrganizationType;
-};
+export type RegisterOrganizationInput =
+  | {
+      type: 'solo';
+      name?: string;
+    }
+  | {
+      type: Exclude<OrganizationType, 'solo'>;
+      name: string;
+    };
 
 export async function registerUser(
   email: string,
@@ -57,23 +63,33 @@ export async function registerUser(
   await db.transaction(async (trx) => {
     await createUser(user, trx);
 
-    const result = organization
-      ? await bootstrapOrganizationForUser(
-          {
-            userId: user.id,
-            organizationName: organization.name,
-            organizationType: organization.type,
-          },
-          trx
-        )
-      : await bootstrapPersonalConsumerForUser(
-          {
-            userId: user.id,
-            email: user.email,
-            fullName: user.fullName,
-          },
-          trx
-        );
+    const result =
+      organization?.type === 'solo'
+        ? await bootstrapSoloProviderForUser(
+            {
+              userId: user.id,
+              email: user.email,
+              fullName: user.fullName,
+            },
+            trx
+          )
+        : organization
+          ? await bootstrapOrganizationForUser(
+              {
+                userId: user.id,
+                organizationName: organization.name,
+                organizationType: organization.type,
+              },
+              trx
+            )
+          : await bootstrapPersonalConsumerForUser(
+              {
+                userId: user.id,
+                email: user.email,
+                fullName: user.fullName,
+              },
+              trx
+            );
 
     activeContext = {
       orgId: result.orgId,

@@ -22,6 +22,12 @@ type BootstrapPersonalConsumerInput = {
   fullName?: string | null;
 };
 
+type BootstrapSoloProviderInput = {
+  userId: string;
+  email: string;
+  fullName?: string | null;
+};
+
 type BootstrapOrganizationResult = {
   orgId: string;
   roles: OrgRole[];
@@ -42,6 +48,16 @@ function buildPersonalConsumerName(input: BootstrapPersonalConsumerInput): strin
   }
 
   return `${input.email}'s personal account`;
+}
+
+function buildSoloProviderName(input: BootstrapSoloProviderInput): string {
+  const displayName = input.fullName?.trim();
+
+  if (displayName) {
+    return `${displayName}'s practice`;
+  }
+
+  return `${input.email}'s practice`;
 }
 
 export async function bootstrapOrganizationForUser(
@@ -132,6 +148,52 @@ export async function bootstrapPersonalConsumerForUser(
     roles,
     kind: 'personal_consumer',
     category: 'individual',
+    membershipId,
+  };
+}
+
+export async function bootstrapSoloProviderForUser(
+  input: BootstrapSoloProviderInput,
+  trx: Knex.Transaction
+): Promise<BootstrapOrganizationResult> {
+  const now = new Date();
+  const orgId = randomUUID();
+  const membershipId = randomUUID();
+  const roles: OrgRole[] = ['OrgAdmin', 'Therapist'];
+
+  await createOrganization(
+    {
+      id: orgId,
+      name: buildSoloProviderName(input),
+      slug: buildSlug(orgId),
+      // Keep the legacy type populated with an existing allowed value while the
+      // product-facing context is represented by kind/category.
+      type: 'solo',
+      kind: 'solo_provider',
+      category: 'solo',
+      createdAt: now,
+      updatedAt: now,
+    },
+    trx
+  );
+
+  await createMembership(
+    {
+      id: membershipId,
+      orgId,
+      userId: input.userId,
+      roles,
+      createdAt: now,
+      updatedAt: now,
+    },
+    trx
+  );
+
+  return {
+    orgId,
+    roles,
+    kind: 'solo_provider',
+    category: 'solo',
     membershipId,
   };
 }
