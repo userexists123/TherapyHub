@@ -3,6 +3,7 @@ import { createUser, findUserByEmail } from '../../src/models/user.model';
 import {
   bootstrapOrganizationForUser,
   bootstrapPersonalConsumerForUser,
+  bootstrapSoloProviderForUser,
 } from '../../src/services/onboarding.service';
 import { registerUser } from '../../src/services/auth.service';
 
@@ -27,6 +28,7 @@ jest.mock('../../src/utils/password', () => ({
 jest.mock('../../src/services/onboarding.service', () => ({
   bootstrapOrganizationForUser: jest.fn(),
   bootstrapPersonalConsumerForUser: jest.fn(),
+  bootstrapSoloProviderForUser: jest.fn(),
 }));
 
 const mockedCreateUser = jest.mocked(createUser);
@@ -35,6 +37,7 @@ const mockedBootstrapOrganizationForUser = jest.mocked(bootstrapOrganizationForU
 const mockedBootstrapPersonalConsumerForUser = jest.mocked(
   bootstrapPersonalConsumerForUser
 );
+const mockedBootstrapSoloProviderForUser = jest.mocked(bootstrapSoloProviderForUser);
 
 describe('registerUser', () => {
   beforeEach(() => {
@@ -75,12 +78,53 @@ describe('registerUser', () => {
       expect.anything()
     );
     expect(mockedBootstrapOrganizationForUser).not.toHaveBeenCalled();
+    expect(mockedBootstrapSoloProviderForUser).not.toHaveBeenCalled();
     expect(result.activeContext).toEqual({
       orgId: 'personal_org_1',
       membershipId: 'personal_membership_1',
       kind: 'personal_consumer',
       category: 'individual',
       roles: ['Member'],
+    });
+  });
+
+  it('creates a hidden solo provider context without requiring an organization name', async () => {
+    mockedBootstrapSoloProviderForUser.mockResolvedValue({
+      orgId: 'solo_org_1',
+      membershipId: 'solo_membership_1',
+      kind: 'solo_provider',
+      category: 'solo',
+      roles: ['OrgAdmin', 'Therapist'],
+    });
+
+    const result = await registerUser('solo@example.com', 'password123', 'Sam Solo', {
+      type: 'solo',
+    });
+
+    expect(mockedCreateUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'solo@example.com',
+        fullName: 'Sam Solo',
+        isPlatformAdmin: false,
+      }),
+      expect.anything()
+    );
+    expect(mockedBootstrapSoloProviderForUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: expect.any(String),
+        email: 'solo@example.com',
+        fullName: 'Sam Solo',
+      }),
+      expect.anything()
+    );
+    expect(mockedBootstrapOrganizationForUser).not.toHaveBeenCalled();
+    expect(mockedBootstrapPersonalConsumerForUser).not.toHaveBeenCalled();
+    expect(result.activeContext).toEqual({
+      orgId: 'solo_org_1',
+      membershipId: 'solo_membership_1',
+      kind: 'solo_provider',
+      category: 'solo',
+      roles: ['OrgAdmin', 'Therapist'],
     });
   });
 
@@ -107,6 +151,7 @@ describe('registerUser', () => {
       expect.anything()
     );
     expect(mockedBootstrapPersonalConsumerForUser).not.toHaveBeenCalled();
+    expect(mockedBootstrapSoloProviderForUser).not.toHaveBeenCalled();
     expect(result.activeContext).toEqual({
       orgId: 'provider_org_1',
       membershipId: 'provider_membership_1',

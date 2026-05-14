@@ -16,10 +16,15 @@ import {
 } from '../utils/authResponses';
 import { getSessionResponse, setAuthenticatedSession } from '../utils/sessionAuth';
 
-type RegisterOrgSetupInput = {
-  name: string;
-  type: OrganizationType;
-};
+type RegisterOrgSetupInput =
+  | {
+      type: 'solo';
+      name?: string;
+    }
+  | {
+      type: Exclude<OrganizationType, 'solo'>;
+      name: string;
+    };
 
 function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | undefined {
   const rawOrgSetup =
@@ -35,16 +40,22 @@ function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | u
     return undefined;
   }
 
-  if (
-    typeof rawOrgSetup !== 'object' ||
-    typeof rawOrgSetup.name !== 'string' ||
-    !rawOrgSetup.name.trim()
-  ) {
-    throw new Error('ORG_NAME_REQUIRED');
+  if (typeof rawOrgSetup !== 'object') {
+    throw new Error('INVALID_ORG_TYPE');
   }
 
   if (!isOrganizationType(rawOrgSetup.type)) {
     throw new Error('INVALID_ORG_TYPE');
+  }
+
+  if (rawOrgSetup.type === 'solo') {
+    return {
+      type: 'solo',
+    };
+  }
+
+  if (typeof rawOrgSetup.name !== 'string' || !rawOrgSetup.name.trim()) {
+    throw new Error('ORG_NAME_REQUIRED');
   }
 
   return {
@@ -68,7 +79,7 @@ export async function register(req: Request, res: Response) {
     if (err instanceof Error && err.message === 'ORG_NAME_REQUIRED') {
       return badRequest(
         res,
-        'Organization name is required when creating an organization.',
+        'Organization name is required when creating a clinic or consumer organization.',
         'ORG_NAME_REQUIRED'
       );
     }
