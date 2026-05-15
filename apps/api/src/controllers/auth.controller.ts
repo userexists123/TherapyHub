@@ -24,6 +24,7 @@ type RegisterOrgSetupInput =
   | {
       type: Exclude<OrganizationType, 'solo'>;
       name: string;
+      providerFounderIsTherapist?: boolean;
     };
 
 function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | undefined {
@@ -33,6 +34,7 @@ function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | u
       ? {
           name: body.organizationName,
           type: body.organizationType,
+          providerFounderIsTherapist: body.providerFounderIsTherapist,
         }
       : undefined);
 
@@ -61,6 +63,9 @@ function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | u
   return {
     name: rawOrgSetup.name.trim(),
     type: rawOrgSetup.type,
+    providerFounderIsTherapist:
+      rawOrgSetup.type === 'clinic' &&
+      rawOrgSetup.providerFounderIsTherapist === true,
   };
 }
 

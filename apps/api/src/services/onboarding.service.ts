@@ -14,6 +14,7 @@ type BootstrapOrganizationInput = {
   userId: string;
   organizationName: string;
   organizationType: OrganizationType;
+  providerFounderIsTherapist?: boolean;
 };
 
 type BootstrapPersonalConsumerInput = {
@@ -60,8 +61,28 @@ function buildSoloProviderName(input: BootstrapSoloProviderInput): string {
   return `${input.email}'s practice`;
 }
 
+function getFounderRolesForOrganization(
+  kind: OrganizationKind,
+  providerFounderIsTherapist?: boolean
+): OrgRole[] {
+  if (kind === 'consumer_org') {
+    return ['OrgAdmin', 'Member'];
+  }
+
+  if (kind === 'provider_org' && providerFounderIsTherapist) {
+    return ['OrgAdmin', 'Therapist'];
+  }
+
+  return ['OrgAdmin'];
+}
+
 export async function bootstrapOrganizationForUser(
-  { userId, organizationName, organizationType }: BootstrapOrganizationInput,
+  {
+    userId,
+    organizationName,
+    organizationType,
+    providerFounderIsTherapist,
+  }: BootstrapOrganizationInput,
   trx: Knex.Transaction
 ): Promise<BootstrapOrganizationResult> {
   const now = new Date();
@@ -69,7 +90,10 @@ export async function bootstrapOrganizationForUser(
 
   const orgId = randomUUID();
   const membershipId = randomUUID();
-  const roles: OrgRole[] = ['OrgAdmin'];
+  const roles = getFounderRolesForOrganization(
+    context.kind,
+    providerFounderIsTherapist
+  );
 
   await createOrganization(
     {

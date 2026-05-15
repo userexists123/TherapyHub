@@ -36,6 +36,7 @@ type RegisterInput = {
     | {
         name: string;
         type: 'clinic' | 'company';
+        providerFounderIsTherapist?: boolean;
       };
 };
 
@@ -297,11 +298,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function useAuth() {
-  const ctx = useContext(AuthContext);
+  const value = useContext(AuthContext);
 
-  if (!ctx) {
-    throw new Error('useAuth must be used within AuthProvider');
+  if (!value) {
+    throw new Error('useAuth must be used inside AuthProvider');
   }
 
-  return ctx;
+  return value;
 }
