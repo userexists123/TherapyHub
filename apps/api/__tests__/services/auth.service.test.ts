@@ -128,7 +128,44 @@ describe('registerUser', () => {
     });
   });
 
-  it('keeps organization registration on the organization bootstrap path', async () => {
+  it('creates consumer organization founders with OrgAdmin and Member roles', async () => {
+    mockedBootstrapOrganizationForUser.mockResolvedValue({
+      orgId: 'consumer_org_1',
+      membershipId: 'consumer_membership_1',
+      kind: 'consumer_org',
+      category: 'company',
+      roles: ['OrgAdmin', 'Member'],
+    });
+
+    const result = await registerUser(
+      'founder@example.com',
+      'password123',
+      'Founder',
+      {
+        name: 'Acme Benefits',
+        type: 'company',
+      }
+    );
+
+    expect(mockedBootstrapOrganizationForUser).toHaveBeenCalledWith(
+      {
+        userId: expect.any(String),
+        organizationName: 'Acme Benefits',
+        organizationType: 'company',
+        providerFounderIsTherapist: undefined,
+      },
+      expect.anything()
+    );
+    expect(result.activeContext).toEqual({
+      orgId: 'consumer_org_1',
+      membershipId: 'consumer_membership_1',
+      kind: 'consumer_org',
+      category: 'company',
+      roles: ['OrgAdmin', 'Member'],
+    });
+  });
+
+  it('keeps provider organization founders admin-only by default', async () => {
     mockedBootstrapOrganizationForUser.mockResolvedValue({
       orgId: 'provider_org_1',
       membershipId: 'provider_membership_1',
@@ -147,6 +184,7 @@ describe('registerUser', () => {
         userId: expect.any(String),
         organizationName: 'Care Clinic',
         organizationType: 'clinic',
+        providerFounderIsTherapist: undefined,
       },
       expect.anything()
     );
@@ -158,6 +196,39 @@ describe('registerUser', () => {
       kind: 'provider_org',
       category: 'clinic',
       roles: ['OrgAdmin'],
+    });
+  });
+
+  it('adds the optional Therapist role for provider founders who also provide services', async () => {
+    mockedBootstrapOrganizationForUser.mockResolvedValue({
+      orgId: 'provider_org_2',
+      membershipId: 'provider_membership_2',
+      kind: 'provider_org',
+      category: 'clinic',
+      roles: ['OrgAdmin', 'Therapist'],
+    });
+
+    const result = await registerUser('owner@example.com', 'password123', 'Owner', {
+      name: 'Care Group',
+      type: 'clinic',
+      providerFounderIsTherapist: true,
+    });
+
+    expect(mockedBootstrapOrganizationForUser).toHaveBeenCalledWith(
+      {
+        userId: expect.any(String),
+        organizationName: 'Care Group',
+        organizationType: 'clinic',
+        providerFounderIsTherapist: true,
+      },
+      expect.anything()
+    );
+    expect(result.activeContext).toEqual({
+      orgId: 'provider_org_2',
+      membershipId: 'provider_membership_2',
+      kind: 'provider_org',
+      category: 'clinic',
+      roles: ['OrgAdmin', 'Therapist'],
     });
   });
 });

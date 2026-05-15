@@ -29,6 +29,7 @@ export type RegisterOrganizationInput =
   | {
       type: Exclude<OrganizationType, 'solo'>;
       name: string;
+      providerFounderIsTherapist?: boolean;
     };
 
 export async function registerUser(
@@ -79,6 +80,8 @@ export async function registerUser(
                 userId: user.id,
                 organizationName: organization.name,
                 organizationType: organization.type,
+                providerFounderIsTherapist:
+                  organization.providerFounderIsTherapist,
               },
               trx
             )

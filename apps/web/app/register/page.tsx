@@ -18,6 +18,8 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [accountMode, setAccountMode] = useState<AccountMode>('individual');
   const [organizationName, setOrganizationName] = useState('');
+  const [providerFounderIsTherapist, setProviderFounderIsTherapist] =
+    useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +32,7 @@ export default function RegisterPage() {
     }
 
     if (accountMode === 'clinic') {
-      return 'Create a provider clinic workspace and become its OrgAdmin.';
+      return 'Create a provider workspace. You can also choose therapist access if you will personally provide services.';
     }
 
     if (accountMode === 'company') {
@@ -60,6 +62,8 @@ export default function RegisterPage() {
           ? {
               name: organizationName.trim(),
               type: accountMode,
+              providerFounderIsTherapist:
+                accountMode === 'clinic' && providerFounderIsTherapist,
             }
           : undefined;
 
@@ -171,6 +175,21 @@ export default function RegisterPage() {
                 }
               />
             </div>
+          ) : null}
+
+          {accountMode === 'clinic' ? (
+            <label className="flex items-start gap-3 rounded-xl border border-[#E5DDD2] bg-white px-3 py-3 text-sm text-[#6B5F53]">
+              <input
+                type="checkbox"
+                checked={providerFounderIsTherapist}
+                onChange={(e) => setProviderFounderIsTherapist(e.target.checked)}
+                className="mt-1 h-4 w-4 rounded border-[#D6C3AE] text-[#8B6B55] focus:ring-[#D6C3AE]"
+              />
+              <span>
+                I will also provide services in this workspace. This gives the
+                founder both OrgAdmin and Therapist access.
+              </span>
+            </label>
           ) : null}
 
           <button
