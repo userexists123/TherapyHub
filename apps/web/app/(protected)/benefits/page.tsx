@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { apiFetch, ApiError } from '@/lib/api';
+import { getContextCapabilities } from '@/lib/context-capabilities';
 import { getErrorMessage } from '@/lib/error-messages';
 import type {
   BenefitEnrollment,
@@ -79,10 +80,7 @@ function upsertEnrollment(
   return next;
 }
 
-function removeEnrollment(
-  current: BenefitEnrollment[],
-  enrollmentId: string
-) {
+function removeEnrollment(current: BenefitEnrollment[], enrollmentId: string) {
   return current.filter((item) => item.id !== enrollmentId);
 }
 
@@ -108,7 +106,10 @@ function validateProgramForm(form: ProgramFormState) {
     return 'Sessions allowed must be a positive whole number.';
   }
 
-  if (new Date(endOfDayIso(form.validUntil)).getTime() <= new Date(startOfDayIso(form.validFrom)).getTime()) {
+  if (
+    new Date(endOfDayIso(form.validUntil)).getTime() <=
+    new Date(startOfDayIso(form.validFrom)).getTime()
+  ) {
     return 'Valid until must be after valid from.';
   }
 
@@ -268,8 +269,9 @@ function ProgramForm({
 }
 
 export default function BenefitsPage() {
-  const { orgContext } = useAuth();
-  const role = orgContext?.role;
+  const { activeContext, orgContext } = useAuth();
+  const currentContext = activeContext ?? orgContext;
+  const capabilities = getContextCapabilities(currentContext);
 
   const [loading, setLoading] = useState(true);
   const [org, setOrg] = useState<Organization | null>(null);
@@ -290,8 +292,9 @@ export default function BenefitsPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  const isOrgAdmin = role === 'OrgAdmin';
-  const isMember = role === 'Member';
+  const isOrgAdmin = capabilities.manageBenefits;
+  const isMember =
+    currentContext?.kind === 'consumer_org' && currentContext.roles.includes('Member');
 
   const remainingSessions = memberSummary?.sessionsRemaining ?? 0;
   const activeEnrollment = memberSummary?.enrollment ?? null;
@@ -384,12 +387,17 @@ export default function BenefitsPage() {
       }
     }
 
+    if (!currentContext) {
+      setLoading(false);
+      return;
+    }
+
     void load();
 
     return () => {
       cancelled = true;
     };
-  }, [isOrgAdmin, isMember]);
+  }, [currentContext, isOrgAdmin, isMember]);
 
   useEffect(() => {
     if (!isOrgAdmin) {
@@ -597,7 +605,7 @@ export default function BenefitsPage() {
     );
   }
 
-  if (!role) {
+  if (!currentContext) {
     return (
       <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
         <h1 className="text-xl font-semibold text-[#4A4036]">Benefits</h1>
@@ -640,12 +648,12 @@ export default function BenefitsPage() {
     );
   }
 
-  if (!isOrgAdmin && !isMember) {
+  if (!capabilities.viewBenefits) {
     return (
       <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
         <h1 className="text-xl font-semibold text-[#4A4036]">Benefits</h1>
         <p className="mt-2 text-sm text-[#7B6F63]">
-          Your current role does not have a benefits view.
+          Your current context does not have a benefits view.
         </p>
       </section>
     );

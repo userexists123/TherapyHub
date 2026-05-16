@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { ApiError, apiFetch } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-messages';
 import { useAuth } from '@/context/AuthContext';
+import { getContextCapabilities } from '@/lib/context-capabilities';
 import type { CreateInviteResponse } from '@/types/invite';
 import {
   EmptyState,
@@ -23,7 +24,9 @@ type ToastState = {
 } | null;
 
 export default function InvitesPage() {
-  const { orgContext } = useAuth();
+  const { activeContext, orgContext } = useAuth();
+  const currentContext = activeContext ?? orgContext;
+  const canManageInvites = getContextCapabilities(currentContext).manageInvites;
 
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<(typeof ROLE_OPTIONS)[number]>('Member');
@@ -112,20 +115,20 @@ export default function InvitesPage() {
     }
   }
 
-  if (orgContext?.role !== 'OrgAdmin' && !orgContext?.role) {
+  if (!currentContext) {
     return null;
   }
 
-  if (orgContext?.role !== 'OrgAdmin') {
+  if (!canManageInvites) {
     return (
       <div className="space-y-6">
         <PageHeader
           eyebrow="Access control"
           title="Invites"
-          description="Invite management is restricted to organization admins."
+          description="Invite management is restricted to organization admins in team-managed contexts."
         />
 
-        <Notice tone="error">Only organization admins can create invites.</Notice>
+        <Notice tone="error">Only eligible organization admins can create invites.</Notice>
       </div>
     );
   }
