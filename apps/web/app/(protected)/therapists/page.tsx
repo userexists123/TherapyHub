@@ -239,7 +239,7 @@ export default function TherapistDiscoveryPage() {
         <div>
           <h1 className="text-2xl font-semibold text-[#4A4036]">Find a therapist</h1>
           <p className="mt-2 text-sm text-[#7B6F63]">
-            Therapist discovery and booking is available only to service-recipient contexts.
+            Therapist discovery and booking is available only to members.
           </p>
         </div>
       </div>

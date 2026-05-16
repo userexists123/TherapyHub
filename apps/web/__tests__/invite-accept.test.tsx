@@ -42,13 +42,18 @@ describe('AcceptInvitePage', () => {
     jest.mocked(apiFetch).mockReset();
     jest.mocked(useAuth).mockReturnValue({
       user: null,
+      activeContext: null,
       orgContext: null,
+      contexts: [],
+      contextsLoading: false,
       loading: false,
       isAuthenticated: false,
       login: jest.fn(),
       register: jest.fn(),
       logout: jest.fn(),
       refreshAuth: refreshMock,
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
       clearAuth: jest.fn(),
     });
     replaceMock.mockClear();
@@ -69,8 +74,26 @@ describe('AcceptInvitePage', () => {
       })
       .mockResolvedValueOnce({
         ok: true,
-        user: { id: 'user_1', email: 'new.member@example.com', isPlatformAdmin: false },
-        orgContext: { orgId: 'org_1', role: 'Member', membershipId: 'membership_1' },
+        user: {
+          id: 'user_1',
+          email: 'new.member@example.com',
+          isPlatformAdmin: false,
+        },
+        activeContext: {
+          orgId: 'org_1',
+          membershipId: 'membership_1',
+          kind: 'consumer_org',
+          category: 'company',
+          roles: ['Member'],
+        },
+        orgContext: {
+          orgId: 'org_1',
+          membershipId: 'membership_1',
+          kind: 'consumer_org',
+          category: 'company',
+          roles: ['Member'],
+          role: 'Member',
+        },
       });
 
     const { container } = render(<AcceptInvitePage />);
@@ -78,7 +101,9 @@ describe('AcceptInvitePage', () => {
     expect(screen.getByText(/loading invite/i)).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /accept your invite/i })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: /accept your invite/i })
+      ).toBeInTheDocument();
     });
 
     expect(
@@ -88,6 +113,7 @@ describe('AcceptInvitePage', () => {
 
     const form = container.querySelector('form');
     expect(form).not.toBeNull();
+
     const inputs = within(form as HTMLElement).getAllByRole('textbox');
     const passwordInput = container.querySelector('input[type="password"]');
     expect(passwordInput).not.toBeNull();
@@ -125,7 +151,9 @@ describe('AcceptInvitePage', () => {
     render(<AcceptInvitePage />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /invite unavailable/i })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: /invite unavailable/i })
+      ).toBeInTheDocument();
     });
 
     expect(screen.getByText(/this invite has expired/i)).toBeInTheDocument();

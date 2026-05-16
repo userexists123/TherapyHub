@@ -58,20 +58,43 @@ describe('TherapistDiscoveryPage booking smoke flow', () => {
   beforeEach(() => {
     jest.mocked(apiFetch).mockReset();
     jest.mocked(useAuth).mockReturnValue({
-  user: { id: 'user_1', email: 'member@example.com', isPlatformAdmin: false },
-  orgContext: { orgId: 'company_org_1', role: 'Member', membershipId: 'member_membership_1' },
-  loading: false,
-  isAuthenticated: true,
-  login: jest.fn(),
-  register: jest.fn(),
-  logout: jest.fn(),
-  refreshAuth: jest.fn(),
-  clearAuth: jest.fn(),
-});
+      user: {
+        id: 'user_1',
+        email: 'member@example.com',
+        isPlatformAdmin: false,
+      },
+      activeContext: {
+        orgId: 'company_org_1',
+        membershipId: 'member_membership_1',
+        kind: 'consumer_org',
+        category: 'company',
+        roles: ['Member'],
+      },
+      orgContext: {
+        orgId: 'company_org_1',
+        membershipId: 'member_membership_1',
+        kind: 'consumer_org',
+        category: 'company',
+        roles: ['Member'],
+        role: 'Member',
+      },
+      contexts: [],
+      contextsLoading: false,
+      loading: false,
+      isAuthenticated: true,
+      login: jest.fn(),
+      register: jest.fn(),
+      logout: jest.fn(),
+      refreshAuth: jest.fn(),
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
+      clearAuth: jest.fn(),
+    });
   });
 
   it('loads search results and lets a member request an appointment from a slot', async () => {
-    jest.mocked(apiFetch)
+    jest
+      .mocked(apiFetch)
       .mockResolvedValueOnce({
         ok: true,
         therapists: [discoverableTherapist],
@@ -110,7 +133,8 @@ describe('TherapistDiscoveryPage booking smoke flow', () => {
   });
 
   it('searches by specialty and date using the member filters', async () => {
-    jest.mocked(apiFetch)
+    jest
+      .mocked(apiFetch)
       .mockResolvedValueOnce({
         ok: true,
         therapists: [discoverableTherapist],
@@ -124,15 +148,23 @@ describe('TherapistDiscoveryPage booking smoke flow', () => {
 
     const { container } = render(<TherapistDiscoveryPage />);
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument());
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument();
+    });
 
     const specialtyInput = container.querySelector<HTMLInputElement>('input[type="text"]');
     const dateInput = container.querySelector<HTMLInputElement>('input[type="date"]');
+
     expect(specialtyInput).not.toBeNull();
     expect(dateInput).not.toBeNull();
 
-    fireEvent.change(specialtyInput as HTMLInputElement, { target: { value: 'sleep' } });
-    fireEvent.change(dateInput as HTMLInputElement, { target: { value: '2026-05-05' } });
+    fireEvent.change(specialtyInput as HTMLInputElement, {
+      target: { value: 'sleep' },
+    });
+    fireEvent.change(dateInput as HTMLInputElement, {
+      target: { value: '2026-05-05' },
+    });
+
     await userEvent.click(screen.getByRole('button', { name: /^search$/i }));
 
     await waitFor(() => {
@@ -147,16 +179,38 @@ describe('TherapistDiscoveryPage booking smoke flow', () => {
 
   it('blocks discovery and booking for non-member roles', () => {
     jest.mocked(useAuth).mockReturnValue({
-  user: { id: 'user_2', email: 'therapist@example.com', isPlatformAdmin: false },
-  orgContext: { orgId: 'org_1', role: 'Therapist', membershipId: 'membership_1' },
-  loading: false,
-  isAuthenticated: true,
-  login: jest.fn(),
-  register: jest.fn(),
-  logout: jest.fn(),
-  refreshAuth: jest.fn(),
-  clearAuth: jest.fn(),
-});
+      user: {
+        id: 'user_2',
+        email: 'therapist@example.com',
+        isPlatformAdmin: false,
+      },
+      activeContext: {
+        orgId: 'provider_org_1',
+        membershipId: 'therapist_membership_1',
+        kind: 'provider_org',
+        category: 'clinic',
+        roles: ['Therapist'],
+      },
+      orgContext: {
+        orgId: 'provider_org_1',
+        membershipId: 'therapist_membership_1',
+        kind: 'provider_org',
+        category: 'clinic',
+        roles: ['Therapist'],
+        role: 'Therapist',
+      },
+      contexts: [],
+      contextsLoading: false,
+      loading: false,
+      isAuthenticated: true,
+      login: jest.fn(),
+      register: jest.fn(),
+      logout: jest.fn(),
+      refreshAuth: jest.fn(),
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
+      clearAuth: jest.fn(),
+    });
 
     render(<TherapistDiscoveryPage />);
 

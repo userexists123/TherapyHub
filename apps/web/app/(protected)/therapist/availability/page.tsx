@@ -299,7 +299,7 @@ export default function TherapistAvailabilityPage() {
 
         <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
           <p className="text-sm text-[#7B6F63]">
-            This page is available only to active therapist contexts.
+            This page is available only to users with the therapist role.
           </p>
         </section>
       </div>

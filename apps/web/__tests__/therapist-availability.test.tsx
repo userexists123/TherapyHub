@@ -50,14 +50,36 @@ const newSlot = {
 
 function mockTherapistAuth() {
   jest.mocked(useAuth).mockReturnValue({
-    user: { id: 'user_1', email: 'therapist@example.com', isPlatformAdmin: false },
-    orgContext: { orgId: 'org_1', role: 'Therapist', membershipId: 'membership_1' },
+    user: {
+      id: 'user_1',
+      email: 'therapist@example.com',
+      isPlatformAdmin: false,
+    },
+    activeContext: {
+      orgId: 'org_1',
+      membershipId: 'membership_1',
+      kind: 'provider_org',
+      category: 'clinic',
+      roles: ['Therapist'],
+    },
+    orgContext: {
+      orgId: 'org_1',
+      membershipId: 'membership_1',
+      kind: 'provider_org',
+      category: 'clinic',
+      roles: ['Therapist'],
+      role: 'Therapist',
+    },
+    contexts: [],
+    contextsLoading: false,
     loading: false,
     isAuthenticated: true,
     login: jest.fn(),
     register: jest.fn(),
     logout: jest.fn(),
     refreshAuth: jest.fn(),
+    refreshContexts: jest.fn(),
+    switchContext: jest.fn(),
     clearAuth: jest.fn(),
   });
 }
@@ -69,7 +91,8 @@ describe('TherapistAvailabilityPage', () => {
   });
 
   it('loads a therapist profile, lists slots, and adds a new availability slot', async () => {
-    jest.mocked(apiFetch)
+    jest
+      .mocked(apiFetch)
       .mockResolvedValueOnce({ ok: true, therapist: { id: 'therapist_1' } })
       .mockResolvedValueOnce({ ok: true, slots: [existingSlot] })
       .mockResolvedValueOnce({ ok: true, slots: [existingSlot] })
@@ -91,6 +114,7 @@ describe('TherapistAvailabilityPage', () => {
       container.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')
     );
     const sessionModeSelect = container.querySelector<HTMLSelectElement>('select');
+
     expect(startInput).toBeDefined();
     expect(endInput).toBeDefined();
     expect(sessionModeSelect).not.toBeNull();
@@ -128,7 +152,8 @@ describe('TherapistAvailabilityPage', () => {
       sessionMode: 'in_person',
     };
 
-    jest.mocked(apiFetch)
+    jest
+      .mocked(apiFetch)
       .mockResolvedValueOnce({ ok: true, therapist: { id: 'therapist_1' } })
       .mockResolvedValueOnce({ ok: true, slots: [existingSlot] })
       .mockResolvedValueOnce({ ok: true, slots: [existingSlot] })
@@ -137,7 +162,9 @@ describe('TherapistAvailabilityPage', () => {
 
     const { container } = render(<TherapistAvailabilityPage />);
 
-    await waitFor(() => expect(screen.getByText('1 slot(s)')).toBeInTheDocument());
+    await waitFor(() => {
+      expect(screen.getByText('1 slot(s)')).toBeInTheDocument();
+    });
 
     await userEvent.click(screen.getByRole('button', { name: /edit/i }));
 
@@ -145,6 +172,7 @@ describe('TherapistAvailabilityPage', () => {
       container.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')
     );
     const sessionModeSelect = container.querySelector<HTMLSelectElement>('select');
+
     expect(startInput).toBeDefined();
     expect(endInput).toBeDefined();
     expect(sessionModeSelect).not.toBeNull();
@@ -183,20 +211,44 @@ describe('TherapistAvailabilityPage', () => {
 
   it('blocks non-therapist users in the UI', () => {
     jest.mocked(useAuth).mockReturnValue({
-      user: { id: 'user_2', email: 'member@example.com', isPlatformAdmin: false },
-      orgContext: { orgId: 'org_1', role: 'Member', membershipId: 'membership_1' },
+      user: {
+        id: 'user_2',
+        email: 'member@example.com',
+        isPlatformAdmin: false,
+      },
+      activeContext: {
+        orgId: 'company_org_1',
+        membershipId: 'member_membership_1',
+        kind: 'consumer_org',
+        category: 'company',
+        roles: ['Member'],
+      },
+      orgContext: {
+        orgId: 'company_org_1',
+        membershipId: 'member_membership_1',
+        kind: 'consumer_org',
+        category: 'company',
+        roles: ['Member'],
+        role: 'Member',
+      },
+      contexts: [],
+      contextsLoading: false,
       loading: false,
       isAuthenticated: true,
       login: jest.fn(),
       register: jest.fn(),
       logout: jest.fn(),
       refreshAuth: jest.fn(),
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
       clearAuth: jest.fn(),
     });
 
     render(<TherapistAvailabilityPage />);
 
-    expect(screen.getByText(/available only to users with the therapist role/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/available only to users with the therapist role/i)
+    ).toBeInTheDocument();
     expect(apiFetch).not.toHaveBeenCalled();
   });
 });
