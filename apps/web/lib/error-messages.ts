@@ -1,58 +1,89 @@
+export const ERROR_MESSAGE_MAP = {
+  INVALID_CREDENTIALS: 'Invalid email or password.',
+  EMAIL_EXISTS: 'An account with this email already exists.',
+  CSRF_INVALID: 'Your session security token is invalid. Please refresh and try again.',
+  SESSION_EXPIRED: 'Your session expired. Please sign in again.',
+  UNAUTHORIZED: 'Please sign in to continue.',
+  FORBIDDEN: 'You do not have access to this page.',
+  ORG_CONTEXT_REQUIRED: 'Your account does not have an active organization context.',
+  CONSUMER_ORG_REQUIRED: 'This action requires a consumer organization context.',
+  PROVIDER_ORG_REQUIRED: 'This action requires a provider organization context.',
+  SERVICE_RECIPIENT_REQUIRED: 'This action is available only to service recipient contexts.',
+
+  EMAIL_VERIFICATION_REQUIRED: 'Please verify your email before continuing.',
+  EMAIL_ALREADY_VERIFIED: 'Your email is already verified.',
+  EMAIL_VERIFICATION_TOKEN_INVALID: 'This verification link is invalid.',
+  EMAIL_VERIFICATION_TOKEN_EXPIRED: 'This verification link has expired. Please request a new one.',
+  EMAIL_VERIFICATION_TOKEN_USED: 'This verification link has already been used.',
+  EMAIL_VERIFICATION_RESEND_LIMITED: 'Please wait before requesting another verification email.',
+  VERIFICATION_CODE_INVALID: 'The verification code is invalid.',
+  VERIFICATION_CODE_EXPIRED: 'The verification code has expired. Please request a new one.',
+
+  PASSWORD_RESET_TOKEN_INVALID: 'This password reset link is invalid.',
+  PASSWORD_RESET_TOKEN_EXPIRED: 'This password reset link has expired. Please request a new one.',
+  PASSWORD_RESET_TOKEN_USED: 'This password reset link has already been used.',
+  PASSWORD_RESET_RATE_LIMITED: 'Please wait before requesting another password reset email.',
+
+  OAUTH_PROVIDER_UNAVAILABLE: 'This sign-in provider is temporarily unavailable.',
+  OAUTH_EMAIL_UNVERIFIED: 'Please verify your email with the provider before continuing.',
+  OAUTH_ACCOUNT_CONFLICT: 'An account already exists with this email. Please sign in with your original method.',
+  OTP_INVALID: 'The one-time code is invalid.',
+  OTP_EXPIRED: 'The one-time code has expired. Please request a new one.',
+  OTP_ATTEMPTS_EXCEEDED: 'Too many incorrect attempts. Please request a new code.',
+  OTP_RATE_LIMITED: 'Please wait before requesting another one-time code.',
+
+  INVITE_INVALID: 'This invite is invalid.',
+  INVITE_EXPIRED: 'This invite has expired.',
+  INVITE_ALREADY_USED: 'This invite has already been used.',
+  INVITE_REVOKED: 'This invite has been revoked.',
+  INVITE_EMAIL_ALREADY_REGISTERED: 'An account with this invite email already exists. Please log in instead.',
+  INVITE_EMAIL_MISMATCH: 'Sign in with the email address this invite was sent to.',
+  INVITE_ROLE_INVALID: 'This invite role is not valid for the current organization context.',
+  INVITE_DISABLED_FOR_CONTEXT: 'Invites are not available for this context.',
+
+  THERAPIST_PROFILE_NOT_FOUND: 'No therapist profile exists yet for this account.',
+  THERAPIST_PROFILE_ALREADY_EXISTS: 'A therapist profile already exists for this account.',
+  THERAPIST_PROFILE_INACTIVE: 'This therapist is not currently accepting bookings.',
+  AVAILABILITY_SLOT_NOT_FOUND: 'That availability slot could not be found.',
+  AVAILABILITY_SLOT_OVERLAP: 'This time range overlaps an existing availability slot.',
+
+  APPOINTMENT_SLOT_NOT_FOUND: 'That appointment slot could not be found.',
+  APPOINTMENT_SLOT_NOT_BOOKABLE: 'This slot is no longer bookable.',
+  APPOINTMENT_SLOT_ALREADY_RESERVED: 'That slot was already reserved. Please choose another one.',
+  APPOINTMENT_NOT_FOUND: 'That appointment could not be found.',
+  APPOINTMENT_STATUS_INVALID: 'This appointment cannot be updated from its current status.',
+  APPOINTMENT_RESCHEDULE_INVALID: 'This appointment cannot be rescheduled from its current state.',
+
+  BENEFIT_ENROLLMENT_REQUIRED: 'You need an active company benefit before you can book this session.',
+  BENEFIT_ENROLLMENT_INACTIVE: 'Your current company benefit is inactive or outside its valid dates.',
+  BENEFIT_ENROLLMENT_EXHAUSTED: 'Your company benefit has no sessions remaining.',
+  BENEFIT_PROGRAM_NOT_FOUND: 'That benefit program could not be found.',
+  BENEFIT_PROGRAM_INACTIVE: 'That benefit program is not active.',
+
+  PAYMENT_REQUIRED: 'Please complete payment to confirm this booking.',
+  PAYMENT_NOT_FOUND: 'That payment could not be found.',
+  PAYMENT_FAILED: 'Payment failed. Please try another payment method.',
+  PAYMENT_CANCELLED: 'Payment was cancelled before the booking was confirmed.',
+  PAYMENT_ALREADY_PROCESSED: 'This payment has already been processed.',
+  PAYMENT_WEBHOOK_INVALID: 'Payment confirmation could not be verified.',
+
+  VALIDATION_ERROR: 'Please check the form and try again.',
+} as const satisfies Record<string, string>;
+
+export type ErrorMessageCode = keyof typeof ERROR_MESSAGE_MAP;
+
+export function isKnownErrorCode(code?: string): code is ErrorMessageCode {
+  return Boolean(code && code in ERROR_MESSAGE_MAP);
+}
+
 export function getErrorMessage(code?: string, fallback = 'Something went wrong.') {
-  switch (code) {
-    case 'INVALID_CREDENTIALS':
-      return 'Invalid email or password.';
-    case 'EMAIL_EXISTS':
-      return 'An account with this email already exists.';
-    case 'CSRF_INVALID':
-      return 'Your session security token is invalid. Please refresh and try again.';
-    case 'SESSION_EXPIRED':
-      return 'Your session expired. Please sign in again.';
-    case 'UNAUTHORIZED':
-      return 'Please sign in to continue.';
-    case 'FORBIDDEN':
-      return 'You do not have access to this page.';
-    case 'ORG_CONTEXT_REQUIRED':
-      return 'Your account does not have an active organization context.';
-    case 'INVITE_INVALID':
-      return 'This invite is invalid.';
-    case 'INVITE_EXPIRED':
-      return 'This invite has expired.';
-    case 'INVITE_ALREADY_USED':
-      return 'This invite has already been used.';
-    case 'INVITE_REVOKED':
-      return 'This invite has been revoked.';
-    case 'INVITE_EMAIL_ALREADY_REGISTERED':
-      return 'An account with this invite email already exists. Please log in instead.';
-    case 'THERAPIST_PROFILE_NOT_FOUND':
-      return 'No therapist profile exists yet for this account.';
-    case 'THERAPIST_PROFILE_ALREADY_EXISTS':
-      return 'A therapist profile already exists for this account.';
-    case 'THERAPIST_PROFILE_INACTIVE':
-      return 'This therapist is not currently accepting bookings.';
-    case 'AVAILABILITY_SLOT_NOT_FOUND':
-      return 'That availability slot could not be found.';
-    case 'AVAILABILITY_SLOT_OVERLAP':
-      return 'This time range overlaps an existing availability slot.';
-    case 'APPOINTMENT_SLOT_NOT_FOUND':
-      return 'That appointment slot could not be found.';
-    case 'APPOINTMENT_SLOT_NOT_BOOKABLE':
-      return 'This slot is no longer bookable.';
-    case 'APPOINTMENT_SLOT_ALREADY_RESERVED':
-      return 'That slot was already reserved. Please choose another one.';
-    case 'APPOINTMENT_NOT_FOUND':
-      return 'That appointment could not be found.';
-    case 'APPOINTMENT_STATUS_INVALID':
-      return 'This appointment cannot be updated from its current status.';
-    case 'BENEFIT_ENROLLMENT_REQUIRED':
-      return 'You need an active company benefit before you can book this session.';
-    case 'BENEFIT_ENROLLMENT_INACTIVE':
-      return 'Your current company benefit is inactive or outside its valid dates.';
-    case 'BENEFIT_ENROLLMENT_EXHAUSTED':
-      return 'Your company benefit has no sessions remaining.';
-    case 'VALIDATION_ERROR':
-      return fallback;
-    default:
-      return fallback;
+  if (!code) {
+    return fallback;
   }
+
+  if (code === 'VALIDATION_ERROR') {
+    return fallback;
+  }
+
+  return isKnownErrorCode(code) ? ERROR_MESSAGE_MAP[code] : fallback;
 }
