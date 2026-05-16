@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
+import { getContextCapabilities } from '@/lib/context-capabilities';
 import { getErrorMessage } from '@/lib/error-messages';
 import {
   formatLocalDateTime,
@@ -47,8 +48,9 @@ function getUniqueSpecialties(therapists: DiscoverableTherapist[]) {
 }
 
 export default function TherapistDiscoveryPage() {
-  const { orgContext } = useAuth();
-  const role = orgContext?.role;
+  const { activeContext, orgContext } = useAuth();
+  const currentContext = activeContext ?? orgContext;
+  const canFindTherapists = getContextCapabilities(currentContext).findTherapists;
 
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -63,12 +65,12 @@ export default function TherapistDiscoveryPage() {
     let mounted = true;
 
     async function loadTherapists() {
-      if (!role) {
+      if (!currentContext) {
         setLoading(false);
         return;
       }
 
-      if (role !== 'Member') {
+      if (!canFindTherapists) {
         setLoading(false);
         return;
       }
@@ -112,7 +114,7 @@ export default function TherapistDiscoveryPage() {
     return () => {
       mounted = false;
     };
-  }, [role]);
+  }, [currentContext, canFindTherapists]);
 
   const specialtyOptions = useMemo(() => getUniqueSpecialties(therapists), [therapists]);
 
@@ -211,7 +213,7 @@ export default function TherapistDiscoveryPage() {
           }))
           .filter(
             (therapist) =>
-              therapist.matchingAvailabilitySlots.length > 0 || role !== 'Member'
+              therapist.matchingAvailabilitySlots.length > 0 || !canFindTherapists
           )
       );
 
@@ -231,13 +233,13 @@ export default function TherapistDiscoveryPage() {
     }
   }
 
-  if (role && role !== 'Member') {
+  if (currentContext && !canFindTherapists) {
     return (
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-semibold text-[#4A4036]">Find a therapist</h1>
           <p className="mt-2 text-sm text-[#7B6F63]">
-            Therapist discovery and booking is available only to members.
+            Therapist discovery and booking is available only to service-recipient contexts.
           </p>
         </div>
       </div>

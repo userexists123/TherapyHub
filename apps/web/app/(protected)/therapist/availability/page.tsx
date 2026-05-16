@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
+import { getContextCapabilities } from '@/lib/context-capabilities';
 import { getErrorMessage } from '@/lib/error-messages';
 import {
   addDaysToLocalDateInput,
@@ -30,8 +31,10 @@ function getSessionModeLabel(value: SessionMode) {
 }
 
 export default function TherapistAvailabilityPage() {
-  const { orgContext } = useAuth();
-  const role = orgContext?.role;
+  const { activeContext, orgContext } = useAuth();
+  const currentContext = activeContext ?? orgContext;
+  const canManageTherapistAvailability =
+    getContextCapabilities(currentContext).manageTherapistAvailability;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -54,7 +57,7 @@ export default function TherapistAvailabilityPage() {
   const isEditing = useMemo(() => !!editingSlotId, [editingSlotId]);
 
   useEffect(() => {
-    if (role !== 'Therapist') {
+    if (!canManageTherapistAvailability) {
       setLoading(false);
       return;
     }
@@ -109,10 +112,10 @@ export default function TherapistAvailabilityPage() {
     return () => {
       cancelled = true;
     };
-  }, [role]);
+  }, [canManageTherapistAvailability]);
 
   useEffect(() => {
-    if (role !== 'Therapist' || !hasProfile) {
+    if (!canManageTherapistAvailability || !hasProfile) {
       return;
     }
 
@@ -151,7 +154,7 @@ export default function TherapistAvailabilityPage() {
     return () => {
       cancelled = true;
     };
-  }, [filterStartDate, filterEndDate, role, hasProfile]);
+  }, [filterStartDate, filterEndDate, canManageTherapistAvailability, hasProfile]);
 
   async function fetchSlots() {
     const params = new URLSearchParams();
@@ -289,14 +292,14 @@ export default function TherapistAvailabilityPage() {
     }
   }
 
-  if (role !== 'Therapist') {
+  if (!canManageTherapistAvailability) {
     return (
       <div className="space-y-6">
         <h1 className="text-2xl font-semibold text-[#4A4036]">Therapist Availability</h1>
 
         <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
           <p className="text-sm text-[#7B6F63]">
-            This page is available only to users with the Therapist role.
+            This page is available only to active therapist contexts.
           </p>
         </section>
       </div>

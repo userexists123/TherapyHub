@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { ApiError, apiFetch } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-messages';
 import { useAuth } from '@/context/AuthContext';
+import { getContextCapabilities } from '@/lib/context-capabilities';
 import {
   FieldError,
   LoadingPanel,
@@ -48,7 +49,9 @@ function formatOrgType(type: OrganizationType) {
 }
 
 export default function OrgSettingsPage() {
-  const { orgContext } = useAuth();
+  const { activeContext, orgContext } = useAuth();
+  const currentContext = activeContext ?? orgContext;
+  const canManageOrgSettings = getContextCapabilities(currentContext).manageOrgSettings;
 
   const [org, setOrg] = useState<Organization | null>(null);
   const [name, setName] = useState('');
@@ -58,13 +61,11 @@ export default function OrgSettingsPage() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState<ToastState>(null);
 
-  const isOrgAdmin = orgContext?.role === 'OrgAdmin';
-
   useEffect(() => {
     let mounted = true;
 
     async function loadOrg() {
-      if (!isOrgAdmin) {
+      if (!canManageOrgSettings) {
         setLoading(false);
         return;
       }
@@ -98,7 +99,7 @@ export default function OrgSettingsPage() {
     return () => {
       mounted = false;
     };
-  }, [isOrgAdmin]);
+  }, [canManageOrgSettings]);
 
   function validateName() {
     const trimmed = name.trim();
@@ -164,13 +165,13 @@ export default function OrgSettingsPage() {
     }
   }
 
-  if (!isOrgAdmin && orgContext?.role) {
+  if (currentContext && !canManageOrgSettings) {
     return (
       <div className="space-y-6">
         <PageHeader
           eyebrow="Access control"
           title="Organization settings"
-          description="Only organization admins can update workspace settings."
+          description="Only organization admins in team-managed contexts can update workspace settings."
         />
         <Notice tone="error">You do not have permission to edit organization settings.</Notice>
       </div>

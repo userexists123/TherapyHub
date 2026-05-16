@@ -5,6 +5,10 @@ import { useAuth } from '../../../context/AuthContext';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-messages';
 import { formatLocalDateTime } from '@/lib/date-time';
+import {
+  getContextCapabilities,
+  getPrimaryDashboardMode,
+} from '@/lib/context-capabilities';
 import type {
   Appointment,
   AppointmentListResponse,
@@ -268,8 +272,10 @@ function AppointmentSection({
 }
 
 export default function DashboardPage() {
-  const { user, orgContext } = useAuth();
-  const role = orgContext?.role;
+  const { user, activeContext, orgContext } = useAuth();
+  const currentContext = activeContext ?? orgContext;
+  const dashboardMode = getPrimaryDashboardMode(currentContext);
+  const capabilities = getContextCapabilities(currentContext);
 
   const [loading, setLoading] = useState(true);
   const [actionId, setActionId] = useState('');
@@ -280,11 +286,12 @@ export default function DashboardPage() {
     useState<CurrentMemberBenefitSummary | null>(null);
   const [hasBenefitProgramView, setHasBenefitProgramView] = useState(false);
 
-  const isMember = role === 'Member';
-  const isTherapist = role === 'Therapist';
+  const isMember = dashboardMode === 'member';
+  const isTherapist = dashboardMode === 'therapist';
+  const hasActiveContext = Boolean(currentContext);
 
   useEffect(() => {
-    if (!role) {
+    if (!hasActiveContext) {
       setLoading(false);
       setAppointments([]);
       setMemberBenefitSummary(null);
@@ -361,7 +368,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [role, isMember, isTherapist]);
+  }, [hasActiveContext, isMember, isTherapist]);
 
   const now = Date.now();
 
@@ -494,7 +501,7 @@ export default function DashboardPage() {
     }
   }
 
-  if (!role) {
+  if (!hasActiveContext) {
     return (
       <div className="space-y-6">
         <div>
@@ -515,7 +522,7 @@ export default function DashboardPage() {
     );
   }
 
-  if (!isMember && !isTherapist) {
+  if (!capabilities.memberDashboard && !capabilities.therapistDashboard) {
     return (
       <div className="space-y-6">
         <div>

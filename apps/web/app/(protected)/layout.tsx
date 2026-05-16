@@ -4,6 +4,14 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import AuthGate from './_components/AuthGate';
 import { useAuth } from '@/context/AuthContext';
+import {
+  canAccessProtectedPath,
+  getContextCapabilities,
+  getContextKindLabel,
+  getContextLabel,
+  getRolesLabel,
+} from '@/lib/context-capabilities';
+import type { ActiveContext } from '@/types/auth';
 
 function navLinkClasses(isActive: boolean) {
   return [
@@ -14,18 +22,89 @@ function navLinkClasses(isActive: boolean) {
   ].join(' ');
 }
 
+function getVisibleNavItems(activeContext: ActiveContext | null) {
+  const capabilities = getContextCapabilities(activeContext);
+
+  return [
+    { href: '/dashboard', label: 'Dashboard', visible: true },
+    {
+      href: '/therapists',
+      label: 'Find Therapists',
+      visible: capabilities.findTherapists,
+    },
+    {
+      href: '/benefits',
+      label: 'Benefits',
+      visible: capabilities.viewBenefits,
+    },
+    {
+      href: '/therapist/profile',
+      label: 'My Profile',
+      visible: capabilities.manageTherapistProfile,
+    },
+    {
+      href: '/therapist/availability',
+      label: 'Availability',
+      visible: capabilities.manageTherapistAvailability,
+    },
+    {
+      href: '/invites',
+      label: 'Invites',
+      visible: capabilities.manageInvites,
+    },
+    {
+      href: '/audit-logs',
+      label: 'Audit Logs',
+      visible: capabilities.viewAuditLogs,
+    },
+    {
+      href: '/org/settings',
+      label: 'Org Settings',
+      visible: capabilities.manageOrgSettings,
+    },
+  ].filter((item) => item.visible);
+}
+
 function ProtectedNav() {
-  const { user, orgContext, logout } = useAuth();
+  const {
+    user,
+    activeContext,
+    contexts,
+    contextsLoading,
+    logout,
+    switchContext,
+  } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
   if (!user) return null;
 
-  const role = orgContext?.role;
+  const visibleNavItems = getVisibleNavItems(activeContext);
+  const contextSummary = activeContext
+    ? `${getContextKindLabel(activeContext.kind)} · ${getRolesLabel(activeContext.roles)}`
+    : 'No active context';
 
   async function handleLogout() {
     await logout();
     router.replace('/login');
+    router.refresh();
+  }
+
+  async function handleContextChange(membershipId: string) {
+    if (!membershipId || membershipId === activeContext?.membershipId) {
+      return;
+    }
+
+    const selectedContext = contexts.find(
+      (context) => context.membershipId === membershipId
+    );
+
+    await switchContext(membershipId);
+
+    if (!selectedContext || !canAccessProtectedPath(pathname, selectedContext)) {
+      router.replace('/dashboard');
+    }
+
     router.refresh();
   }
 
@@ -41,78 +120,49 @@ function ProtectedNav() {
           </Link>
 
           <nav className="flex flex-wrap items-center gap-2 text-sm">
-            <Link
-              href="/dashboard"
-              className={navLinkClasses(pathname === '/dashboard')}
-            >
-              Dashboard
-            </Link>
-
-            {(role === 'Member' || role === 'OrgAdmin') && (
+            {visibleNavItems.map((item) => (
               <Link
-                href="/therapists"
-                className={navLinkClasses(pathname === '/therapists')}
+                key={item.href}
+                href={item.href}
+                className={navLinkClasses(pathname === item.href)}
               >
-                Find Therapists
+                {item.label}
               </Link>
-            )}
-
-            {(role === 'Member' || role === 'OrgAdmin') && (
-              <Link
-                href="/benefits"
-                className={navLinkClasses(pathname === '/benefits')}
-              >
-                Benefits
-              </Link>
-            )}
-
-            {role === 'Therapist' && (
-              <>
-                <Link
-                  href="/therapist/profile"
-                  className={navLinkClasses(pathname === '/therapist/profile')}
-                >
-                  My Profile
-                </Link>
-                <Link
-                  href="/therapist/availability"
-                  className={navLinkClasses(pathname === '/therapist/availability')}
-                >
-                  Availability
-                </Link>
-              </>
-            )}
-
-            {role === 'OrgAdmin' && (
-              <>
-                <Link
-                  href="/invites"
-                  className={navLinkClasses(pathname === '/invites')}
-                >
-                  Invites
-                </Link>
-                <Link
-                  href="/audit-logs"
-                  className={navLinkClasses(pathname === '/audit-logs')}
-                >
-                  Audit Logs
-                </Link>
-                <Link
-                  href="/org/settings"
-                  className={navLinkClasses(pathname === '/org/settings')}
-                >
-                  Org Settings
-                </Link>
-              </>
-            )}
+            ))}
           </nav>
         </div>
 
         <div className="flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between lg:justify-end">
-          <span className="max-w-full truncate text-[#7B6F63] sm:max-w-[22rem]">
-            {user.email}
-            {role ? ` · ${role}` : ' · No org yet'}
-          </span>
+          <div className="flex flex-col gap-1 sm:items-end">
+            <span className="max-w-full truncate text-[#7B6F63] sm:max-w-[22rem]">
+              {user.email}
+            </span>
+            <span className="max-w-full truncate text-xs text-[#9A8C7D] sm:max-w-[22rem]">
+              {contextSummary}
+            </span>
+          </div>
+
+          {contexts.length > 1 ? (
+            <label className="sr-only" htmlFor="active-context-switcher">
+              Active context
+            </label>
+          ) : null}
+
+          {contexts.length > 1 ? (
+            <select
+              id="active-context-switcher"
+              value={activeContext?.membershipId ?? ''}
+              onChange={(event) => void handleContextChange(event.target.value)}
+              disabled={contextsLoading}
+              className="max-w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] disabled:cursor-not-allowed disabled:opacity-70 sm:max-w-[18rem]"
+            >
+              {contexts.map((context) => (
+                <option key={context.membershipId} value={context.membershipId}>
+                  {getContextLabel(context)}
+                </option>
+              ))}
+            </select>
+          ) : null}
 
           <button
             type="button"

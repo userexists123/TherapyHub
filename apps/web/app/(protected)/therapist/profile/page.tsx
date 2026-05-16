@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { apiFetch, ApiError } from '@/lib/api';
+import { getContextCapabilities } from '@/lib/context-capabilities';
 import { getErrorMessage } from '@/lib/error-messages';
 import type {
   SessionMode,
@@ -33,7 +34,10 @@ function parseCommaSeparatedList(value: string) {
 }
 
 export default function TherapistProfilePage() {
-  const { orgContext } = useAuth();
+  const { activeContext, orgContext } = useAuth();
+  const currentContext = activeContext ?? orgContext;
+  const canManageTherapistProfile =
+    getContextCapabilities(currentContext).manageTherapistProfile;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -47,8 +51,6 @@ export default function TherapistProfilePage() {
   const [languages, setLanguages] = useState('');
   const [sessionMode, setSessionMode] = useState<SessionMode>('hybrid');
 
-  const role = orgContext?.role;
-
   function hydrateForm(profile: TherapistProfile) {
     setFullName(profile.fullName ?? '');
     setBio(profile.bio ?? '');
@@ -61,7 +63,7 @@ export default function TherapistProfilePage() {
     let mounted = true;
 
     async function loadProfile() {
-      if (role !== 'Therapist') {
+      if (!canManageTherapistProfile) {
         setLoading(false);
         return;
       }
@@ -109,7 +111,7 @@ export default function TherapistProfilePage() {
     return () => {
       mounted = false;
     };
-  }, [role]);
+  }, [canManageTherapistProfile]);
 
   const submitLabel = useMemo(() => {
     if (saving) return hasProfile ? 'Saving...' : 'Creating...';
@@ -166,14 +168,14 @@ export default function TherapistProfilePage() {
     }
   }
 
-  if (role !== 'Therapist') {
+  if (!canManageTherapistProfile) {
     return (
       <div className="space-y-6">
         <h1 className="text-2xl font-semibold text-[#4A4036]">Therapist Profile</h1>
 
         <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
           <p className="text-sm text-[#7B6F63]">
-            This page is available only to users with the Therapist role.
+            This page is available only to active therapist contexts.
           </p>
         </section>
       </div>
