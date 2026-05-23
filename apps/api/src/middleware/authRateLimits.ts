@@ -7,7 +7,9 @@ const ipKey = (req: Request) => req.ip ?? 'unknown';
 // Email-based key (normalize!)
 const emailKey = (req: Request): string => {
   const email =
-    typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : 'unknown';
+    typeof req.body?.email === 'string'
+      ? req.body.email.trim().toLowerCase()
+      : 'unknown';
 
   return email;
 };
@@ -18,8 +20,8 @@ const emailKey = (req: Request): string => {
  */
 export const authFloodLimiter = rateLimit({
   prefix: 'auth_flood_ip',
-  windowSec: 60, // 1 minute
-  max: 120, // 120 requests/min per IP
+  windowSec: 60,
+  max: 120,
   key: ipKey,
   message: 'Too many auth requests. Slow down.',
 });
@@ -29,8 +31,8 @@ export const authFloodLimiter = rateLimit({
  */
 export const loginIpLimiter = rateLimit({
   prefix: 'login_ip',
-  windowSec: 15 * 60, // 15 minutes
-  max: 20, // 20 attempts / 15 min / IP
+  windowSec: 15 * 60,
+  max: 20,
   key: ipKey,
   message: 'Too many login attempts from this IP. Try again later.',
 });
@@ -40,8 +42,8 @@ export const loginIpLimiter = rateLimit({
  */
 export const loginEmailLimiter = rateLimit({
   prefix: 'login_email',
-  windowSec: 15 * 60, // 15 minutes
-  max: 10, // 10 attempts / 15 min / email
+  windowSec: 15 * 60,
+  max: 10,
   key: emailKey,
   message: 'Too many login attempts for this account. Try again later.',
 });
@@ -51,10 +53,34 @@ export const loginEmailLimiter = rateLimit({
  */
 export const registerIpLimiter = rateLimit({
   prefix: 'register_ip',
-  windowSec: 60 * 60, // 1 hour
-  max: 5, // 5 registrations / hour / IP
+  windowSec: 60 * 60,
+  max: 5,
   key: ipKey,
   message: 'Too many registrations from this IP. Try again later.',
+});
+
+/**
+ * Email verification token submission.
+ * May 20 will attach this to /auth/verify-email.
+ */
+export const verifyEmailIpLimiter = rateLimit({
+  prefix: 'verify_email_ip',
+  windowSec: 15 * 60,
+  max: 30,
+  key: ipKey,
+  message: 'Too many verification attempts. Try again later.',
+});
+
+/**
+ * Verification resend endpoint-level protection.
+ * The emailVerification.service also enforces per-token cooldown/window limits.
+ */
+export const resendVerificationIpLimiter = rateLimit({
+  prefix: 'resend_verification_ip',
+  windowSec: 60 * 60,
+  max: 10,
+  key: ipKey,
+  message: 'Too many verification resend requests. Try again later.',
 });
 
 /**
@@ -62,8 +88,8 @@ export const registerIpLimiter = rateLimit({
  */
 export const logoutIpLimiter = rateLimit({
   prefix: 'logout_ip',
-  windowSec: 5 * 60, // 5 minutes
-  max: 30, // 30 / 5 min / IP
+  windowSec: 5 * 60,
+  max: 30,
   key: ipKey,
   message: 'Too many logout requests. Try again later.',
 });

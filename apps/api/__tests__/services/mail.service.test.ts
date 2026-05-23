@@ -127,6 +127,13 @@ describe('TransactionalMailService', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).not.toContain('<script>alert(1)</script>');
   });
+
+  it('reuses the initialized singleton mail service', async () => {
+    const service = createMailService(env);
+    const { getMailService } = await import('../../src/services/mail');
+
+    expect(getMailService()).toBe(service);
+  });
 });
 
 describe('AwsSesMailAdapter', () => {
