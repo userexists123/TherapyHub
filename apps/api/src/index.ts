@@ -20,20 +20,19 @@ import { connectRedis, redisClient } from './lib/redis';
 import { authFloodLimiter } from './middleware/authRateLimits';
 import { sessionExpiry } from './middleware/sessionExpiry';
 import { requestTiming } from './middleware/requestTiming';
+import { validateEnv } from './config/env';
+import { createMailService } from './services/mail';
+
+const env = validateEnv();
+createMailService(env);
 
 const app = express();
-
-const port = Number(process.env.PORT);
-if (!port) {
-  console.error('PORT is not defined');
-  process.exit(1);
-}
 
 app.set('trust proxy', 1);
 
 app.use(
   cors({
-    origin: process.env.WEB_ORIGIN,
+    origin: env.WEB_ORIGIN,
     credentials: true,
   })
 );
@@ -57,7 +56,7 @@ async function start() {
       session({
         store,
         name: 'sid',
-        secret: process.env.SESSION_SECRET!,
+        secret: env.SESSION_SECRET,
         resave: false,
         saveUninitialized: false,
         proxy: true,
@@ -95,8 +94,8 @@ async function start() {
     app.use('/audit-logs', auditLogRouter);
     app.use('/internal', observabilityRouter);
 
-    app.listen(port, '0.0.0.0', () => {
-      console.log(`API server listening on port ${port}`);
+    app.listen(env.PORT, '0.0.0.0', () => {
+      console.log(`API server listening on port ${env.PORT}`);
     });
   } catch (err) {
     console.error('Fatal startup error:', err);
