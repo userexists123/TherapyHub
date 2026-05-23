@@ -15,21 +15,66 @@ async function findUserByEmailMock(email: string): Promise<User | null> {
   return mockUsers.find((u) => u.email === email) ?? null;
 }
 
+async function findUserByIdMock(id: string): Promise<User | null> {
+  return mockUsers.find((u) => u.id === id) ?? null;
+}
+
 async function createUserMock(user: User): Promise<User> {
   mockUsers.push(user);
   return user;
 }
 
+async function markUserEmailVerifiedMock(
+  userId: string,
+  verifiedAt: Date
+): Promise<void> {
+  const user = mockUsers.find((u) => u.id === userId);
+
+  if (!user) {
+    return;
+  }
+
+  user.emailVerifiedAt = verifiedAt;
+  user.updatedAt = verifiedAt;
+}
+
 // -------- DB IMPLEMENTATION --------
-async function findUserByEmailDb(email: string, trx?: Knex.Transaction): Promise<User | null> {
+async function findUserByEmailDb(
+  email: string,
+  trx?: Knex.Transaction
+): Promise<User | null> {
   const db = getExecutor(trx);
   return (await db<User>('User').where({ email }).first()) ?? null;
+}
+
+async function findUserByIdDb(
+  id: string,
+  trx?: Knex.Transaction
+): Promise<User | null> {
+  const db = getExecutor(trx);
+  return (await db<User>('User').where({ id }).first()) ?? null;
 }
 
 async function createUserDb(user: User, trx?: Knex.Transaction): Promise<User> {
   const db = getExecutor(trx);
   await db<User>('User').insert(user);
   return user;
+}
+
+async function markUserEmailVerifiedDb(
+  userId: string,
+  verifiedAt: Date,
+  trx?: Knex.Transaction
+): Promise<void> {
+  const db = getExecutor(trx);
+
+  await db<User>('User')
+    .where({ id: userId })
+    .whereNull('emailVerifiedAt')
+    .update({
+      emailVerifiedAt: verifiedAt,
+      updatedAt: verifiedAt,
+    });
 }
 
 // -------- PUBLIC MODEL API --------
@@ -40,9 +85,26 @@ export async function findUserByEmail(
   return useMock ? findUserByEmailMock(email) : findUserByEmailDb(email, trx);
 }
 
+export async function findUserById(
+  id: string,
+  trx?: Knex.Transaction
+): Promise<User | null> {
+  return useMock ? findUserByIdMock(id) : findUserByIdDb(id, trx);
+}
+
 export async function createUser(
   user: User,
   trx?: Knex.Transaction
 ): Promise<User> {
   return useMock ? createUserMock(user) : createUserDb(user, trx);
+}
+
+export async function markUserEmailVerified(
+  userId: string,
+  verifiedAt: Date,
+  trx?: Knex.Transaction
+): Promise<void> {
+  return useMock
+    ? markUserEmailVerifiedMock(userId, verifiedAt)
+    : markUserEmailVerifiedDb(userId, verifiedAt, trx);
 }

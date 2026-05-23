@@ -146,10 +146,13 @@ export function createMailAdapter(env: ValidatedEnv): MailAdapter {
 }
 
 export function createMailService(env: ValidatedEnv): TransactionalMailService {
-  return new TransactionalMailService(createMailAdapter(env), {
+  const service = new TransactionalMailService(createMailAdapter(env), {
     email: env.MAIL_FROM_EMAIL,
     name: env.MAIL_FROM_NAME,
   });
+
+  mailService = service;
+  return service;
 }
 
 export function getMailService(): TransactionalMailService {

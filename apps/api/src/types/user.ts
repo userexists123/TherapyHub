@@ -4,6 +4,7 @@ export interface User {
   passwordHash: string;
   fullName: string | null;
   isPlatformAdmin: boolean;
+  emailVerifiedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
