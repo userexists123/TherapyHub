@@ -438,8 +438,8 @@ export async function switchContext(req: Request, res: Response) {
       return forbidden(
         res,
         [],
-        'You do not have access to this context.',
-        'CONTEXT_NOT_FOUND'
+        'You do not have access to that context.',
+        'CONTEXT_ACCESS_DENIED'
       );
     }
 

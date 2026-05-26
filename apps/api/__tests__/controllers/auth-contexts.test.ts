@@ -11,6 +11,7 @@ import {
   resolveActiveContextForUser,
   resolveCurrentOrDefaultActiveContextForUser,
 } from '../../src/models/membership.model';
+import { findUserById } from '../../src/models/user.model';
 
 jest.mock('../../src/models/membership.model', () => ({
   listContextsForUser: jest.fn(),
@@ -18,16 +19,22 @@ jest.mock('../../src/models/membership.model', () => ({
   resolveCurrentOrDefaultActiveContextForUser: jest.fn(),
 }));
 
+jest.mock('../../src/models/user.model', () => ({
+  findUserById: jest.fn(),
+}));
+
 const mockedListContextsForUser = jest.mocked(listContextsForUser);
 const mockedResolveActiveContextForUser = jest.mocked(resolveActiveContextForUser);
 const mockedResolveCurrentOrDefaultActiveContextForUser = jest.mocked(
   resolveCurrentOrDefaultActiveContextForUser
 );
+const mockedFindUserById = jest.mocked(findUserById);
 
 const sessionUser = {
   id: 'user_1',
   email: 'user@example.com',
   isPlatformAdmin: false,
+  emailVerifiedAt: null,
 };
 
 const consumerContext = {
@@ -74,6 +81,17 @@ function buildApp(options: {
 describe('auth context endpoints', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+
+    mockedFindUserById.mockResolvedValue({
+      id: 'user_1',
+      email: 'user@example.com',
+      passwordHash: 'hashed-password',
+      fullName: 'Test User',
+      isPlatformAdmin: false,
+      emailVerifiedAt: null,
+      createdAt: new Date('2026-05-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-05-01T00:00:00.000Z'),
+    });
   });
 
   it('returns all user contexts and marks the active context', async () => {
@@ -231,10 +249,17 @@ describe('auth context endpoints', () => {
     ).get('/auth/me');
 
     expect(res.status).toBe(200);
+    expect(mockedFindUserById).toHaveBeenCalledWith('user_1');
     expect(mockedResolveCurrentOrDefaultActiveContextForUser).toHaveBeenCalledWith(
       'user_1',
       providerContext
     );
+    expect(res.body.user).toEqual({
+      id: 'user_1',
+      email: 'user@example.com',
+      isPlatformAdmin: false,
+      emailVerifiedAt: null,
+    });
     expect(res.body.activeContext).toEqual({
       orgId: 'provider_org_1',
       membershipId: 'membership_provider_1',
@@ -242,5 +267,14 @@ describe('auth context endpoints', () => {
       category: 'clinic',
       roles: ['OrgAdmin'],
     });
+  });
+
+  it('returns 401 from /auth/me when the session user no longer exists', async () => {
+    mockedFindUserById.mockResolvedValueOnce(null);
+
+    const res = await request(buildApp()).get('/auth/me');
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHORIZED');
   });
 });
