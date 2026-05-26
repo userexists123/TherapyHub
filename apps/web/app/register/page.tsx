@@ -68,14 +68,16 @@ export default function RegisterPage() {
           : undefined;
 
     try {
-      await register({
+      const response = await register({
         fullName,
         email,
         password,
         orgSetup,
       });
 
-      router.replace('/dashboard');
+      const sent = response.verification?.emailSent ? '1' : '0';
+
+      router.replace(`/verify-email?sent=${sent}`);
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {
@@ -178,16 +180,16 @@ export default function RegisterPage() {
           ) : null}
 
           {accountMode === 'clinic' ? (
-            <label className="flex items-start gap-3 rounded-xl border border-[#E5DDD2] bg-white px-3 py-3 text-sm text-[#6B5F53]">
+            <label className="flex items-start gap-3 rounded-xl border border-[#E5DDD2] bg-white px-4 py-3 text-sm text-[#6B5F53]">
               <input
                 type="checkbox"
                 checked={providerFounderIsTherapist}
                 onChange={(e) => setProviderFounderIsTherapist(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-[#D6C3AE] text-[#8B6B55] focus:ring-[#D6C3AE]"
+                className="mt-1"
               />
               <span>
-                I will also provide services in this workspace. This gives the
-                founder both OrgAdmin and Therapist access.
+                I will also provide therapy services in this clinic. This gives your
+                founder account both OrgAdmin and Therapist access.
               </span>
             </label>
           ) : null}

@@ -49,8 +49,8 @@ type AuthContextType = {
   contextsLoading: boolean;
   loading: boolean;
   isAuthenticated: boolean;
-  login: (input: LoginInput) => Promise<void>;
-  register: (input: RegisterInput) => Promise<void>;
+  login: (input: LoginInput) => Promise<AuthResponse>;
+  register: (input: RegisterInput) => Promise<AuthResponse>;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
   refreshContexts: () => Promise<void>;
@@ -144,26 +144,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async ({ email, password }: LoginInput) => {
-      await apiFetch('/auth/login', {
+      const data = await apiFetch<AuthResponse>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
 
       resetCsrfToken();
       await refreshAuth();
+
+      return data;
     },
     [refreshAuth]
   );
 
   const register = useCallback(
     async ({ email, password, fullName, orgSetup }: RegisterInput) => {
-      await apiFetch('/auth/register', {
+      const data = await apiFetch<AuthResponse>('/auth/register', {
         method: 'POST',
         body: JSON.stringify({ email, password, fullName, orgSetup }),
       });
 
       resetCsrfToken();
       await refreshAuth();
+
+      return data;
     },
     [refreshAuth]
   );

@@ -7,6 +7,13 @@ import {
   resolveCurrentOrDefaultActiveContextForUser,
 } from '../models/membership.model';
 import { isOrganizationType, type OrganizationType } from '../models/organization.model';
+import { findUserById } from '../models/user.model';
+import {
+  consumeEmailVerificationToken,
+  EmailVerificationError,
+  resendEmailVerificationToken,
+} from '../services/emailVerification.service';
+import { getMailService } from '../services/mail';
 import {
   badRequest,
   conflict,
@@ -14,7 +21,12 @@ import {
   internalServerError,
   unauthorized,
 } from '../utils/authResponses';
-import { getSessionResponse, setAuthenticatedSession } from '../utils/sessionAuth';
+import {
+  getSessionResponse,
+  setActiveContext,
+  setAuthenticatedSession,
+  setSessionEmailVerified,
+} from '../utils/sessionAuth';
 
 type RegisterOrgSetupInput =
   | {
@@ -69,6 +81,52 @@ function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | u
   };
 }
 
+function buildVerificationUrl(rawToken: string): string {
+  const baseUrl = process.env.APP_BASE_URL ?? process.env.WEB_ORIGIN;
+
+  if (!baseUrl) {
+    throw new Error('APP_BASE_URL is required to build verification links.');
+  }
+
+  const url = new URL('/verify-email', baseUrl);
+  url.searchParams.set('token', rawToken);
+
+  return url.toString();
+}
+
+function sendEmailVerificationError(res: Response, err: EmailVerificationError) {
+  const details =
+    typeof err.retryAfterSeconds === 'number'
+      ? { retryAfterSeconds: err.retryAfterSeconds }
+      : undefined;
+
+  if (err.code === 'EMAIL_VERIFICATION_RESEND_TOO_SOON') {
+    return badRequest(res, err.message, err.code, details);
+  }
+
+  if (err.code === 'EMAIL_VERIFICATION_RESEND_RATE_LIMITED') {
+    return res.status(429).json({
+      ok: false,
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(details ? { details } : {}),
+      },
+    });
+  }
+
+  if (
+    err.code === 'EMAIL_VERIFICATION_TOKEN_INVALID' ||
+    err.code === 'EMAIL_VERIFICATION_TOKEN_EXPIRED' ||
+    err.code === 'EMAIL_VERIFICATION_TOKEN_USED' ||
+    err.code === 'EMAIL_VERIFICATION_TOKEN_NOT_FOUND'
+  ) {
+    return badRequest(res, err.message, err.code, details);
+  }
+
+  return internalServerError(res);
+}
+
 export async function register(req: Request, res: Response) {
   const { email, password, fullName } = req.body ?? {};
 
@@ -117,6 +175,7 @@ export async function register(req: Request, res: Response) {
       return res.status(201).json({
         ok: true,
         ...getSessionResponse(req),
+        verification: user.verification,
       });
     });
   } catch (err) {
@@ -203,12 +262,119 @@ export function getcsrf(req: Request, res: Response) {
   });
 }
 
+export async function verifyEmail(req: Request, res: Response) {
+  const rawToken = req.body?.token;
+
+  if (typeof rawToken !== 'string' || !rawToken.trim()) {
+    return badRequest(
+      res,
+      'Verification token is required.',
+      'EMAIL_VERIFICATION_TOKEN_INVALID'
+    );
+  }
+
+  try {
+    const result = await consumeEmailVerificationToken({
+      rawToken: rawToken.trim(),
+    });
+
+    if (req.session.user?.id === result.userId) {
+      setSessionEmailVerified(req, result.verifiedAt);
+    }
+
+    return res.json({
+      ok: true,
+      userId: result.userId,
+      email: result.email,
+      verifiedAt: result.verifiedAt.toISOString(),
+    });
+  } catch (err) {
+    console.error('VERIFY EMAIL ERROR:', err);
+
+    if (err instanceof EmailVerificationError) {
+      return sendEmailVerificationError(res, err);
+    }
+
+    return internalServerError(res);
+  }
+}
+
+export async function resendVerification(req: Request, res: Response) {
+  if (!req.session.user?.id) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
+
+  try {
+    const user = await findUserById(req.session.user.id);
+
+    if (!user) {
+      return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+    }
+
+    if (user.emailVerifiedAt) {
+      return conflict(
+        res,
+        'Your email is already verified.',
+        'EMAIL_ALREADY_VERIFIED'
+      );
+    }
+
+    const issued = await resendEmailVerificationToken({
+      userId: user.id,
+    });
+
+    await getMailService().sendVerificationEmail({
+      to: { email: user.email },
+      url: buildVerificationUrl(issued.rawToken),
+      expiresInMinutes: 24 * 60,
+      metadata: {
+        userId: user.id,
+        email: user.email,
+        tokenId: issued.record.id,
+        resend: true,
+      },
+    });
+
+    return res.json({
+      ok: true,
+      emailSent: true,
+      nextResendAllowedAt: issued.nextResendAllowedAt.toISOString(),
+    });
+  } catch (err) {
+    console.error('RESEND VERIFICATION ERROR:', err);
+
+    if (err instanceof EmailVerificationError) {
+      return sendEmailVerificationError(res, err);
+    }
+
+    if (err instanceof Error && err.message.startsWith('MAIL_PROVIDER_SEND_FAILED')) {
+      return internalServerError(
+        res,
+        'We could not send the verification email. Please try again later.',
+        'EMAIL_VERIFICATION_SEND_FAILED'
+      );
+    }
+
+    return internalServerError(res);
+  }
+}
+
 export async function me(req: Request, res: Response) {
   if (!req.session.user?.id) {
     return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
   }
 
   try {
+    const user = await findUserById(req.session.user.id);
+
+    if (!user) {
+      return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+    }
+
+    req.session.user.emailVerifiedAt = user.emailVerifiedAt
+      ? new Date(user.emailVerifiedAt).toISOString()
+      : null;
+
     req.session.activeContext = await resolveCurrentOrDefaultActiveContextForUser(
       req.session.user.id,
       req.session.activeContext ?? null
@@ -272,13 +438,12 @@ export async function switchContext(req: Request, res: Response) {
       return forbidden(
         res,
         [],
-        'You do not have access to that context.',
-        'CONTEXT_ACCESS_DENIED'
+        'You do not have access to this context.',
+        'CONTEXT_NOT_FOUND'
       );
     }
 
-    req.session.activeContext = activeContext;
-    req.session.lastSeenAt = Date.now();
+    setActiveContext(req, activeContext);
 
     return res.json({
       ok: true,
