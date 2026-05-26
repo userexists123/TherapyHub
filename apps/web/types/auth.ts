@@ -22,6 +22,7 @@ export type User = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
+  emailVerifiedAt?: string | null;
 };
 
 export type ActiveContext = {
@@ -55,6 +56,24 @@ export type AuthResponse = {
   user: User | null;
   activeContext?: ActiveContext | null;
   orgContext?: OrgContext | null;
+  verification?: {
+    required: boolean;
+    emailSent: boolean;
+    nextResendAllowedAt: string | null;
+  };
+};
+
+export type ResendVerificationResponse = {
+  ok: boolean;
+  emailSent: boolean;
+  nextResendAllowedAt: string;
+};
+
+export type VerifyEmailResponse = {
+  ok: boolean;
+  userId: string;
+  email: string;
+  verifiedAt: string;
 };
 
 export type ApiErrorPayload = {

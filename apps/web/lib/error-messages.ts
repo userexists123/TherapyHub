@@ -12,9 +12,13 @@ export const ERROR_MESSAGE_MAP = {
 
   EMAIL_VERIFICATION_REQUIRED: 'Please verify your email before continuing.',
   EMAIL_ALREADY_VERIFIED: 'Your email is already verified.',
+  EMAIL_VERIFICATION_SEND_FAILED: 'We could not send the verification email. Please try again later.',
   EMAIL_VERIFICATION_TOKEN_INVALID: 'This verification link is invalid.',
   EMAIL_VERIFICATION_TOKEN_EXPIRED: 'This verification link has expired. Please request a new one.',
   EMAIL_VERIFICATION_TOKEN_USED: 'This verification link has already been used.',
+  EMAIL_VERIFICATION_TOKEN_NOT_FOUND: 'No active verification link exists. Please request a new one.',
+  EMAIL_VERIFICATION_RESEND_TOO_SOON: 'Please wait before requesting another verification email.',
+  EMAIL_VERIFICATION_RESEND_RATE_LIMITED: 'Too many verification email requests. Please try again later.',
   EMAIL_VERIFICATION_RESEND_LIMITED: 'Please wait before requesting another verification email.',
   VERIFICATION_CODE_INVALID: 'The verification code is invalid.',
   VERIFICATION_CODE_EXPIRED: 'The verification code has expired. Please request a new one.',

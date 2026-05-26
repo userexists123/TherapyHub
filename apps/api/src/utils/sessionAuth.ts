@@ -23,8 +23,19 @@ type SessionUserInput = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
+  emailVerifiedAt?: string | Date | null;
   activeContext?: SessionActiveContextInput | null;
 };
+
+function toIsoOrNull(value: string | Date | null | undefined): string | null {
+  if (!value) return null;
+
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+
+  return new Date(value).toISOString();
+}
 
 function normalizeActiveContext(
   activeContext: SessionActiveContextInput | null | undefined
@@ -61,6 +72,7 @@ export function setAuthenticatedSession(req: Request, user: SessionUserInput) {
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
+    emailVerifiedAt: toIsoOrNull(user.emailVerifiedAt),
   };
 
   req.session.activeContext = normalizeActiveContext(user.activeContext ?? null);
@@ -71,6 +83,18 @@ export function setAuthenticatedSession(req: Request, user: SessionUserInput) {
   req.session.lastSeenAt = now;
   req.session.csrfToken = generateCsrfToken();
   req.session.csrfIssuedAt = now;
+}
+
+export function setSessionEmailVerified(
+  req: Request,
+  verifiedAt: string | Date
+): void {
+  if (!req.session.user) {
+    return;
+  }
+
+  req.session.user.emailVerifiedAt = toIsoOrNull(verifiedAt);
+  req.session.lastSeenAt = Date.now();
 }
 
 export function setActiveContext(
@@ -101,6 +125,7 @@ export function getSessionResponse(req: Request) {
           id: sessionUser.id,
           email: sessionUser.email,
           isPlatformAdmin: sessionUser.isPlatformAdmin,
+          emailVerifiedAt: sessionUser.emailVerifiedAt ?? null,
         }
       : null,
     activeContext,

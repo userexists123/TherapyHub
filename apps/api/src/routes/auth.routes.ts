@@ -7,6 +7,8 @@ import {
   getcsrf,
   getContexts,
   switchContext,
+  verifyEmail,
+  resendVerification,
 } from '../controllers/auth.controller';
 import { requireAuth } from '../middleware/requireAuth';
 import {
@@ -14,6 +16,8 @@ import {
   loginEmailLimiter,
   registerIpLimiter,
   logoutIpLimiter,
+  verifyEmailIpLimiter,
+  resendVerificationIpLimiter,
 } from '../middleware/authRateLimits';
 
 export const authRouter = Router();
@@ -21,6 +25,14 @@ export const authRouter = Router();
 authRouter.post('/register', registerIpLimiter, register);
 authRouter.post('/login', loginIpLimiter, loginEmailLimiter, login);
 authRouter.post('/logout', logoutIpLimiter, logout);
+
+authRouter.post('/verify-email', verifyEmailIpLimiter, verifyEmail);
+authRouter.post(
+  '/resend-verification',
+  requireAuth,
+  resendVerificationIpLimiter,
+  resendVerification
+);
 
 authRouter.get('/contexts', requireAuth, getContexts);
 authRouter.post('/switch-context', requireAuth, switchContext);

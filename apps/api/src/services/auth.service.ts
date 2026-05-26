@@ -13,12 +13,25 @@ import {
   bootstrapSoloProviderForUser,
 } from './onboarding.service';
 import type { OrganizationType } from '../models/organization.model';
+import { issueEmailVerificationToken } from './emailVerification.service';
+import { getMailService } from './mail';
 
 export type AuthenticatedUser = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
+  emailVerifiedAt: string | null;
   activeContext: SessionActiveContext | null;
+};
+
+export type VerificationEmailDelivery = {
+  required: boolean;
+  emailSent: boolean;
+  nextResendAllowedAt: string | null;
+};
+
+export type RegisteredUserResult = AuthenticatedUser & {
+  verification: VerificationEmailDelivery;
 };
 
 export type RegisterOrganizationInput =
@@ -32,12 +45,72 @@ export type RegisterOrganizationInput =
       providerFounderIsTherapist?: boolean;
     };
 
+function toIsoOrNull(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+
+  return new Date(value).toISOString();
+}
+
+function buildVerificationUrl(rawToken: string): string {
+  const baseUrl = process.env.APP_BASE_URL ?? process.env.WEB_ORIGIN;
+
+  if (!baseUrl) {
+    throw new Error('APP_BASE_URL is required to build verification links.');
+  }
+
+  const url = new URL('/verify-email', baseUrl);
+  url.searchParams.set('token', rawToken);
+
+  return url.toString();
+}
+
+async function issueAndSendVerificationEmail(input: {
+  userId: string;
+  email: string;
+}): Promise<VerificationEmailDelivery> {
+  const issued = await issueEmailVerificationToken({
+    userId: input.userId,
+    email: input.email,
+  });
+
+  try {
+    await getMailService().sendVerificationEmail({
+      to: { email: input.email },
+      url: buildVerificationUrl(issued.rawToken),
+      expiresInMinutes: 24 * 60,
+      metadata: {
+        userId: input.userId,
+        email: input.email,
+        tokenId: issued.record.id,
+      },
+    });
+
+    return {
+      required: true,
+      emailSent: true,
+      nextResendAllowedAt: issued.nextResendAllowedAt.toISOString(),
+    };
+  } catch (err) {
+    console.error('EMAIL_VERIFICATION_SEND_FAILED:', err);
+
+    return {
+      required: true,
+      emailSent: false,
+      nextResendAllowedAt: issued.nextResendAllowedAt.toISOString(),
+    };
+  }
+}
+
 export async function registerUser(
   email: string,
   password: string,
   fullName?: string,
   organization?: RegisterOrganizationInput
-): Promise<AuthenticatedUser> {
+): Promise<RegisteredUserResult> {
   const normalizedEmail = email.trim().toLowerCase();
 
   const existing = await findUserByEmail(normalizedEmail);
@@ -54,6 +127,7 @@ export async function registerUser(
     passwordHash,
     fullName: fullName?.trim() || null,
     isPlatformAdmin: false,
+    emailVerifiedAt: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -103,11 +177,18 @@ export async function registerUser(
     };
   });
 
+  const verification = await issueAndSendVerificationEmail({
+    userId: user.id,
+    email: user.email,
+  });
+
   return {
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
+    emailVerifiedAt: null,
     activeContext,
+    verification,
   };
 }
 
@@ -133,6 +214,7 @@ export async function loginUser(
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
+    emailVerifiedAt: toIsoOrNull(user.emailVerifiedAt),
     activeContext,
   };
 }

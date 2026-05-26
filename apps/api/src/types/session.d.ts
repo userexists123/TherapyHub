@@ -11,6 +11,7 @@ declare module 'express-session' {
       id: string;
       email: string;
       isPlatformAdmin: boolean;
+      emailVerifiedAt?: string | null;
     };
 
     activeContext?: {
