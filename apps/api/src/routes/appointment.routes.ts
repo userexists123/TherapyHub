@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
+import { requireEmailVerified } from '../middleware/requireEmailVerified';
 import {
   requireProviderTherapist,
   requireServiceRecipient,
@@ -62,6 +63,7 @@ appointmentRouter.post(
   requireAuth,
   requireOrg,
   requireProviderTherapist,
+  requireEmailVerified,
   confirmCurrentTherapistAppointmentHandler
 );
 
@@ -70,6 +72,7 @@ appointmentRouter.post(
   requireAuth,
   requireOrg,
   requireProviderTherapist,
+  requireEmailVerified,
   declineCurrentTherapistAppointmentHandler
 );
 

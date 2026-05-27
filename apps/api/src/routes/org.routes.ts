@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
+import { requireEmailVerified } from '../middleware/requireEmailVerified';
 import { requireManagedOrganizationAdmin } from '../middleware/contextGuards';
 import { getCurrentOrg, updateOrgSettings } from '../controllers/org.controller';
 
@@ -13,5 +14,6 @@ orgRouter.patch(
   requireAuth,
   requireOrg,
   requireManagedOrganizationAdmin,
+  requireEmailVerified,
   updateOrgSettings
 );

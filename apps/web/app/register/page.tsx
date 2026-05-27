@@ -1,13 +1,67 @@
 'use client';
 
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { ApiError } from '@/lib/api';
+import { apiFetch, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-messages';
+import type { CheckEmailResponse } from '@/types/auth';
 
 type AccountMode = 'individual' | 'solo' | 'clinic' | 'company';
+type FieldState = 'empty' | 'valid' | 'invalid' | 'checking';
+
+const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function validateFullName(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length >= 2 && trimmed.length <= 120 && /\p{L}/u.test(trimmed);
+}
+
+function validatePassword(value: string): boolean {
+  return value.length >= 8 && value.length <= 128 && /[A-Za-z]/.test(value) && /\d/.test(value);
+}
+
+function validateEmailFormat(value: string): boolean {
+  return EMAIL_PATTERN.test(value.trim().toLowerCase());
+}
+
+function ValidationIcon({ state }: { state: FieldState }) {
+  if (state === 'empty') {
+    return null;
+  }
+
+  if (state === 'checking') {
+    return (
+      <span
+        aria-label="Checking"
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-[#A89278]"
+      >
+        …
+      </span>
+    );
+  }
+
+  if (state === 'valid') {
+    return (
+      <span
+        aria-label="Valid"
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#2F7D4E]"
+      >
+        ✓
+      </span>
+    );
+  }
+
+  return (
+    <span
+      aria-label="Invalid"
+      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#B94747]"
+    >
+      ×
+    </span>
+  );
+}
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -21,10 +75,31 @@ export default function RegisterPage() {
   const [providerFounderIsTherapist, setProviderFounderIsTherapist] =
     useState(false);
 
+  const [emailState, setEmailState] = useState<FieldState>('empty');
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const needsOrganizationName = accountMode === 'clinic' || accountMode === 'company';
+  const trimmedFullName = fullName.trim();
+  const trimmedEmail = email.trim().toLowerCase();
+  const fullNameState: FieldState = !fullName
+    ? 'empty'
+    : validateFullName(fullName)
+      ? 'valid'
+      : 'invalid';
+  const passwordState: FieldState = !password
+    ? 'empty'
+    : validatePassword(password)
+      ? 'valid'
+      : 'invalid';
+  const organizationNameState: FieldState = !needsOrganizationName
+    ? 'valid'
+    : !organizationName
+      ? 'empty'
+      : organizationName.trim().length >= 2
+        ? 'valid'
+        : 'invalid';
 
   const helperText = useMemo(() => {
     if (accountMode === 'solo') {
@@ -42,13 +117,84 @@ export default function RegisterPage() {
     return 'Create a private personal consumer context so you can immediately search providers and book care.';
   }, [accountMode]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    setEmailError(null);
+
+    if (!email) {
+      setEmailState('empty');
+      return;
+    }
+
+    if (!validateEmailFormat(email)) {
+      setEmailState('invalid');
+      return;
+    }
+
+    setEmailState('checking');
+
+    const timeout = window.setTimeout(async () => {
+      try {
+        await apiFetch<CheckEmailResponse>('/auth/check-email', {
+          method: 'POST',
+          body: JSON.stringify({ email: trimmedEmail }),
+        });
+
+        if (!cancelled) {
+          setEmailState('valid');
+          setEmailError(null);
+        }
+      } catch (err) {
+        if (cancelled) return;
+
+        setEmailState('invalid');
+
+        if (err instanceof ApiError) {
+          setEmailError(getErrorMessage(err.code, err.message || 'Enter a valid email address.'));
+        } else if (err instanceof Error) {
+          setEmailError(err.message);
+        } else {
+          setEmailError('Enter a valid email address.');
+        }
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [email, trimmedEmail]);
+
+  function getClientValidationError(): string | null {
+    if (fullNameState !== 'valid') {
+      return 'Enter your full name.';
+    }
+
+    if (emailState !== 'valid') {
+      return emailError ?? 'Enter a valid email address.';
+    }
+
+    if (passwordState !== 'valid') {
+      return 'Password must be 8 to 128 characters and include at least one letter and one number.';
+    }
+
+    if (needsOrganizationName && organizationNameState !== 'valid') {
+      return 'Organization name must be at least 2 characters.';
+    }
+
+    return null;
+  }
+
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (submitting) return;
 
-    if (needsOrganizationName && !organizationName.trim()) {
-      setError('Organization name is required for clinic and consumer organization setup.');
+    const clientValidationError = getClientValidationError();
+
+    if (clientValidationError) {
+      setError(clientValidationError);
       return;
     }
 
@@ -69,8 +215,8 @@ export default function RegisterPage() {
 
     try {
       const response = await register({
-        fullName,
-        email,
+        fullName: trimmedFullName,
+        email: trimmedEmail,
         password,
         orgSetup,
       });
@@ -108,40 +254,50 @@ export default function RegisterPage() {
           </div>
         )}
 
-        <form onSubmit={onSubmit} className="space-y-5">
+        <form onSubmit={onSubmit} className="space-y-5" noValidate>
           <div>
             <label className="text-sm text-[#6B5F53]">Full name</label>
-            <input
-              type="text"
-              autoComplete="name"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-            />
+            <div className="relative mt-1">
+              <input
+                type="text"
+                autoComplete="name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+                className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+              />
+              <ValidationIcon state={fullNameState} />
+            </div>
           </div>
 
           <div>
             <label className="text-sm text-[#6B5F53]">Email</label>
-            <input
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-            />
+            <div className="relative mt-1">
+              <input
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+              />
+              <ValidationIcon state={emailState} />
+            </div>
           </div>
 
           <div>
             <label className="text-sm text-[#6B5F53]">Password</label>
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-            />
+            <div className="relative mt-1">
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+              />
+              <ValidationIcon state={passwordState} />
+            </div>
           </div>
 
           <div className="space-y-2">
@@ -162,20 +318,23 @@ export default function RegisterPage() {
           {needsOrganizationName ? (
             <div>
               <label className="text-sm text-[#6B5F53]">Organization name</label>
-              <input
-                type="text"
-                value={organizationName}
-                onChange={(e) => setOrganizationName(e.target.value)}
-                required={needsOrganizationName}
-                className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
-                placeholder={
-                  accountMode === 'company'
-                    ? 'Acme Benefits'
-                    : accountMode === 'clinic'
-                      ? 'Northside Wellness'
-                      : 'My Practice'
-                }
-              />
+              <div className="relative mt-1">
+                <input
+                  type="text"
+                  value={organizationName}
+                  onChange={(e) => setOrganizationName(e.target.value)}
+                  required={needsOrganizationName}
+                  className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
+                  placeholder={
+                    accountMode === 'company'
+                      ? 'Acme Benefits'
+                      : accountMode === 'clinic'
+                        ? 'Northside Wellness'
+                        : 'My Practice'
+                  }
+                />
+                <ValidationIcon state={organizationNameState} />
+              </div>
             </div>
           ) : null}
 
@@ -196,7 +355,7 @@ export default function RegisterPage() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || emailState === 'checking'}
             className="w-full rounded-xl bg-[#8B6B55] text-[#FFF8F1] py-2 font-semibold hover:bg-[#7B5E4B] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] transition disabled:opacity-60"
           >
             {submitting ? 'Creating account...' : 'Create account'}

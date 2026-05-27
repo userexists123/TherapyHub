@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
+import { requireEmailVerified } from '../middleware/requireEmailVerified';
 import {
   requireConsumerAdmin,
   requireServiceRecipient,
@@ -39,6 +40,7 @@ benefitRouter.post(
   requireAuth,
   requireOrg,
   requireConsumerAdmin,
+  requireEmailVerified,
   createBenefitProgramHandler
 );
 
@@ -47,6 +49,7 @@ benefitRouter.patch(
   requireAuth,
   requireOrg,
   requireConsumerAdmin,
+  requireEmailVerified,
   updateBenefitProgramHandler
 );
 
@@ -71,6 +74,7 @@ benefitRouter.post(
   requireAuth,
   requireOrg,
   requireConsumerAdmin,
+  requireEmailVerified,
   assignBenefitEnrollmentHandler
 );
 
@@ -79,5 +83,6 @@ benefitRouter.delete(
   requireAuth,
   requireOrg,
   requireConsumerAdmin,
+  requireEmailVerified,
   unassignBenefitEnrollmentHandler
 );

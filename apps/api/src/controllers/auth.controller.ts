@@ -8,6 +8,7 @@ import {
 } from '../models/membership.model';
 import { isOrganizationType, type OrganizationType } from '../models/organization.model';
 import { findUserById } from '../models/user.model';
+import { validateEmailForRegistration, validateRegistrationFields } from '../services/emailValidation.service';
 import {
   consumeEmailVerificationToken,
   EmailVerificationError,
@@ -127,11 +128,58 @@ function sendEmailVerificationError(res: Response, err: EmailVerificationError) 
   return internalServerError(res);
 }
 
+export async function checkEmail(req: Request, res: Response) {
+  const result = await validateEmailForRegistration(req.body?.email);
+
+  if (!result.valid) {
+    return badRequest(
+      res,
+      result.message ?? 'Enter a valid email address.',
+      result.code ?? 'EMAIL_INVALID',
+      {
+        email: {
+          valid: false,
+          normalizedEmail: result.normalizedEmail,
+        },
+      }
+    );
+  }
+
+  return res.json({
+    ok: true,
+    email: {
+      valid: true,
+      normalizedEmail: result.normalizedEmail,
+    },
+  });
+}
+
 export async function register(req: Request, res: Response) {
   const { email, password, fullName } = req.body ?? {};
 
-  if (!email || !password) {
-    return badRequest(res, 'Email and password are required.', 'VALIDATION_ERROR');
+  const fieldValidation = await validateRegistrationFields({
+    fullName,
+    email,
+    password,
+  });
+
+  if (!fieldValidation.valid) {
+    const firstInvalid = [
+      fieldValidation.fullName,
+      fieldValidation.email,
+      fieldValidation.password,
+    ].find((field) => !field.valid);
+
+    return badRequest(
+      res,
+      firstInvalid?.message ?? 'Please check the registration form and try again.',
+      firstInvalid?.code ?? 'VALIDATION_ERROR',
+      {
+        fullName: fieldValidation.fullName,
+        email: fieldValidation.email,
+        password: fieldValidation.password,
+      }
+    );
   }
 
   let orgSetup: RegisterOrgSetupInput | undefined;
@@ -159,7 +207,12 @@ export async function register(req: Request, res: Response) {
   }
 
   try {
-    const user = await registerUser(email, password, fullName, orgSetup);
+    const user = await registerUser(
+      fieldValidation.normalizedEmail ?? email,
+      password,
+      fullName,
+      orgSetup
+    );
 
     req.session.regenerate((err) => {
       if (err) {

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import AuthGate from './_components/AuthGate';
+import EmailVerificationBanner from './_components/EmailVerificationBanner';
 import { useAuth } from '@/context/AuthContext';
 import {
   canAccessProtectedPath,
@@ -134,10 +135,10 @@ function ProtectedNav() {
 
         <div className="flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between lg:justify-end">
           <div className="flex flex-col gap-1 sm:items-end">
-            <span className="max-w-full truncate text-[#7B6F63] sm:max-w-[22rem]">
+            <span className="max-w-full truncate text-[#7B6F63] sm:max-w-88">
               {user.email}
             </span>
-            <span className="max-w-full truncate text-xs text-[#9A8C7D] sm:max-w-[22rem]">
+            <span className="max-w-full truncate text-xs text-[#9A8C7D] sm:max-w-88">
               {contextSummary}
             </span>
           </div>
@@ -186,6 +187,7 @@ export default function ProtectedLayout({
     <AuthGate>
       <div className="min-h-screen bg-[#F6F1E8] text-[#4A4036]">
         <ProtectedNav />
+        <EmailVerificationBanner />
         <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
           {children}
         </main>
