@@ -26,7 +26,13 @@ function validateEmailFormat(value: string): boolean {
   return EMAIL_PATTERN.test(value.trim().toLowerCase());
 }
 
-function ValidationIcon({ state }: { state: FieldState }) {
+function ValidationIcon({
+  state,
+  hideValid = false,
+}: {
+  state: FieldState;
+  hideValid?: boolean;
+}) {
   if (state === 'empty') {
     return null;
   }
@@ -43,6 +49,10 @@ function ValidationIcon({ state }: { state: FieldState }) {
   }
 
   if (state === 'valid') {
+    if (hideValid) {
+      return null;
+    }
+
     return (
       <span
         aria-label="Valid"
@@ -281,7 +291,7 @@ export default function RegisterPage() {
                 required
                 className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
               />
-              <ValidationIcon state={emailState} />
+              <ValidationIcon state={emailState} hideValid />
             </div>
           </div>
 
