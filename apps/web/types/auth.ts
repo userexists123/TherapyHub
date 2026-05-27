@@ -76,6 +76,14 @@ export type VerifyEmailResponse = {
   verifiedAt: string;
 };
 
+export type CheckEmailResponse = {
+  ok: boolean;
+  email: {
+    valid: boolean;
+    normalizedEmail: string;
+  };
+};
+
 export type ApiErrorPayload = {
   ok?: false;
   error?: {

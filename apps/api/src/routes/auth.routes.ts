@@ -9,6 +9,7 @@ import {
   switchContext,
   verifyEmail,
   resendVerification,
+  checkEmail,
 } from '../controllers/auth.controller';
 import { requireAuth } from '../middleware/requireAuth';
 import {
@@ -18,10 +19,12 @@ import {
   logoutIpLimiter,
   verifyEmailIpLimiter,
   resendVerificationIpLimiter,
+  emailCheckIpLimiter,
 } from '../middleware/authRateLimits';
 
 export const authRouter = Router();
 
+authRouter.post('/check-email', emailCheckIpLimiter, checkEmail);
 authRouter.post('/register', registerIpLimiter, register);
 authRouter.post('/login', loginIpLimiter, loginEmailLimiter, login);
 authRouter.post('/logout', logoutIpLimiter, logout);

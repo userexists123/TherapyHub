@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
+import { requireEmailVerified } from '../middleware/requireEmailVerified';
 import {
   requireProviderTherapist,
   requireServiceRecipient,
@@ -41,6 +42,7 @@ therapistRouter.post(
   requireAuth,
   requireOrg,
   requireProviderTherapist,
+  requireEmailVerified,
   createCurrentTherapistProfileHandler
 );
 
@@ -49,6 +51,7 @@ therapistRouter.patch(
   requireAuth,
   requireOrg,
   requireProviderTherapist,
+  requireEmailVerified,
   updateCurrentTherapistProfileHandler
 );
 
@@ -65,6 +68,7 @@ therapistRouter.post(
   requireAuth,
   requireOrg,
   requireProviderTherapist,
+  requireEmailVerified,
   createCurrentTherapistAvailabilityHandler
 );
 
@@ -73,6 +77,7 @@ therapistRouter.patch(
   requireAuth,
   requireOrg,
   requireProviderTherapist,
+  requireEmailVerified,
   updateCurrentTherapistAvailabilityHandler
 );
 
@@ -81,5 +86,6 @@ therapistRouter.delete(
   requireAuth,
   requireOrg,
   requireProviderTherapist,
+  requireEmailVerified,
   deleteCurrentTherapistAvailabilityHandler
 );

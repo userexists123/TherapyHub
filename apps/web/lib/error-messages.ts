@@ -10,6 +10,18 @@ export const ERROR_MESSAGE_MAP = {
   PROVIDER_ORG_REQUIRED: 'This action requires a provider organization context.',
   SERVICE_RECIPIENT_REQUIRED: 'This action is available only to service recipient contexts.',
 
+  FULL_NAME_REQUIRED: 'Full name is required.',
+  FULL_NAME_TOO_SHORT: 'Full name must be at least 2 characters.',
+  FULL_NAME_TOO_LONG: 'Full name must be 120 characters or less.',
+  FULL_NAME_INVALID: 'Full name must include at least one letter.',
+  EMAIL_INVALID: 'Enter a valid email address.',
+  EMAIL_DOMAIN_INVALID: 'Email domain is invalid.',
+  EMAIL_DOMAIN_CANNOT_RECEIVE_MAIL: 'Email domain cannot receive mail.',
+  PASSWORD_REQUIRED: 'Password is required.',
+  PASSWORD_TOO_SHORT: 'Password must be at least 8 characters.',
+  PASSWORD_TOO_LONG: 'Password must be 128 characters or less.',
+  PASSWORD_WEAK: 'Password must include at least one letter and one number.',
+
   EMAIL_VERIFICATION_REQUIRED: 'Please verify your email before continuing.',
   EMAIL_ALREADY_VERIFIED: 'Your email is already verified.',
   EMAIL_VERIFICATION_SEND_FAILED: 'We could not send the verification email. Please try again later.',

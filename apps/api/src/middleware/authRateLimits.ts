@@ -27,6 +27,17 @@ export const authFloodLimiter = rateLimit({
 });
 
 /**
+ * Registration email checks call DNS and user lookup, so keep them bounded.
+ */
+export const emailCheckIpLimiter = rateLimit({
+  prefix: 'email_check_ip',
+  windowSec: 10 * 60,
+  max: 60,
+  key: ipKey,
+  message: 'Too many email checks. Try again later.',
+});
+
+/**
  * Login: limit by IP (prevents brute force from one IP).
  */
 export const loginIpLimiter = rateLimit({
@@ -61,7 +72,7 @@ export const registerIpLimiter = rateLimit({
 
 /**
  * Email verification token submission.
- * May 20 will attach this to /auth/verify-email.
+ * May 20 attaches this to /auth/verify-email.
  */
 export const verifyEmailIpLimiter = rateLimit({
   prefix: 'verify_email_ip',
