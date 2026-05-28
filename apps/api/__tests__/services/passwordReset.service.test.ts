@@ -12,6 +12,7 @@ describe('passwordReset.service', () => {
   afterEach(() => {
     jest.resetModules();
     jest.dontMock('../../src/services/mail');
+    jest.dontMock('../../src/utils/password');
 
     if (typeof originalUseMockDb === 'undefined') {
       delete process.env.USE_MOCK_DB;
@@ -28,11 +29,19 @@ describe('passwordReset.service', () => {
 
   async function loadModules() {
     const sendPasswordResetEmail = jest.fn(async () => ({ id: 'mail_1' }));
+    const hashPassword = jest.fn(async (plainPassword: string) => {
+      return `hashed:${plainPassword}`;
+    });
 
     jest.doMock('../../src/services/mail', () => ({
       getMailService: () => ({
         sendPasswordResetEmail,
       }),
+    }));
+
+    jest.doMock('../../src/utils/password', () => ({
+      hashPassword,
+      verifyPassword: jest.fn(async () => true),
     }));
 
     const service = await import('../../src/services/passwordReset.service');
@@ -51,10 +60,13 @@ describe('passwordReset.service', () => {
       userModel,
       sessionInvalidation,
       sendPasswordResetEmail,
+      hashPassword,
     };
   }
 
-  async function createUser(userModel: typeof import('../../src/models/user.model')) {
+  async function createUser(
+    userModel: typeof import('../../src/models/user.model')
+  ) {
     const now = new Date('2026-05-23T10:00:00.000Z');
 
     await userModel.createUser({
@@ -80,8 +92,13 @@ describe('passwordReset.service', () => {
   }
 
   it('resets a password once, consumes the token, and invalidates older sessions', async () => {
-    const { service, userModel, sessionInvalidation, sendPasswordResetEmail } =
-      await loadModules();
+    const {
+      service,
+      userModel,
+      sessionInvalidation,
+      sendPasswordResetEmail,
+      hashPassword,
+    } = await loadModules();
 
     await createUser(userModel);
 
@@ -107,6 +124,11 @@ describe('passwordReset.service', () => {
       userId: 'user_1',
       email: 'member@therapyhut.in',
     });
+
+    expect(hashPassword).toHaveBeenCalledWith('newPassword123');
+
+    const updatedUser = await userModel.findUserByEmail('member@therapyhut.in');
+    expect(updatedUser?.passwordHash).toBe('hashed:newPassword123');
 
     await expect(
       service.completePasswordReset({
