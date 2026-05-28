@@ -84,6 +84,15 @@ export type CheckEmailResponse = {
   };
 };
 
+export type ForgotPasswordResponse = {
+  ok: boolean;
+  message: string;
+};
+
+export type ResetPasswordResponse = {
+  ok: boolean;
+};
+
 export type ApiErrorPayload = {
   ok?: false;
   error?: {
