@@ -12,6 +12,8 @@ import {
   checkEmail,
   forgotPassword,
   resetPassword,
+  googleOAuthStart,
+  googleOAuthCallback,
 } from '../controllers/auth.controller';
 import { requireAuth } from '../middleware/requireAuth';
 import {
@@ -26,9 +28,18 @@ import {
   forgotPasswordEmailLimiter,
   resetPasswordIpLimiter,
   resetPasswordTokenLimiter,
+  googleOAuthStartIpLimiter,
+  googleOAuthCallbackIpLimiter,
 } from '../middleware/authRateLimits';
 
 export const authRouter = Router();
+
+authRouter.get('/google/start', googleOAuthStartIpLimiter, googleOAuthStart);
+authRouter.get(
+  '/google/callback',
+  googleOAuthCallbackIpLimiter,
+  googleOAuthCallback
+);
 
 authRouter.post('/check-email', emailCheckIpLimiter, checkEmail);
 authRouter.post('/register', registerIpLimiter, register);

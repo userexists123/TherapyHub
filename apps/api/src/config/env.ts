@@ -3,17 +3,23 @@ import type { Knex } from 'knex';
 type RawEnv = NodeJS.ProcessEnv;
 
 export type MailProvider = 'aws_ses';
+export type CookieSameSite = 'lax' | 'none' | 'strict';
 
 export type ValidatedEnv = {
   NODE_ENV: string;
   PORT: number;
 
+  API_BASE_URL: string;
   WEB_ORIGIN: string;
   APP_BASE_URL: string;
 
   SESSION_SECRET: string;
   REDIS_URL: string;
   USE_MOCK_DB: boolean;
+
+  COOKIE_DOMAIN: string | undefined;
+  COOKIE_SECURE: boolean;
+  COOKIE_SAME_SITE: CookieSameSite;
 
   MAIL_PROVIDER: MailProvider;
   MAIL_FROM_EMAIL: string;
@@ -111,7 +117,11 @@ function validateAwsRegion(value: string, errors: string[]): void {
   }
 }
 
-function validateDatabaseEnv(env: RawEnv, useMockDb: boolean, errors: string[]): void {
+function validateDatabaseEnv(
+  env: RawEnv,
+  useMockDb: boolean,
+  errors: string[]
+): void {
   if (useMockDb) {
     return;
   }
@@ -155,6 +165,17 @@ function parseMailProvider(env: RawEnv, errors: string[]): MailProvider {
   return 'aws_ses';
 }
 
+function parseCookieSameSite(env: RawEnv, errors: string[]): CookieSameSite {
+  const value = readString(env, 'COOKIE_SAME_SITE') ?? 'lax';
+
+  if (value === 'lax' || value === 'none' || value === 'strict') {
+    return value;
+  }
+
+  errors.push('COOKIE_SAME_SITE must be lax, none, or strict.');
+  return 'lax';
+}
+
 export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
   const errors: string[] = [];
 
@@ -163,10 +184,19 @@ export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
 
   const webOrigin = requireString(env, 'WEB_ORIGIN', errors);
   const appBaseUrl = readString(env, 'APP_BASE_URL') ?? webOrigin;
+  const apiBaseUrl =
+    readString(env, 'API_BASE_URL') ?? `http://localhost:${port}`;
 
   const sessionSecret = requireString(env, 'SESSION_SECRET', errors);
   const redisUrl = requireString(env, 'REDIS_URL', errors);
   const useMockDb = parseBooleanFlag(readString(env, 'USE_MOCK_DB'));
+
+  const cookieDomain = readString(env, 'COOKIE_DOMAIN');
+  const cookieSecure =
+    readString(env, 'COOKIE_SECURE') == null
+      ? nodeEnv === 'production'
+      : parseBooleanFlag(readString(env, 'COOKIE_SECURE'));
+  const cookieSameSite = parseCookieSameSite(env, errors);
 
   const mailProvider = parseMailProvider(env, errors);
   const mailFromEmail = requireString(env, 'MAIL_FROM_EMAIL', errors);
@@ -175,6 +205,10 @@ export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
   const awsRegion = requireString(env, 'AWS_REGION', errors);
   const awsAccessKeyId = requireString(env, 'AWS_ACCESS_KEY_ID', errors);
   const awsSecretAccessKey = requireString(env, 'AWS_SECRET_ACCESS_KEY', errors);
+
+  if (apiBaseUrl) {
+    validateHttpUrl(apiBaseUrl, 'API_BASE_URL', errors);
+  }
 
   if (webOrigin) {
     validateHttpUrl(webOrigin, 'WEB_ORIGIN', errors);
@@ -200,6 +234,10 @@ export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
     errors.push('SESSION_SECRET must be at least 32 characters in production.');
   }
 
+  if (cookieSameSite === 'none' && !cookieSecure) {
+    errors.push('COOKIE_SAME_SITE=none requires COOKIE_SECURE=true.');
+  }
+
   validateDatabaseEnv(env, useMockDb, errors);
 
   if (errors.length) {
@@ -209,11 +247,15 @@ export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
   return {
     NODE_ENV: nodeEnv,
     PORT: port,
+    API_BASE_URL: apiBaseUrl,
     WEB_ORIGIN: webOrigin,
     APP_BASE_URL: appBaseUrl,
     SESSION_SECRET: sessionSecret,
     REDIS_URL: redisUrl,
     USE_MOCK_DB: useMockDb,
+    COOKIE_DOMAIN: cookieDomain,
+    COOKIE_SECURE: cookieSecure,
+    COOKIE_SAME_SITE: cookieSameSite,
     MAIL_PROVIDER: mailProvider,
     MAIL_FROM_EMAIL: mailFromEmail,
     MAIL_FROM_NAME: mailFromName,
