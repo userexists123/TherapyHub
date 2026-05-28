@@ -17,14 +17,23 @@ jest.mock('@aws-sdk/client-sesv2', () => {
 const env: ValidatedEnv = {
   NODE_ENV: 'production',
   PORT: 4000,
+
+  API_BASE_URL: 'https://api.therapyhut.in',
   WEB_ORIGIN: 'https://www.therapyhut.in',
   APP_BASE_URL: 'https://www.therapyhut.in',
+
   SESSION_SECRET: 'a'.repeat(40),
   REDIS_URL: 'redis://localhost:6379',
   USE_MOCK_DB: true,
+
+  COOKIE_DOMAIN: '.therapyhut.in',
+  COOKIE_SECURE: true,
+  COOKIE_SAME_SITE: 'lax',
+
   MAIL_PROVIDER: 'aws_ses',
   MAIL_FROM_EMAIL: 'no-reply@therapyhut.in',
   MAIL_FROM_NAME: 'TherapyHub',
+
   AWS_REGION: 'ap-south-1',
   AWS_ACCESS_KEY_ID: 'AKIATESTKEY123456',
   AWS_SECRET_ACCESS_KEY: 'test-secret-key',
