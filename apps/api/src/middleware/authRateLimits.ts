@@ -1,17 +1,23 @@
 // src/middleware/authRateLimits.ts
 import type { Request } from 'express';
+import crypto from 'crypto';
 import { rateLimit } from './rateLimit';
 
 const ipKey = (req: Request) => req.ip ?? 'unknown';
 
-// Email-based key (normalize!)
-const emailKey = (req: Request): string => {
-  const email =
-    typeof req.body?.email === 'string'
-      ? req.body.email.trim().toLowerCase()
-      : 'unknown';
+const normalizeEmail = (email: unknown): string =>
+  typeof email === 'string' ? email.trim().toLowerCase() : 'unknown';
 
-  return email;
+const emailKey = (req: Request): string => normalizeEmail(req.body?.email);
+
+const safeEmailHashKey = (req: Request): string =>
+  crypto.createHash('sha256').update(normalizeEmail(req.body?.email)).digest('hex');
+
+const tokenPrefixKey = (req: Request): string => {
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  if (!token) return 'unknown';
+
+  return crypto.createHash('sha256').update(token.slice(0, 24)).digest('hex');
 };
 
 /**
@@ -68,6 +74,46 @@ export const registerIpLimiter = rateLimit({
   max: 5,
   key: ipKey,
   message: 'Too many registrations from this IP. Try again later.',
+});
+
+/**
+ * Password reset request protection.
+ * The email key is hashed so raw email addresses are not written into Redis keys.
+ * The controller still returns a safe generic response for normal service-level limits.
+ */
+export const forgotPasswordIpLimiter = rateLimit({
+  prefix: 'forgot_password_ip',
+  windowSec: 60 * 60,
+  max: 10,
+  key: ipKey,
+  message: 'Too many password reset requests. Try again later.',
+});
+
+export const forgotPasswordEmailLimiter = rateLimit({
+  prefix: 'forgot_password_email',
+  windowSec: 60 * 60,
+  max: 5,
+  key: safeEmailHashKey,
+  message: 'Too many password reset requests. Try again later.',
+});
+
+/**
+ * Password reset token submission protection.
+ */
+export const resetPasswordIpLimiter = rateLimit({
+  prefix: 'reset_password_ip',
+  windowSec: 15 * 60,
+  max: 20,
+  key: ipKey,
+  message: 'Too many password reset attempts. Try again later.',
+});
+
+export const resetPasswordTokenLimiter = rateLimit({
+  prefix: 'reset_password_token',
+  windowSec: 15 * 60,
+  max: 8,
+  key: tokenPrefixKey,
+  message: 'Too many password reset attempts. Try again later.',
 });
 
 /**
