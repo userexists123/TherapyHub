@@ -22,6 +22,10 @@ import {
   verifyEmailIpLimiter,
   resendVerificationIpLimiter,
   emailCheckIpLimiter,
+  forgotPasswordIpLimiter,
+  forgotPasswordEmailLimiter,
+  resetPasswordIpLimiter,
+  resetPasswordTokenLimiter,
 } from '../middleware/authRateLimits';
 
 export const authRouter = Router();
@@ -39,8 +43,18 @@ authRouter.post(
   resendVerification
 );
 
-authRouter.post('/forgot-password', forgotPassword);
-authRouter.post('/reset-password', resetPassword);
+authRouter.post(
+  '/forgot-password',
+  forgotPasswordIpLimiter,
+  forgotPasswordEmailLimiter,
+  forgotPassword
+);
+authRouter.post(
+  '/reset-password',
+  resetPasswordIpLimiter,
+  resetPasswordTokenLimiter,
+  resetPassword
+);
 
 authRouter.get('/contexts', requireAuth, getContexts);
 authRouter.post('/switch-context', requireAuth, switchContext);
