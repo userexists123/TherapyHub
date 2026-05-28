@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { randomBytes } from 'crypto';
 import { generateCsrfToken } from '../lib/csrf';
 import { loginUser, registerUser } from '../services/auth.service';
 import {
@@ -6,9 +7,15 @@ import {
   resolveActiveContextForUser,
   resolveCurrentOrDefaultActiveContextForUser,
 } from '../models/membership.model';
-import { isOrganizationType, type OrganizationType } from '../models/organization.model';
+import {
+  isOrganizationType,
+  type OrganizationType,
+} from '../models/organization.model';
 import { findUserById } from '../models/user.model';
-import { validateEmailForRegistration, validateRegistrationFields } from '../services/emailValidation.service';
+import {
+  validateEmailForRegistration,
+  validateRegistrationFields,
+} from '../services/emailValidation.service';
 import {
   consumeEmailVerificationToken,
   EmailVerificationError,
@@ -20,6 +27,13 @@ import {
   requestPasswordReset,
 } from '../services/passwordReset.service';
 import { getMailService } from '../services/mail';
+import {
+  GOOGLE_OAUTH_STATE_TTL_MS,
+  GoogleOAuthError,
+  buildGoogleAuthorizationUrl,
+  getGoogleProfileFromCode,
+  loginOrCreateUserFromGoogleProfile,
+} from '../services/googleOAuth.service';
 import {
   badRequest,
   conflict,
@@ -45,7 +59,9 @@ type RegisterOrgSetupInput =
       providerFounderIsTherapist?: boolean;
     };
 
-function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | undefined {
+function parseRegisterOrgSetup(
+  body: Request['body']
+): RegisterOrgSetupInput | undefined {
   const rawOrgSetup =
     body?.orgSetup ??
     (body?.organizationName || body?.organizationType
@@ -94,6 +110,84 @@ function buildVerificationUrl(rawToken: string): string {
   url.searchParams.set('token', rawToken);
 
   return url.toString();
+}
+
+function getAppBaseUrl(): string {
+  return (
+    process.env.APP_BASE_URL?.trim() ||
+    process.env.WEB_ORIGIN?.trim() ||
+    'http://localhost:3000'
+  ).replace(/\/$/, '');
+}
+
+function sanitizeReturnTo(value: unknown): string {
+  if (typeof value !== 'string') return '/dashboard';
+
+  const trimmed = value.trim();
+
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return '/dashboard';
+  }
+
+  try {
+    const parsed = new URL(trimmed, 'http://therapyhub.local');
+
+    if (parsed.origin !== 'http://therapyhub.local') {
+      return '/dashboard';
+    }
+
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/dashboard';
+  }
+}
+
+function sanitizeOAuthIntent(value: unknown): 'login' | 'signup' {
+  return value === 'signup' ? 'signup' : 'login';
+}
+
+function buildFrontendRedirect(
+  path: string,
+  params?: Record<string, string | undefined>
+): string {
+  const url = new URL(path, getAppBaseUrl());
+
+  for (const [key, value] of Object.entries(params ?? {})) {
+    if (value) {
+      url.searchParams.set(key, value);
+    }
+  }
+
+  return url.toString();
+}
+
+function buildOAuthFailureRedirect(input: {
+  intent: 'login' | 'signup';
+  code?: string;
+}): string {
+  return buildFrontendRedirect(input.intent === 'signup' ? '/register' : '/login', {
+    error: input.code ?? 'OAUTH_FAILED',
+  });
+}
+
+function getSessionCookieOptions() {
+  const sameSite =
+    process.env.COOKIE_SAME_SITE === 'none'
+      ? 'none'
+      : process.env.COOKIE_SAME_SITE === 'strict'
+        ? 'strict'
+        : 'lax';
+
+  return {
+    httpOnly: true,
+    secure:
+      process.env.COOKIE_SECURE == null
+        ? process.env.NODE_ENV === 'production'
+        : process.env.COOKIE_SECURE === 'true',
+    sameSite,
+    domain: process.env.COOKIE_DOMAIN || undefined,
+    path: '/',
+  } as const;
 }
 
 function sendEmailVerificationError(res: Response, err: EmailVerificationError) {
@@ -186,7 +280,8 @@ export async function register(req: Request, res: Response) {
 
     return badRequest(
       res,
-      firstInvalid?.message ?? 'Please check the registration form and try again.',
+      firstInvalid?.message ??
+        'Please check the registration form and try again.',
       firstInvalid?.code ?? 'VALIDATION_ERROR',
       {
         fullName: fieldValidation.fullName,
@@ -307,11 +402,7 @@ export function logout(req: Request, res: Response) {
       return internalServerError(res, 'Logout failed.', 'LOGOUT_FAILED');
     }
 
-    res.clearCookie('sid', {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-    });
+    res.clearCookie('sid', getSessionCookieOptions());
 
     return res.json({ ok: true });
   });
@@ -327,6 +418,138 @@ export function getcsrf(req: Request, res: Response) {
     ok: true,
     csrfToken: req.session.csrfToken,
   });
+}
+
+export function googleOAuthStart(req: Request, res: Response) {
+  const intent = sanitizeOAuthIntent(req.query.intent);
+  const returnTo = sanitizeReturnTo(req.query.returnTo);
+  const state = randomBytes(32).toString('base64url');
+
+  try {
+    const authorizationUrl = buildGoogleAuthorizationUrl({ state });
+
+    req.session.googleOAuth = {
+      state,
+      createdAt: Date.now(),
+      returnTo,
+      intent,
+    };
+
+    req.session.save((err) => {
+      if (err) {
+        console.error('GOOGLE OAUTH STATE SAVE ERROR:', err);
+        return res.redirect(
+          buildOAuthFailureRedirect({
+            intent,
+            code: 'OAUTH_FAILED',
+          })
+        );
+      }
+
+      return res.redirect(authorizationUrl);
+    });
+  } catch (err) {
+    console.error('GOOGLE OAUTH START ERROR:', err);
+
+    return res.redirect(
+      buildOAuthFailureRedirect({
+        intent,
+        code:
+          err instanceof GoogleOAuthError
+            ? err.code
+            : 'OAUTH_PROVIDER_UNAVAILABLE',
+      })
+    );
+  }
+}
+
+export async function googleOAuthCallback(req: Request, res: Response) {
+  const sessionState = req.session.googleOAuth;
+  const intent = sessionState?.intent ?? 'login';
+
+  const error = req.query.error;
+  if (typeof error === 'string' && error) {
+    delete req.session.googleOAuth;
+    return res.redirect(
+      buildOAuthFailureRedirect({
+        intent,
+        code: error === 'access_denied' ? 'OAUTH_CANCELLED' : 'OAUTH_FAILED',
+      })
+    );
+  }
+
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+
+  if (
+    !sessionState ||
+    !state ||
+    !code ||
+    sessionState.state !== state ||
+    Date.now() - sessionState.createdAt > GOOGLE_OAUTH_STATE_TTL_MS
+  ) {
+    delete req.session.googleOAuth;
+
+    return res.redirect(
+      buildOAuthFailureRedirect({
+        intent,
+        code: 'OAUTH_STATE_INVALID',
+      })
+    );
+  }
+
+  const returnTo = sanitizeReturnTo(sessionState.returnTo);
+  delete req.session.googleOAuth;
+
+  try {
+    const profile = await getGoogleProfileFromCode({ code });
+    const user = await loginOrCreateUserFromGoogleProfile(profile);
+
+    req.session.regenerate((err) => {
+      if (err) {
+        console.error('GOOGLE OAUTH SESSION REGENERATE ERROR:', err);
+
+        return res.redirect(
+          buildOAuthFailureRedirect({
+            intent,
+            code: 'SESSION_ERROR',
+          })
+        );
+      }
+
+      setAuthenticatedSession(req, user);
+
+      req.session.save((saveErr) => {
+        if (saveErr) {
+          console.error('GOOGLE OAUTH SESSION SAVE ERROR:', saveErr);
+
+          return res.redirect(
+            buildOAuthFailureRedirect({
+              intent,
+              code: 'SESSION_ERROR',
+            })
+          );
+        }
+
+        return res.redirect(buildFrontendRedirect(returnTo));
+      });
+    });
+  } catch (err) {
+    console.error('GOOGLE OAUTH CALLBACK ERROR:', err);
+
+    const codeToShow =
+      err instanceof GoogleOAuthError &&
+      err.code === 'OAUTH_EMAIL_UNVERIFIED'
+        ? 'OAUTH_EMAIL_UNVERIFIED'
+        : 'OAUTH_FAILED';
+
+    return res.redirect(
+      buildOAuthFailureRedirect({
+        intent,
+        code: codeToShow,
+      })
+    );
+  }
 }
 
 export async function verifyEmail(req: Request, res: Response) {

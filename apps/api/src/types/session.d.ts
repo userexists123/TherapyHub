@@ -25,6 +25,13 @@ declare module 'express-session' {
     csrfToken?: string;
     csrfIssuedAt?: number;
 
+    googleOAuth?: {
+      state: string;
+      createdAt: number;
+      returnTo: string;
+      intent: 'login' | 'signup';
+    };
+
     createdAt?: number;
     lastSeenAt?: number;
   }

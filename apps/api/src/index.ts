@@ -64,8 +64,10 @@ async function start() {
         unset: 'destroy',
         cookie: {
           httpOnly: true,
-          secure: true,
-          sameSite: 'none',
+          secure: env.COOKIE_SECURE,
+          sameSite: env.COOKIE_SAME_SITE,
+          domain: env.COOKIE_DOMAIN,
+          path: '/',
           maxAge: 1000 * 60 * 60 * 24 * 7,
         },
       })

@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { getDb } from '../db/knex';
-import { findUserByEmail, createUser } from '../models/user.model';
+import { createUser, findUserByEmail } from '../models/user.model';
 import {
   resolveDefaultActiveContextForUser,
   type SessionActiveContext,
@@ -200,6 +200,10 @@ export async function loginUser(
 
   const user = await findUserByEmail(normalizedEmail);
   if (!user) {
+    throw new Error('INVALID_CREDENTIALS');
+  }
+
+  if (!user.passwordHash) {
     throw new Error('INVALID_CREDENTIALS');
   }
 

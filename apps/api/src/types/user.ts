@@ -1,7 +1,7 @@
 export interface User {
   id: string;
   email: string;
-  passwordHash: string;
+  passwordHash: string | null;
   fullName: string | null;
   isPlatformAdmin: boolean;
   emailVerifiedAt?: Date | null;
