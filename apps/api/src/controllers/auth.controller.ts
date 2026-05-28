@@ -14,6 +14,11 @@ import {
   EmailVerificationError,
   resendEmailVerificationToken,
 } from '../services/emailVerification.service';
+import {
+  completePasswordReset,
+  PasswordResetError,
+  requestPasswordReset,
+} from '../services/passwordReset.service';
 import { getMailService } from '../services/mail';
 import {
   badRequest,
@@ -51,9 +56,7 @@ function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | u
         }
       : undefined);
 
-  if (rawOrgSetup == null) {
-    return undefined;
-  }
+  if (rawOrgSetup == null) return undefined;
 
   if (typeof rawOrgSetup !== 'object') {
     throw new Error('INVALID_ORG_TYPE');
@@ -64,9 +67,7 @@ function parseRegisterOrgSetup(body: Request['body']): RegisterOrgSetupInput | u
   }
 
   if (rawOrgSetup.type === 'solo') {
-    return {
-      type: 'solo',
-    };
+    return { type: 'solo' };
   }
 
   if (typeof rawOrgSetup.name !== 'string' || !rawOrgSetup.name.trim()) {
@@ -123,6 +124,19 @@ function sendEmailVerificationError(res: Response, err: EmailVerificationError) 
     err.code === 'EMAIL_VERIFICATION_TOKEN_NOT_FOUND'
   ) {
     return badRequest(res, err.message, err.code, details);
+  }
+
+  return internalServerError(res);
+}
+
+function sendPasswordResetError(res: Response, err: PasswordResetError) {
+  if (
+    err.code === 'PASSWORD_RESET_TOKEN_INVALID' ||
+    err.code === 'PASSWORD_RESET_TOKEN_EXPIRED' ||
+    err.code === 'PASSWORD_RESET_TOKEN_USED' ||
+    err.code === 'PASSWORD_WEAK'
+  ) {
+    return badRequest(res, err.message, err.code);
   }
 
   return internalServerError(res);
@@ -406,6 +420,64 @@ export async function resendVerification(req: Request, res: Response) {
         'We could not send the verification email. Please try again later.',
         'EMAIL_VERIFICATION_SEND_FAILED'
       );
+    }
+
+    return internalServerError(res);
+  }
+}
+
+export async function forgotPassword(req: Request, res: Response) {
+  const email = typeof req.body?.email === 'string' ? req.body.email : '';
+
+  try {
+    await requestPasswordReset({ email });
+
+    return res.json({
+      ok: true,
+      message:
+        'If an account exists for that email, a password reset link has been sent.',
+    });
+  } catch (err) {
+    console.error('FORGOT PASSWORD ERROR:', err);
+
+    return res.json({
+      ok: true,
+      message:
+        'If an account exists for that email, a password reset link has been sent.',
+    });
+  }
+}
+
+export async function resetPassword(req: Request, res: Response) {
+  const rawToken = req.body?.token;
+  const newPassword = req.body?.password;
+
+  if (typeof rawToken !== 'string' || !rawToken.trim()) {
+    return badRequest(
+      res,
+      'Password reset token is required.',
+      'PASSWORD_RESET_TOKEN_INVALID'
+    );
+  }
+
+  if (typeof newPassword !== 'string') {
+    return badRequest(res, 'Password is required.', 'PASSWORD_REQUIRED');
+  }
+
+  try {
+    await completePasswordReset({
+      rawToken: rawToken.trim(),
+      newPassword,
+    });
+
+    return res.json({
+      ok: true,
+    });
+  } catch (err) {
+    console.error('RESET PASSWORD ERROR:', err);
+
+    if (err instanceof PasswordResetError) {
+      return sendPasswordResetError(res, err);
     }
 
     return internalServerError(res);

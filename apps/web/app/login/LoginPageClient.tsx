@@ -13,6 +13,8 @@ function getReasonMessage(reason: string | null) {
       return 'Your session expired. Please sign in again.';
     case 'auth-required':
       return 'Please sign in to continue.';
+    case 'password-reset':
+      return 'Your password was reset. Please sign in with your new password.';
     default:
       return null;
   }
@@ -107,7 +109,15 @@ export default function LoginPageClient() {
           </div>
 
           <div>
-            <label className="text-sm text-[#6B5F53]">Password</label>
+            <div className="flex items-center justify-between gap-4">
+              <label className="text-sm text-[#6B5F53]">Password</label>
+              <Link
+                href="/forgot-password"
+                className="text-xs font-medium text-[#A89278] hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
             <input
               type="password"
               required

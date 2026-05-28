@@ -10,6 +10,8 @@ import {
   verifyEmail,
   resendVerification,
   checkEmail,
+  forgotPassword,
+  resetPassword,
 } from '../controllers/auth.controller';
 import { requireAuth } from '../middleware/requireAuth';
 import {
@@ -36,6 +38,9 @@ authRouter.post(
   resendVerificationIpLimiter,
   resendVerification
 );
+
+authRouter.post('/forgot-password', forgotPassword);
+authRouter.post('/reset-password', resetPassword);
 
 authRouter.get('/contexts', requireAuth, getContexts);
 authRouter.post('/switch-context', requireAuth, switchContext);

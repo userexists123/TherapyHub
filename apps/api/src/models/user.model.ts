@@ -10,7 +10,6 @@ function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
 
-// -------- MOCK IMPLEMENTATION --------
 async function findUserByEmailMock(email: string): Promise<User | null> {
   return mockUsers.find((u) => u.email === email) ?? null;
 }
@@ -30,15 +29,25 @@ async function markUserEmailVerifiedMock(
 ): Promise<void> {
   const user = mockUsers.find((u) => u.id === userId);
 
-  if (!user) {
-    return;
-  }
+  if (!user) return;
 
   user.emailVerifiedAt = verifiedAt;
   user.updatedAt = verifiedAt;
 }
 
-// -------- DB IMPLEMENTATION --------
+async function updateUserPasswordHashMock(
+  userId: string,
+  passwordHash: string,
+  updatedAt: Date
+): Promise<void> {
+  const user = mockUsers.find((u) => u.id === userId);
+
+  if (!user) return;
+
+  user.passwordHash = passwordHash;
+  user.updatedAt = updatedAt;
+}
+
 async function findUserByEmailDb(
   email: string,
   trx?: Knex.Transaction
@@ -77,7 +86,20 @@ async function markUserEmailVerifiedDb(
     });
 }
 
-// -------- PUBLIC MODEL API --------
+async function updateUserPasswordHashDb(
+  userId: string,
+  passwordHash: string,
+  updatedAt: Date,
+  trx?: Knex.Transaction
+): Promise<void> {
+  const db = getExecutor(trx);
+
+  await db<User>('User').where({ id: userId }).update({
+    passwordHash,
+    updatedAt,
+  });
+}
+
 export async function findUserByEmail(
   email: string,
   trx?: Knex.Transaction
@@ -107,4 +129,15 @@ export async function markUserEmailVerified(
   return useMock
     ? markUserEmailVerifiedMock(userId, verifiedAt)
     : markUserEmailVerifiedDb(userId, verifiedAt, trx);
+}
+
+export async function updateUserPasswordHash(
+  userId: string,
+  passwordHash: string,
+  updatedAt: Date,
+  trx?: Knex.Transaction
+): Promise<void> {
+  return useMock
+    ? updateUserPasswordHashMock(userId, passwordHash, updatedAt)
+    : updateUserPasswordHashDb(userId, passwordHash, updatedAt, trx);
 }
