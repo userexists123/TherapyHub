@@ -5,7 +5,7 @@ import { ApiError, apiFetch } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-messages';
 import { useAuth } from '@/context/AuthContext';
 import { getContextCapabilities } from '@/lib/context-capabilities';
-import type { CreateInviteResponse } from '@/types/invite';
+import type { CreateInviteResponse, InviteRole } from '@/types/invite';
 import {
   EmptyState,
   FieldError,
@@ -15,7 +15,7 @@ import {
   Toast,
 } from '../_components/Polish';
 
-const ROLE_OPTIONS = ['Member', 'Therapist', 'OrgAdmin'] as const;
+const ROLE_OPTIONS: InviteRole[] = ['Member', 'Therapist', 'OrgAdmin'];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type ToastState = {
@@ -29,7 +29,7 @@ export default function InvitesPage() {
   const canManageInvites = getContextCapabilities(currentContext).manageInvites;
 
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<(typeof ROLE_OPTIONS)[number]>('Member');
+  const [selectedRoles, setSelectedRoles] = useState<InviteRole[]>(['Member']);
   const [loading, setLoading] = useState(false);
   const [fieldError, setFieldError] = useState('');
   const [error, setError] = useState('');
@@ -46,6 +46,11 @@ export default function InvitesPage() {
 
     if (!EMAIL_PATTERN.test(normalizedEmail)) {
       setFieldError('Enter a valid email address.');
+      return false;
+    }
+
+    if (!selectedRoles.length) {
+      setFieldError('Select at least one role.');
       return false;
     }
 
@@ -69,7 +74,7 @@ export default function InvitesPage() {
         method: 'POST',
         body: JSON.stringify({
           email: normalizedEmail,
-          role,
+          roles: selectedRoles,
         }),
       });
 
@@ -79,7 +84,7 @@ export default function InvitesPage() {
         message: `Invite created for ${data.invite.email}.`,
       });
       setEmail('');
-      setRole('Member');
+      setSelectedRoles(['Member']);
     } catch (err: unknown) {
       const message =
         err instanceof ApiError
@@ -96,6 +101,19 @@ export default function InvitesPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  function toggleRole(role: InviteRole) {
+    setSelectedRoles((current) => {
+      if (current.includes(role)) {
+        const next = current.filter((item) => item !== role);
+        return next.length ? next : current;
+      }
+
+      return [...current, role];
+    });
+
+    if (fieldError) setFieldError('');
   }
 
   async function copyInviteUrl() {
@@ -146,7 +164,7 @@ export default function InvitesPage() {
       <PageHeader
         eyebrow="Organization onboarding"
         title="Invites"
-        description="Create role-based invite links for users joining this organization."
+        description="Create multi-role invite links for users joining this organization."
       />
 
       <SectionCard>
@@ -156,7 +174,7 @@ export default function InvitesPage() {
               Create organization invite
             </h2>
             <p className="mt-1 text-sm leading-6 text-[#7B6F63]">
-              Choose the exact role before sending the link. The backend will validate
+              Choose the exact role set before sending the link. The backend will validate
               token expiry, one-time use, and organization attachment during acceptance.
             </p>
 
@@ -188,22 +206,35 @@ export default function InvitesPage() {
               </div>
 
               <div>
-                <label className="text-sm font-medium text-[#6B5F53]">Role</label>
-                <select
-                  className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
-                  value={role}
-                  onChange={(e) =>
-                    setRole(e.target.value as (typeof ROLE_OPTIONS)[number])
-                  }
-                >
-                  {ROLE_OPTIONS.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
+                <fieldset className="space-y-3">
+                  <legend className="text-sm font-medium text-[#6B5F53]">Roles</legend>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {ROLE_OPTIONS.map((option) => {
+                      const checked = selectedRoles.includes(option);
+
+                      return (
+                        <label
+                          key={option}
+                          className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+                            checked
+                              ? 'border-[#C7AD93] bg-[#F8F4EE] text-[#4A4036]'
+                              : 'border-[#E5DDD2] bg-white text-[#6B5F53] hover:bg-[#FFFDF9]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleRole(option)}
+                            className="h-4 w-4 rounded border-[#D8CCBF] text-[#8B6B55] focus:ring-[#D6C3AE]"
+                          />
+                          <span>{option}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
                 <p className="mt-1 text-xs text-[#8A7C70]">
-                  Use OrgAdmin only for trusted operators who should manage this workspace.
+                  Multi-role invites are now supported. Use OrgAdmin only for trusted operators who should manage this workspace.
                 </p>
               </div>
 

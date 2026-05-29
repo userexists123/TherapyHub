@@ -15,7 +15,7 @@ import {
 import { getSessionResponse, setAuthenticatedSession } from '../utils/sessionAuth';
 
 export async function createOrgInviteHandler(req: Request, res: Response) {
-  const { email, role } = req.body ?? {};
+  const { email, roles, role } = req.body ?? {};
   const sessionUser = req.session.user;
   const activeContext = req.session.activeContext;
 
@@ -23,10 +23,10 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
     return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
   }
 
-  if (!email || !role) {
+  if (!email || (!Array.isArray(roles) && !role)) {
     return badRequest(
       res,
-      'Email and role are required.',
+      'Email and at least one role are required.',
       'VALIDATION_ERROR'
     );
   }
@@ -37,6 +37,7 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
       invitedByUserId: sessionUser.id,
       invitedByMembershipId: activeContext.membershipId,
       email,
+      roles,
       role,
     });
 
@@ -48,7 +49,7 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
       invite: {
         id: result.inviteId,
         email: result.email,
-        role: result.role,
+        roles: result.roles,
         expiresAt: result.expiresAt,
         inviteUrl,
       },
@@ -56,8 +57,8 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
   } catch (err) {
     console.error('CREATE INVITE ERROR:', err);
 
-    if (err instanceof Error && err.message === 'INVALID_ROLE') {
-      return badRequest(res, 'Invalid invite role.', 'INVALID_ROLE');
+    if (err instanceof Error && err.message === 'INVALID_ROLES') {
+      return badRequest(res, 'Invalid invite roles.', 'INVALID_ROLES');
     }
 
     if (err instanceof Error && err.message === 'INVITE_ALREADY_EXISTS') {

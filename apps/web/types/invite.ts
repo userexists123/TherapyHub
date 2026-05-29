@@ -9,7 +9,7 @@ export type InviteRole = 'OrgAdmin' | 'Therapist' | 'Member';
 
 export type InvitePreview = {
   email: string;
-  role: InviteRole;
+  roles: InviteRole[];
   orgId: string;
   orgName: string;
   status: InvitePreviewStatus;
@@ -26,7 +26,7 @@ export type CreateInviteResponse = {
   invite: {
     id: string;
     email: string;
-    role: InviteRole;
+    roles: InviteRole[];
     expiresAt: string;
     inviteUrl: string;
   };

@@ -9,7 +9,7 @@ import {
   markEmailVerificationTokenConsumed,
   type EmailVerificationToken,
 } from '../models/emailVerificationToken.model';
-import { markUserEmailVerified } from '../models/user.model';
+import { findUserById, markUserEmailVerified } from '../models/user.model';
 
 const useMock = process.env.USE_MOCK_DB === 'true';
 
@@ -81,7 +81,9 @@ function buildTokenRecord(input: {
   resendWindowCount?: number;
 }): EmailVerificationToken {
   const expiresAt = new Date(input.now.getTime() + TOKEN_TTL_MS);
-  const nextResendAllowedAt = new Date(input.now.getTime() + RESEND_COOLDOWN_MS);
+  const nextResendAllowedAt = new Date(
+    input.now.getTime() + RESEND_COOLDOWN_MS
+  );
 
   return {
     id: randomUUID(),
@@ -101,12 +103,18 @@ function buildTokenRecord(input: {
   };
 }
 
-export async function issueEmailVerificationToken(input: {
+function issueFreshRecord(input: {
   userId: string;
   email: string;
-  now?: Date;
-}): Promise<IssuedEmailVerificationToken> {
-  const now = input.now ?? new Date();
+  now: Date;
+  resendCount?: number;
+  lastResentAt?: Date | null;
+  resendWindowStartedAt?: Date;
+  resendWindowCount?: number;
+}): {
+  rawToken: string;
+  record: EmailVerificationToken;
+} {
   const rawToken = generateRawToken();
   const tokenHash = hashEmailVerificationToken(rawToken);
 
@@ -114,6 +122,29 @@ export async function issueEmailVerificationToken(input: {
     userId: input.userId,
     email: input.email,
     tokenHash,
+    now: input.now,
+    resendCount: input.resendCount,
+    lastResentAt: input.lastResentAt,
+    resendWindowStartedAt: input.resendWindowStartedAt,
+    resendWindowCount: input.resendWindowCount,
+  });
+
+  return {
+    rawToken,
+    record,
+  };
+}
+
+export async function issueEmailVerificationToken(input: {
+  userId: string;
+  email: string;
+  now?: Date;
+}): Promise<IssuedEmailVerificationToken> {
+  const now = input.now ?? new Date();
+
+  const { rawToken, record } = issueFreshRecord({
+    userId: input.userId,
+    email: input.email,
     now,
   });
 
@@ -145,10 +176,40 @@ export async function resendEmailVerificationToken(input: {
     );
 
     if (!currentToken) {
-      throw new EmailVerificationError(
-        'EMAIL_VERIFICATION_TOKEN_NOT_FOUND',
-        'No active email verification token exists for this user.'
-      );
+      const user = await findUserById(input.userId, trx);
+
+      if (!user) {
+        throw new EmailVerificationError(
+          'EMAIL_VERIFICATION_TOKEN_NOT_FOUND',
+          'No active email verification token exists for this user.'
+        );
+      }
+
+      if (user.emailVerifiedAt) {
+        throw new EmailVerificationError(
+          'EMAIL_ALREADY_VERIFIED',
+          'Your email is already verified.'
+        );
+      }
+
+      const { rawToken, record } = issueFreshRecord({
+        userId: user.id,
+        email: user.email,
+        now,
+        resendCount: 1,
+        lastResentAt: now,
+        resendWindowStartedAt: now,
+        resendWindowCount: 1,
+      });
+
+      await createEmailVerificationToken(record, trx);
+
+      return {
+        record,
+        rawToken,
+        expiresAt: record.expiresAt,
+        nextResendAllowedAt: record.nextResendAllowedAt,
+      };
     }
 
     if (currentToken.nextResendAllowedAt.getTime() > now.getTime()) {
@@ -166,6 +227,7 @@ export async function resendEmailVerificationToken(input: {
     const resendWindowStartedAt = isSameWindow
       ? currentToken.resendWindowStartedAt
       : now;
+
     const resendWindowCount = isSameWindow
       ? currentToken.resendWindowCount + 1
       : 1;
@@ -182,13 +244,9 @@ export async function resendEmailVerificationToken(input: {
       );
     }
 
-    const rawToken = generateRawToken();
-    const tokenHash = hashEmailVerificationToken(rawToken);
-
-    const nextToken = buildTokenRecord({
+    const { rawToken, record: nextToken } = issueFreshRecord({
       userId: currentToken.userId,
       email: currentToken.email,
-      tokenHash,
       now,
       resendCount: currentToken.resendCount + 1,
       lastResentAt: now,
