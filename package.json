@@ -17,6 +17,9 @@
   "lint-staged": {
     "**/*.{js,ts,tsx}": "eslint"
   },
+  "overrides": {
+  "lru-cache": "^11.2.2"
+  },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",
     "@types/express-session": "^1.18.2",
