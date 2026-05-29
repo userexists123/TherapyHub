@@ -1,6 +1,7 @@
 import crypto, { randomUUID } from 'crypto';
 import { getDb } from '../db/knex';
 import type { OrgRole } from '../auth/roles';
+import { normalizeOrgRoles } from '../auth/roles';
 import {
   getOrganizationById,
   type OrganizationCategory,
@@ -26,7 +27,7 @@ type InviteableRole = Extract<OrgRole, 'OrgAdmin' | 'Therapist' | 'Member'>;
 
 export type InvitePreview = {
   email: string;
-  role: InviteableRole;
+  roles: InviteableRole[];
   orgId: string;
   orgName: string;
   status: 'valid' | 'expired' | 'used' | 'revoked' | 'invalid';
@@ -61,10 +62,19 @@ function generateInviteToken(): string {
   return crypto.randomBytes(32).toString('hex');
 }
 
-function assertInviteableRole(role: string): asserts role is InviteableRole {
-  if (!ALLOWED_INVITE_ROLES.includes(role as InviteableRole)) {
-    throw new Error('INVALID_ROLE');
+function normalizeInviteableRoles(value: unknown): InviteableRole[] {
+  const rawRoles =
+    Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+
+  const roles = normalizeOrgRoles(rawRoles).filter((role): role is InviteableRole =>
+    ALLOWED_INVITE_ROLES.includes(role as InviteableRole)
+  );
+
+  if (!roles.length) {
+    throw new Error('INVALID_ROLES');
   }
+
+  return roles;
 }
 
 function deriveInviteState(invite: OrgInvite | null): InvitePreview['status'] {
@@ -80,10 +90,11 @@ export async function createInvite(input: {
   invitedByUserId: string;
   invitedByMembershipId?: string | null;
   email: string;
-  role: string;
+  roles?: unknown;
+  role?: unknown;
 }) {
   const normalizedEmail = normalizeEmail(input.email);
-  assertInviteableRole(input.role);
+  const roles = normalizeInviteableRoles(input.roles ?? input.role);
 
   const org = await getOrganizationById(input.orgId);
   if (!org) {
@@ -104,7 +115,7 @@ export async function createInvite(input: {
     id: randomUUID(),
     orgId: input.orgId,
     email: normalizedEmail,
-    role: input.role,
+    roles,
     tokenHash,
     invitedByUserId: input.invitedByUserId,
     status: 'pending',
@@ -130,7 +141,7 @@ export async function createInvite(input: {
         targetId: invite.id,
         metadata: {
           email: invite.email,
-          roles: [invite.role],
+          roles: invite.roles,
           expiresAt: invite.expiresAt.toISOString(),
         },
       },
@@ -141,7 +152,7 @@ export async function createInvite(input: {
   return {
     inviteId: invite.id,
     email: invite.email,
-    role: invite.role,
+    roles: invite.roles,
     expiresAt: invite.expiresAt,
     inviteToken: rawToken,
   };
@@ -154,7 +165,7 @@ export async function getInvitePreviewByToken(token: string): Promise<InvitePrev
   if (!invite) {
     return {
       email: '',
-      role: 'Member',
+      roles: ['Member'],
       orgId: '',
       orgName: '',
       status: 'invalid',
@@ -167,7 +178,7 @@ export async function getInvitePreviewByToken(token: string): Promise<InvitePrev
 
   return {
     email: invite.email,
-    role: invite.role as InviteableRole,
+    roles: invite.roles as InviteableRole[],
     orgId: invite.orgId,
     orgName: org?.name ?? 'Organization',
     status,
@@ -217,20 +228,23 @@ export async function acceptInvite(input: {
     updatedAt: now,
   };
 
-  const db = getDb();
-
   let membershipId: string | null = null;
 
-  await db.transaction(async (trx) => {
+  await getDb().transaction(async (trx) => {
     await createUser(user, trx);
 
-    const existingMembership = await findMembershipByUserAndOrg(user.id, invite.orgId, trx);
+    const existingMembership = await findMembershipByUserAndOrg(
+      user.id,
+      invite.orgId,
+      trx
+    );
+
     if (!existingMembership) {
       const membership = {
         id: randomUUID(),
         orgId: invite.orgId,
         userId: user.id,
-        roles: [invite.role],
+        roles: invite.roles,
         createdAt: now,
         updatedAt: now,
       };
@@ -255,7 +269,7 @@ export async function acceptInvite(input: {
         targetId: invite.id,
         metadata: {
           email: invite.email,
-          roles: [invite.role],
+          roles: invite.roles,
           acceptedByUserId: user.id,
         },
       },
@@ -278,7 +292,7 @@ export async function acceptInvite(input: {
       membershipId,
       kind: org.kind,
       category: org.category,
-      roles: [invite.role],
+      roles: invite.roles,
     },
   };
 }

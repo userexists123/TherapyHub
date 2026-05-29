@@ -68,7 +68,7 @@ describe('AcceptInvitePage', () => {
         invite: {
           email: 'new.member@example.com',
           orgName: 'Acme Org',
-          role: 'Member',
+          roles: ['Member'],
           status: 'valid',
         },
       })
@@ -143,7 +143,7 @@ describe('AcceptInvitePage', () => {
       invite: {
         email: 'new.member@example.com',
         orgName: 'Acme Org',
-        role: 'Member',
+        roles: ['Member'],
         status: 'expired',
       },
     });

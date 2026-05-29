@@ -61,6 +61,7 @@ export const ERROR_MESSAGE_MAP = {
   INVITE_EMAIL_ALREADY_REGISTERED: 'An account with this invite email already exists. Please log in instead.',
   INVITE_EMAIL_MISMATCH: 'Sign in with the email address this invite was sent to.',
   INVITE_ROLE_INVALID: 'This invite role is not valid for the current organization context.',
+  INVALID_ROLES: 'Select at least one valid invite role.',
   INVITE_DISABLED_FOR_CONTEXT: 'Invites are not available for this context.',
 
   THERAPIST_PROFILE_NOT_FOUND: 'No therapist profile exists yet for this account.',

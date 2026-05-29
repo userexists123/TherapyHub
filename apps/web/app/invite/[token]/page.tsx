@@ -150,7 +150,7 @@ export default function AcceptInvitePage() {
           <h1 className="text-2xl font-semibold text-[#4A4036]">Accept your invite</h1>
           <p className="text-sm text-[#7B6F63]">
             Join <span className="font-medium text-[#4A4036]">{invite.orgName}</span> as{' '}
-            <span className="font-medium text-[#4A4036]">{invite.role}</span>
+            <span className="font-medium text-[#4A4036]">{invite.roles.join(', ')}</span>
           </p>
         </div>
 
