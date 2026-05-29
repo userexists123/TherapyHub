@@ -9,7 +9,7 @@ jest.mock('@/lib/api', () => {
     status: number;
     code?: string;
 
-    constructor(status: number, message: string, data = {}, code?: string) {
+    constructor(status: number, message: string, _data = {}, code?: string) {
       super(message);
       this.status = status;
       this.code = code;
