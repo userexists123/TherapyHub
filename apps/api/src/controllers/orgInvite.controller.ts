@@ -3,16 +3,74 @@ import {
   acceptInvite,
   createInvite,
   getInvitePreviewByToken,
+  getInvitesForOrg,
 } from '../services/orgInvite.service';
 import {
   badRequest,
   conflict,
+  forbidden,
   gone,
   internalServerError,
   notFound,
   unauthorized,
 } from '../utils/authResponses';
 import { getSessionResponse, setAuthenticatedSession } from '../utils/sessionAuth';
+
+function parsePositiveInteger(
+  value: unknown,
+  fallback: number,
+  maxValue?: number
+): number {
+  const rawValue = Array.isArray(value) ? value[0] : value;
+  const parsed =
+    typeof rawValue === 'string' || typeof rawValue === 'number'
+      ? Number(rawValue)
+      : Number.NaN;
+
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+
+  const normalized = Math.max(Math.floor(parsed), 1);
+  return maxValue ? Math.min(normalized, maxValue) : normalized;
+}
+
+function handleInviteError(err: unknown, res: Response) {
+  if (err instanceof Error && err.message === 'INVALID_ROLES') {
+    return badRequest(res, 'Invalid invite roles.', 'INVALID_ROLES');
+  }
+
+  if (err instanceof Error && err.message === 'INVALID_INVITE_ROLE_COMBINATION') {
+    return badRequest(
+      res,
+      'Invalid invite role combination for this organization context.',
+      'INVALID_INVITE_ROLE_COMBINATION'
+    );
+  }
+
+  if (err instanceof Error && err.message === 'INVITES_DISABLED_FOR_CONTEXT') {
+    return forbidden(
+      res,
+      [],
+      'Invites are disabled for this organization context.',
+      'INVITES_DISABLED_FOR_CONTEXT'
+    );
+  }
+
+  if (err instanceof Error && err.message === 'INVITE_ALREADY_EXISTS') {
+    return conflict(
+      res,
+      'An active invite already exists for this email in this organization.',
+      'INVITE_ALREADY_EXISTS'
+    );
+  }
+
+  if (err instanceof Error && err.message === 'ORG_NOT_FOUND') {
+    return notFound(res, 'Organization not found.', 'ORG_NOT_FOUND');
+  }
+
+  return internalServerError(res);
+}
 
 export async function createOrgInviteHandler(req: Request, res: Response) {
   const { email, roles, role } = req.body ?? {};
@@ -50,30 +108,44 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
         id: result.inviteId,
         email: result.email,
         roles: result.roles,
+        status: result.status,
         expiresAt: result.expiresAt,
+        createdAt: result.createdAt,
         inviteUrl,
       },
     });
   } catch (err) {
     console.error('CREATE INVITE ERROR:', err);
+    return handleInviteError(err, res);
+  }
+}
 
-    if (err instanceof Error && err.message === 'INVALID_ROLES') {
-      return badRequest(res, 'Invalid invite roles.', 'INVALID_ROLES');
-    }
+export async function listOrgInvitesHandler(req: Request, res: Response) {
+  const sessionUser = req.session.user;
+  const activeContext = req.session.activeContext;
 
-    if (err instanceof Error && err.message === 'INVITE_ALREADY_EXISTS') {
-      return conflict(
-        res,
-        'An active invite already exists for this email in this organization.',
-        'INVITE_ALREADY_EXISTS'
-      );
-    }
+  if (!sessionUser?.id || !activeContext?.orgId) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
 
-    if (err instanceof Error && err.message === 'ORG_NOT_FOUND') {
-      return notFound(res, 'Organization not found.', 'ORG_NOT_FOUND');
-    }
+  const page = parsePositiveInteger(req.query.page, 1);
+  const pageSize = parsePositiveInteger(req.query.pageSize, 20, 50);
 
-    return internalServerError(res);
+  try {
+    const result = await getInvitesForOrg({
+      orgId: activeContext.orgId,
+      page,
+      pageSize,
+    });
+
+    return res.json({
+      ok: true,
+      invites: result.invites,
+      pagination: result.pagination,
+    });
+  } catch (err) {
+    console.error('LIST INVITES ERROR:', err);
+    return handleInviteError(err, res);
   }
 }
 

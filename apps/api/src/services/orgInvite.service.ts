@@ -11,8 +11,10 @@ import {
   createOrgInvite,
   findOrgInviteByTokenHash,
   findPendingInviteByOrgAndEmail,
+  listOrgInvites,
   markInviteAccepted,
   type OrgInvite,
+  type OrgInviteStatus,
 } from '../models/orgInvite.model';
 import { findUserByEmail, createUser } from '../models/user.model';
 import {
@@ -24,6 +26,8 @@ import type { User } from '../types/user';
 import { writeAuditLog } from './auditLog.service';
 
 type InviteableRole = Extract<OrgRole, 'OrgAdmin' | 'Therapist' | 'Member'>;
+
+export type InviteLifecycleStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
 
 export type InvitePreview = {
   email: string;
@@ -47,8 +51,49 @@ export type AcceptedInviteUser = {
   } | null;
 };
 
+export type InviteListItem = {
+  id: string;
+  email: string;
+  roles: InviteableRole[];
+  status: InviteLifecycleStatus;
+  storedStatus: OrgInviteStatus;
+  expiresAt: Date;
+  acceptedAt: Date | null;
+  acceptedByUserId: string | null;
+  invitedByUserId: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type InviteListResult = {
+  invites: InviteListItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+    hasNextPage: boolean;
+    hasPreviousPage: boolean;
+  };
+};
+
 const INVITE_TTL_DAYS = 7;
+const MIN_PAGE = 1;
+const DEFAULT_PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 50;
+
 const ALLOWED_INVITE_ROLES: InviteableRole[] = ['OrgAdmin', 'Therapist', 'Member'];
+
+const CONSUMER_ORG_INVITE_ROLE_SETS: readonly InviteableRole[][] = [
+  ['Member'],
+  ['OrgAdmin', 'Member'],
+];
+
+const PROVIDER_ORG_INVITE_ROLE_SETS: readonly InviteableRole[][] = [
+  ['Therapist'],
+  ['OrgAdmin'],
+  ['OrgAdmin', 'Therapist'],
+];
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -77,12 +122,108 @@ function normalizeInviteableRoles(value: unknown): InviteableRole[] {
   return roles;
 }
 
+function sameRoleSet(
+  incomingRoles: readonly InviteableRole[],
+  allowedRoles: readonly InviteableRole[]
+) {
+  return (
+    incomingRoles.length === allowedRoles.length &&
+    allowedRoles.every((role) => incomingRoles.includes(role))
+  );
+}
+
+function getAllowedInviteRoleSets(kind: OrganizationKind): readonly InviteableRole[][] {
+  if (kind === 'consumer_org') {
+    return CONSUMER_ORG_INVITE_ROLE_SETS;
+  }
+
+  if (kind === 'provider_org') {
+    return PROVIDER_ORG_INVITE_ROLE_SETS;
+  }
+
+  return [];
+}
+
+function normalizeRolesForContext(
+  kind: OrganizationKind,
+  value: unknown
+): InviteableRole[] {
+  const roles = normalizeInviteableRoles(value);
+  const allowedRoleSets = getAllowedInviteRoleSets(kind);
+
+  if (!allowedRoleSets.length) {
+    throw new Error('INVITES_DISABLED_FOR_CONTEXT');
+  }
+
+  const matchingRoleSet = allowedRoleSets.find((allowedRoles) =>
+    sameRoleSet(roles, allowedRoles)
+  );
+
+  if (!matchingRoleSet) {
+    throw new Error('INVALID_INVITE_ROLE_COMBINATION');
+  }
+
+  return [...matchingRoleSet];
+}
+
 function deriveInviteState(invite: OrgInvite | null): InvitePreview['status'] {
   if (!invite) return 'invalid';
   if (invite.status === 'revoked') return 'revoked';
   if (invite.status === 'accepted') return 'used';
-  if (invite.expiresAt.getTime() < Date.now()) return 'expired';
+  if (invite.status === 'expired' || invite.expiresAt.getTime() < Date.now()) return 'expired';
   return 'valid';
+}
+
+function deriveInviteLifecycleStatus(invite: OrgInvite): InviteLifecycleStatus {
+  if (invite.status === 'accepted') return 'accepted';
+  if (invite.status === 'revoked') return 'revoked';
+  if (invite.status === 'expired' || invite.expiresAt.getTime() < Date.now()) {
+    return 'expired';
+  }
+
+  return 'pending';
+}
+
+function clampPagination(input?: {
+  page?: number;
+  pageSize?: number;
+}) {
+  const page = Number.isFinite(input?.page)
+    ? Math.max(Math.floor(input?.page ?? MIN_PAGE), MIN_PAGE)
+    : MIN_PAGE;
+
+  const pageSize = Number.isFinite(input?.pageSize)
+    ? Math.min(
+        Math.max(Math.floor(input?.pageSize ?? DEFAULT_PAGE_SIZE), 1),
+        MAX_PAGE_SIZE
+      )
+    : DEFAULT_PAGE_SIZE;
+
+  return {
+    page,
+    pageSize,
+    offset: (page - 1) * pageSize,
+  };
+}
+
+function mapInviteListItem(invite: OrgInvite): InviteListItem {
+  return {
+    id: invite.id,
+    email: invite.email,
+    roles: invite.roles as InviteableRole[],
+    status: deriveInviteLifecycleStatus(invite),
+    storedStatus: invite.status,
+    expiresAt: invite.expiresAt,
+    acceptedAt: invite.acceptedAt,
+    acceptedByUserId: invite.acceptedByUserId,
+    invitedByUserId: invite.invitedByUserId,
+    createdAt: invite.createdAt,
+    updatedAt: invite.updatedAt,
+  };
+}
+
+export function getInviteRoleRulesForContext(kind: OrganizationKind) {
+  return getAllowedInviteRoleSets(kind).map((roles) => [...roles]);
 }
 
 export async function createInvite(input: {
@@ -94,12 +235,13 @@ export async function createInvite(input: {
   role?: unknown;
 }) {
   const normalizedEmail = normalizeEmail(input.email);
-  const roles = normalizeInviteableRoles(input.roles ?? input.role);
 
   const org = await getOrganizationById(input.orgId);
   if (!org) {
     throw new Error('ORG_NOT_FOUND');
   }
+
+  const roles = normalizeRolesForContext(org.kind, input.roles ?? input.role);
 
   const existing = await findPendingInviteByOrgAndEmail(input.orgId, normalizedEmail);
   if (existing && existing.expiresAt.getTime() >= Date.now()) {
@@ -153,7 +295,9 @@ export async function createInvite(input: {
     inviteId: invite.id,
     email: invite.email,
     roles: invite.roles,
+    status: deriveInviteLifecycleStatus(invite),
     expiresAt: invite.expiresAt,
+    createdAt: invite.createdAt,
     inviteToken: rawToken,
   };
 }
@@ -186,6 +330,46 @@ export async function getInvitePreviewByToken(token: string): Promise<InvitePrev
   };
 }
 
+export async function getInvitesForOrg(input: {
+  orgId: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<InviteListResult> {
+  const org = await getOrganizationById(input.orgId);
+  if (!org) {
+    throw new Error('ORG_NOT_FOUND');
+  }
+
+  if (!getAllowedInviteRoleSets(org.kind).length) {
+    throw new Error('INVITES_DISABLED_FOR_CONTEXT');
+  }
+
+  const pagination = clampPagination({
+    page: input.page,
+    pageSize: input.pageSize,
+  });
+
+  const result = await listOrgInvites({
+    orgId: input.orgId,
+    limit: pagination.pageSize,
+    offset: pagination.offset,
+  });
+
+  const totalPages = Math.ceil(result.total / pagination.pageSize);
+
+  return {
+    invites: result.invites.map(mapInviteListItem),
+    pagination: {
+      page: pagination.page,
+      pageSize: pagination.pageSize,
+      total: result.total,
+      totalPages,
+      hasNextPage: pagination.page < totalPages,
+      hasPreviousPage: pagination.page > 1,
+    },
+  };
+}
+
 export async function acceptInvite(input: {
   token: string;
   password: string;
@@ -206,7 +390,7 @@ export async function acceptInvite(input: {
     throw new Error('INVITE_REVOKED');
   }
 
-  if (invite.expiresAt.getTime() < Date.now()) {
+  if (invite.status === 'expired' || invite.expiresAt.getTime() < Date.now()) {
     throw new Error('INVITE_EXPIRED');
   }
 
