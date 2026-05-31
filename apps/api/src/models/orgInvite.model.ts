@@ -20,6 +20,11 @@ export interface OrgInvite {
   updatedAt: Date;
 }
 
+export interface OrgInviteListResult {
+  invites: OrgInvite[];
+  total: number;
+}
+
 type OrgInviteRow = Omit<OrgInvite, 'roles'> & {
   roles: unknown;
 };
@@ -99,6 +104,31 @@ export async function findPendingInviteByOrgAndEmail(
       .first()) ?? null;
 
   return row ? normalizeInvite(row) : null;
+}
+
+export async function listOrgInvites(input: {
+  orgId: string;
+  limit: number;
+  offset: number;
+  trx?: Knex.Transaction;
+}): Promise<OrgInviteListResult> {
+  const db = getExecutor(input.trx);
+
+  const rows = await db<OrgInviteRow>('OrgInvite')
+    .where({ orgId: input.orgId })
+    .orderBy('createdAt', 'desc')
+    .limit(input.limit)
+    .offset(input.offset);
+
+  const countRow = await db('OrgInvite')
+    .where({ orgId: input.orgId })
+    .count<{ count: string | number }>({ count: '*' })
+    .first();
+
+  return {
+    invites: rows.map(normalizeInvite),
+    total: Number(countRow?.count ?? 0),
+  };
 }
 
 export async function updateOrgInvite(
