@@ -11,7 +11,6 @@ import {
   resolveDefaultActiveContextForUser,
   type SessionActiveContext,
 } from '../models/membership.model';
-import { bootstrapPersonalConsumerForUser } from './onboarding.service';
 import type { AuthenticatedUser } from './auth.service';
 import type { User } from '../types/user';
 
@@ -240,6 +239,7 @@ export async function loginOrCreateUserFromGoogleProfile(
       }
 
       await touchProviderAccountLogin(linkedAccount.id, now, trx);
+
       result = toAuthenticatedUser(
         user,
         await resolveDefaultActiveContextForUser(user.id, trx)
@@ -302,15 +302,6 @@ export async function loginOrCreateUserFromGoogleProfile(
 
     await createUser(user, trx);
 
-    const context = await bootstrapPersonalConsumerForUser(
-      {
-        userId: user.id,
-        email: user.email,
-        fullName: user.fullName,
-      },
-      trx
-    );
-
     await createProviderAccount(
       {
         id: randomUUID(),
@@ -328,13 +319,7 @@ export async function loginOrCreateUserFromGoogleProfile(
       trx
     );
 
-    result = toAuthenticatedUser(user, {
-      orgId: context.orgId,
-      membershipId: context.membershipId,
-      kind: context.kind,
-      category: context.category,
-      roles: context.roles,
-    });
+    result = toAuthenticatedUser(user, null);
   });
 
   if (!result) {

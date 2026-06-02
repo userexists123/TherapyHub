@@ -56,11 +56,24 @@ export type AuthResponse = {
   user: User | null;
   activeContext?: ActiveContext | null;
   orgContext?: OrgContext | null;
+  onboardingRequired?: boolean;
   verification?: {
     required: boolean;
     emailSent: boolean;
     nextResendAllowedAt: string | null;
   };
+};
+
+export type CompleteOnboardingInput = {
+  orgSetup?:
+    | {
+        type: 'solo';
+      }
+    | {
+        name: string;
+        type: 'clinic' | 'company';
+        providerFounderIsTherapist?: boolean;
+      };
 };
 
 export type ResendVerificationResponse = {

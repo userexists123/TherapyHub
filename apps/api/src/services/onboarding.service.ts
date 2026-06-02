@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { Knex } from 'knex';
+import { getDb } from '../db/knex';
 import {
   createOrganization,
   getContextForOrganizationType,
@@ -7,7 +8,12 @@ import {
   type OrganizationKind,
   type OrganizationType,
 } from '../models/organization.model';
-import { createMembership } from '../models/membership.model';
+import {
+  createMembership,
+  resolveDefaultActiveContextForUser,
+  type SessionActiveContext,
+} from '../models/membership.model';
+import { findUserById } from '../models/user.model';
 import type { OrgRole } from '../auth/roles';
 
 type BootstrapOrganizationInput = {
@@ -35,6 +41,22 @@ type BootstrapOrganizationResult = {
   kind: OrganizationKind;
   category: OrganizationCategory;
   membershipId: string;
+};
+
+export type CompleteOnboardingOrganizationInput =
+  | {
+      type: 'solo';
+      name?: string;
+    }
+  | {
+      type: Exclude<OrganizationType, 'solo'>;
+      name: string;
+      providerFounderIsTherapist?: boolean;
+    };
+
+export type CompleteOnboardingInput = {
+  userId: string;
+  orgSetup?: CompleteOnboardingOrganizationInput;
 };
 
 function buildSlug(seed: string): string {
@@ -74,6 +96,18 @@ function getFounderRolesForOrganization(
   }
 
   return ['OrgAdmin'];
+}
+
+function toSessionActiveContext(
+  result: BootstrapOrganizationResult
+): SessionActiveContext {
+  return {
+    orgId: result.orgId,
+    membershipId: result.membershipId,
+    kind: result.kind,
+    category: result.category,
+    roles: result.roles,
+  };
 }
 
 export async function bootstrapOrganizationForUser(
@@ -144,8 +178,6 @@ export async function bootstrapPersonalConsumerForUser(
       id: orgId,
       name: buildPersonalConsumerName(input),
       slug: buildSlug(orgId),
-      // Keep the legacy type populated with an existing allowed value while the
-      // product-facing context is represented by kind/category.
       type: 'company',
       kind: 'personal_consumer',
       category: 'individual',
@@ -190,8 +222,6 @@ export async function bootstrapSoloProviderForUser(
       id: orgId,
       name: buildSoloProviderName(input),
       slug: buildSlug(orgId),
-      // Keep the legacy type populated with an existing allowed value while the
-      // product-facing context is represented by kind/category.
       type: 'solo',
       kind: 'solo_provider',
       category: 'solo',
@@ -220,4 +250,66 @@ export async function bootstrapSoloProviderForUser(
     category: 'solo',
     membershipId,
   };
+}
+
+export async function completeOnboardingForUser(
+  input: CompleteOnboardingInput
+): Promise<SessionActiveContext> {
+  const db = getDb();
+  let activeContext: SessionActiveContext | null = null;
+
+  await db.transaction(async (trx) => {
+    const user = await findUserById(input.userId, trx);
+
+    if (!user) {
+      throw new Error('USER_NOT_FOUND');
+    }
+
+    const existingContext = await resolveDefaultActiveContextForUser(
+      user.id,
+      trx
+    );
+
+    if (existingContext) {
+      throw new Error('ONBOARDING_ALREADY_COMPLETED');
+    }
+
+    const result =
+      input.orgSetup?.type === 'solo'
+        ? await bootstrapSoloProviderForUser(
+            {
+              userId: user.id,
+              email: user.email,
+              fullName: user.fullName,
+            },
+            trx
+          )
+        : input.orgSetup
+          ? await bootstrapOrganizationForUser(
+              {
+                userId: user.id,
+                organizationName: input.orgSetup.name,
+                organizationType: input.orgSetup.type,
+                providerFounderIsTherapist:
+                  input.orgSetup.providerFounderIsTherapist,
+              },
+              trx
+            )
+          : await bootstrapPersonalConsumerForUser(
+              {
+                userId: user.id,
+                email: user.email,
+                fullName: user.fullName,
+              },
+              trx
+            );
+
+    activeContext = toSessionActiveContext(result);
+  });
+
+  if (!activeContext) {
+    throw new Error('ONBOARDING_FAILED');
+  }
+
+  return activeContext;
 }

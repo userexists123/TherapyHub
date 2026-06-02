@@ -34,6 +34,7 @@ import {
   getGoogleProfileFromCode,
   loginOrCreateUserFromGoogleProfile,
 } from '../services/googleOAuth.service';
+import { completeOnboardingForUser } from '../services/onboarding.service';
 import {
   badRequest,
   conflict,
@@ -236,6 +237,26 @@ function sendPasswordResetError(res: Response, err: PasswordResetError) {
   return internalServerError(res);
 }
 
+function sendOrgSetupParseError(res: Response, err: unknown) {
+  if (err instanceof Error && err.message === 'ORG_NAME_REQUIRED') {
+    return badRequest(
+      res,
+      'Organization name is required when creating a clinic or consumer organization.',
+      'ORG_NAME_REQUIRED'
+    );
+  }
+
+  if (err instanceof Error && err.message === 'INVALID_ORG_TYPE') {
+    return badRequest(
+      res,
+      'Organization type must be solo, clinic, or company.',
+      'INVALID_ORG_TYPE'
+    );
+  }
+
+  return badRequest(res, 'Invalid onboarding payload.', 'VALIDATION_ERROR');
+}
+
 export async function checkEmail(req: Request, res: Response) {
   const result = await validateEmailForRegistration(req.body?.email);
 
@@ -296,23 +317,7 @@ export async function register(req: Request, res: Response) {
   try {
     orgSetup = parseRegisterOrgSetup(req.body);
   } catch (err) {
-    if (err instanceof Error && err.message === 'ORG_NAME_REQUIRED') {
-      return badRequest(
-        res,
-        'Organization name is required when creating a clinic or consumer organization.',
-        'ORG_NAME_REQUIRED'
-      );
-    }
-
-    if (err instanceof Error && err.message === 'INVALID_ORG_TYPE') {
-      return badRequest(
-        res,
-        'Organization type must be solo, clinic, or company.',
-        'INVALID_ORG_TYPE'
-      );
-    }
-
-    return badRequest(res, 'Invalid registration payload.', 'VALIDATION_ERROR');
+    return sendOrgSetupParseError(res, err);
   }
 
   try {
@@ -352,6 +357,50 @@ export async function register(req: Request, res: Response) {
     }
 
     return internalServerError(res);
+  }
+}
+
+export async function completeOnboarding(req: Request, res: Response) {
+  if (!req.session.user?.id) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
+
+  let orgSetup: RegisterOrgSetupInput | undefined;
+
+  try {
+    orgSetup = parseRegisterOrgSetup(req.body ?? {});
+  } catch (err) {
+    return sendOrgSetupParseError(res, err);
+  }
+
+  try {
+    const activeContext = await completeOnboardingForUser({
+      userId: req.session.user.id,
+      orgSetup,
+    });
+
+    setActiveContext(req, activeContext);
+
+    return res.status(201).json({
+      ok: true,
+      ...getSessionResponse(req),
+    });
+  } catch (err) {
+    console.error('COMPLETE ONBOARDING ERROR:', err);
+
+    if (err instanceof Error && err.message === 'USER_NOT_FOUND') {
+      return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+    }
+
+    if (err instanceof Error && err.message === 'ONBOARDING_ALREADY_COMPLETED') {
+      return conflict(
+        res,
+        'This account has already completed onboarding.',
+        'ONBOARDING_ALREADY_COMPLETED'
+      );
+    }
+
+    return internalServerError(res, 'Onboarding could not be completed.', 'ONBOARDING_FAILED');
   }
 }
 
@@ -531,7 +580,11 @@ export async function googleOAuthCallback(req: Request, res: Response) {
           );
         }
 
-        return res.redirect(buildFrontendRedirect(returnTo));
+        const destination = user.activeContext
+          ? returnTo
+          : '/onboarding/choose-path';
+
+        return res.redirect(buildFrontendRedirect(destination));
       });
     });
   } catch (err) {

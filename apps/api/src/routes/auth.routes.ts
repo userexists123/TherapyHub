@@ -14,6 +14,7 @@ import {
   resetPassword,
   googleOAuthStart,
   googleOAuthCallback,
+  completeOnboarding,
 } from '../controllers/auth.controller';
 import { requireAuth } from '../middleware/requireAuth';
 import {
@@ -66,6 +67,8 @@ authRouter.post(
   resetPasswordTokenLimiter,
   resetPassword
 );
+
+authRouter.post('/complete-onboarding', requireAuth, completeOnboarding);
 
 authRouter.get('/contexts', requireAuth, getContexts);
 authRouter.post('/switch-context', requireAuth, switchContext);

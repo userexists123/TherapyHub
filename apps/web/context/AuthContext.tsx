@@ -13,6 +13,7 @@ import { resetCsrfToken } from '@/lib/csrf';
 import type {
   ActiveContext,
   AuthResponse,
+  CompleteOnboardingInput,
   ContextsResponse,
   OrgContext,
   OrgRole,
@@ -49,8 +50,10 @@ type AuthContextType = {
   contextsLoading: boolean;
   loading: boolean;
   isAuthenticated: boolean;
+  onboardingRequired: boolean;
   login: (input: LoginInput) => Promise<AuthResponse>;
   register: (input: RegisterInput) => Promise<AuthResponse>;
+  completeOnboarding: (input: CompleteOnboardingInput) => Promise<AuthResponse>;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
   refreshContexts: () => Promise<void>;
@@ -104,12 +107,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [contexts, setContexts] = useState<UserContext[]>([]);
   const [contextsLoading, setContextsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [onboardingRequired, setOnboardingRequired] = useState(false);
 
   const clearAuth = useCallback(() => {
     setUser(null);
     setActiveContext(null);
     setOrgContext(null);
     setContexts([]);
+    setOnboardingRequired(false);
     resetCsrfToken();
   }, []);
 
@@ -122,6 +127,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(data.user);
     setActiveContext(nextActiveContext);
     setOrgContext(deriveOrgContext(nextActiveContext, data.orgContext ?? null));
+    setOnboardingRequired(Boolean(data.user && !nextActiveContext));
+
+    if (!data.user || !nextActiveContext) {
+      setContexts([]);
+    }
   }, []);
 
   const refreshAuth = useCallback(async () => {
@@ -150,11 +160,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
 
       resetCsrfToken();
-      await refreshAuth();
+      applyAuthResponse(data);
 
       return data;
     },
-    [refreshAuth]
+    [applyAuthResponse]
   );
 
   const register = useCallback(
@@ -165,11 +175,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
 
       resetCsrfToken();
-      await refreshAuth();
+      applyAuthResponse(data);
 
       return data;
     },
-    [refreshAuth]
+    [applyAuthResponse]
+  );
+
+  const completeOnboarding = useCallback(
+    async (input: CompleteOnboardingInput) => {
+      const data = await apiFetch<AuthResponse>('/auth/complete-onboarding', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+
+      applyAuthResponse(data);
+      return data;
+    },
+    [applyAuthResponse]
   );
 
   const logout = useCallback(async () => {
@@ -183,7 +206,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [clearAuth]);
 
   const refreshContexts = useCallback(async () => {
-    if (!user) {
+    if (!user || !activeContext || onboardingRequired) {
       setContexts([]);
       return;
     }
@@ -199,7 +222,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setContextsLoading(false);
     }
-  }, [user]);
+  }, [activeContext, onboardingRequired, user]);
 
   const switchContext = useCallback(
     async (membershipId: string) => {
@@ -209,9 +232,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
 
       applyAuthResponse(data);
-      await refreshContexts();
+
+      const nextActiveContext = toActiveContext(
+        data.activeContext ?? null,
+        data.orgContext ?? null
+      );
+
+      if (nextActiveContext) {
+        const contextsData = await apiFetch<ContextsResponse>('/auth/contexts', {
+          method: 'GET',
+        });
+
+        setContexts(contextsData.contexts);
+      } else {
+        setContexts([]);
+      }
     },
-    [applyAuthResponse, refreshContexts]
+    [applyAuthResponse]
   );
 
   useEffect(() => {
@@ -238,13 +275,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAuth, clearAuth]);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || !activeContext || onboardingRequired) {
       setContexts([]);
       return;
     }
 
     void refreshContexts();
-  }, [user, activeContext?.membershipId, refreshContexts]);
+  }, [
+    user,
+    activeContext,
+    activeContext?.membershipId,
+    onboardingRequired,
+    refreshContexts,
+  ]);
 
   useEffect(() => {
     function handleAuthExpired() {
@@ -273,8 +316,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       contextsLoading,
       loading,
       isAuthenticated: !!user,
+      onboardingRequired,
       login,
       register,
+      completeOnboarding,
       logout,
       refreshAuth,
       refreshContexts,
@@ -288,8 +333,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       contexts,
       contextsLoading,
       loading,
+      onboardingRequired,
       login,
       register,
+      completeOnboarding,
       logout,
       refreshAuth,
       refreshContexts,

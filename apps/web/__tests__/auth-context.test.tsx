@@ -11,6 +11,7 @@ function AuthProbe() {
     contexts,
     loading,
     isAuthenticated,
+    onboardingRequired,
     login,
     logout,
     switchContext,
@@ -20,6 +21,9 @@ function AuthProbe() {
     <div>
       <p data-testid="loading">{loading ? 'loading' : 'ready'}</p>
       <p data-testid="auth-state">{isAuthenticated ? 'authenticated' : 'guest'}</p>
+      <p data-testid="onboarding-state">
+        {onboardingRequired ? 'onboarding-required' : 'onboarding-complete'}
+      </p>
       <p data-testid="email">{user?.email ?? 'no-user'}</p>
       <p data-testid="role">{orgContext?.role ?? 'no-role'}</p>
       <p data-testid="active-membership">
@@ -72,6 +76,7 @@ const memberAuthPayload = {
     id: 'user_1',
     email: 'member@example.com',
     isPlatformAdmin: false,
+    emailVerifiedAt: '2026-05-01T00:00:00.000Z',
   },
   activeContext: {
     orgId: 'consumer_org_1',
@@ -88,6 +93,20 @@ const memberAuthPayload = {
     roles: ['OrgAdmin', 'Member'],
     role: 'OrgAdmin',
   },
+  onboardingRequired: false,
+};
+
+const contextlessAuthPayload = {
+  ok: true,
+  user: {
+    id: 'user_2',
+    email: 'google.new@example.com',
+    isPlatformAdmin: false,
+    emailVerifiedAt: '2026-05-01T00:00:00.000Z',
+  },
+  activeContext: null,
+  orgContext: null,
+  onboardingRequired: true,
 };
 
 const providerAuthPayload = {
@@ -96,6 +115,7 @@ const providerAuthPayload = {
     id: 'user_1',
     email: 'member@example.com',
     isPlatformAdmin: false,
+    emailVerifiedAt: '2026-05-01T00:00:00.000Z',
   },
   activeContext: {
     orgId: 'provider_org_1',
@@ -112,6 +132,7 @@ const providerAuthPayload = {
     roles: ['OrgAdmin'],
     role: 'OrgAdmin',
   },
+  onboardingRequired: false,
 };
 
 const contextsPayload = {
@@ -175,22 +196,59 @@ describe('AuthProvider integration behavior', () => {
 
     expect(screen.getByTestId('loading')).toHaveTextContent('loading');
 
-    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('ready'));
+    await waitFor(() =>
+      expect(screen.getByTestId('loading')).toHaveTextContent('ready')
+    );
 
     expect(screen.getByTestId('auth-state')).toHaveTextContent('authenticated');
+    expect(screen.getByTestId('onboarding-state')).toHaveTextContent(
+      'onboarding-complete'
+    );
     expect(screen.getByTestId('email')).toHaveTextContent('member@example.com');
     expect(screen.getByTestId('role')).toHaveTextContent('OrgAdmin');
     expect(screen.getByTestId('active-membership')).toHaveTextContent(
       'membership_consumer_1'
     );
 
-    await waitFor(() => expect(screen.getByTestId('context-count')).toHaveTextContent('2'));
+    await waitFor(() =>
+      expect(screen.getByTestId('context-count')).toHaveTextContent('2')
+    );
 
     expect(findFetchCall(fetchMock, '/auth/me', 'GET')).toBeTruthy();
     expect(findFetchCall(fetchMock, '/auth/contexts', 'GET')).toBeTruthy();
   });
 
-  it('logs in with CSRF protection, refreshes /auth/me, loads contexts, and logs out cleanly', async () => {
+  it('supports authenticated users who still need onboarding', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce(jsonResponse(contextlessAuthPayload));
+
+    global.fetch = fetchMock;
+
+    render(
+      <AuthProvider>
+        <AuthProbe />
+      </AuthProvider>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('loading')).toHaveTextContent('ready')
+    );
+
+    expect(screen.getByTestId('auth-state')).toHaveTextContent('authenticated');
+    expect(screen.getByTestId('onboarding-state')).toHaveTextContent(
+      'onboarding-required'
+    );
+    expect(screen.getByTestId('email')).toHaveTextContent('google.new@example.com');
+    expect(screen.getByTestId('role')).toHaveTextContent('no-role');
+    expect(screen.getByTestId('active-membership')).toHaveTextContent(
+      'no-membership'
+    );
+    expect(screen.getByTestId('context-count')).toHaveTextContent('0');
+
+    expect(findFetchCall(fetchMock, '/auth/me', 'GET')).toBeTruthy();
+    expect(findFetchCall(fetchMock, '/auth/contexts', 'GET')).toBeFalsy();
+  });
+
+  it('logs in with CSRF protection, loads contexts, and logs out cleanly', async () => {
     const fetchMock = jest
       .fn()
       .mockResolvedValueOnce(
@@ -203,7 +261,6 @@ describe('AuthProvider integration behavior', () => {
         )
       )
       .mockResolvedValueOnce(jsonResponse({ csrfToken: 'csrf-login-token' }))
-      .mockResolvedValueOnce(jsonResponse({ ok: true }))
       .mockResolvedValueOnce(jsonResponse(memberAuthPayload))
       .mockResolvedValueOnce(jsonResponse(contextsPayload))
       .mockResolvedValueOnce(jsonResponse({ csrfToken: 'csrf-logout-token' }))
@@ -217,12 +274,19 @@ describe('AuthProvider integration behavior', () => {
       </AuthProvider>
     );
 
-    await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent('guest'));
+    await waitFor(() =>
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('guest')
+    );
 
     await userEvent.click(screen.getByRole('button', { name: /login/i }));
 
-    await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent('authenticated'));
+    await waitFor(() =>
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('authenticated')
+    );
     expect(screen.getByTestId('email')).toHaveTextContent('member@example.com');
+    expect(screen.getByTestId('onboarding-state')).toHaveTextContent(
+      'onboarding-complete'
+    );
 
     const loginCall = findFetchCall(fetchMock, '/auth/login', 'POST');
     expect(loginCall).toBeTruthy();
@@ -231,7 +295,10 @@ describe('AuthProvider integration behavior', () => {
         credentials: 'include',
         method: 'POST',
         headers: expect.any(Headers),
-        body: JSON.stringify({ email: 'member@example.com', password: 'password123' }),
+        body: JSON.stringify({
+          email: 'member@example.com',
+          password: 'password123',
+        }),
       })
     );
 
@@ -240,7 +307,9 @@ describe('AuthProvider integration behavior', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /logout/i }));
 
-    await waitFor(() => expect(screen.getByTestId('auth-state')).toHaveTextContent('guest'));
+    await waitFor(() =>
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('guest')
+    );
     expect(screen.getByTestId('email')).toHaveTextContent('no-user');
 
     const logoutCall = findFetchCall(fetchMock, '/auth/logout', 'POST');

@@ -6,16 +6,23 @@ import { useAuth } from '@/context/AuthContext';
 import { LoadingPanel } from './Polish';
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, activeContext, loading, onboardingRequired } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
-    if (!loading && !user) {
+    if (loading) return;
+
+    if (!user) {
       const next = encodeURIComponent(pathname || '/dashboard');
       router.replace(`/login?reason=auth-required&next=${next}`);
+      return;
     }
-  }, [loading, user, router, pathname]);
+
+    if (onboardingRequired || !activeContext) {
+      router.replace('/onboarding/choose-path');
+    }
+  }, [activeContext, loading, onboardingRequired, user, router, pathname]);
 
   if (loading) {
     return (
@@ -27,7 +34,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user) return null;
+  if (!user || onboardingRequired || !activeContext) return null;
 
   return <>{children}</>;
 }

@@ -17,6 +17,9 @@ export const ERROR_MESSAGE_MAP = {
   MANAGED_ORG_ADMIN_CONTEXT_REQUIRED: 'An organization admin context is required for this action.',
   INVITE_ADMIN_CONTEXT_REQUIRED: 'A consumer or provider organization admin context is required to manage invites.',
 
+  ONBOARDING_ALREADY_COMPLETED: 'This account has already completed setup.',
+  ONBOARDING_FAILED: 'We could not complete setup. Please try again.',
+
   FULL_NAME_REQUIRED: 'Full name is required.',
   FULL_NAME_TOO_SHORT: 'Full name must be at least 2 characters.',
   FULL_NAME_TOO_LONG: 'Full name must be 120 characters or less.',
