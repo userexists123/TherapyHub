@@ -9,7 +9,7 @@ jest.mock('@/lib/api', () => {
     status: number;
     code?: string;
 
-    constructor(status: number, message: string, _data = {}, code?: string) {
+    constructor(status: number, message: string, code?: string) {
       super(message);
       this.status = status;
       this.code = code;
@@ -40,6 +40,7 @@ jest.mock('next/navigation', () => ({
 describe('AcceptInvitePage', () => {
   beforeEach(() => {
     jest.mocked(apiFetch).mockReset();
+
     jest.mocked(useAuth).mockReturnValue({
       user: null,
       activeContext: null,
@@ -48,14 +49,17 @@ describe('AcceptInvitePage', () => {
       contextsLoading: false,
       loading: false,
       isAuthenticated: false,
+      onboardingRequired: false,
       login: jest.fn(),
       register: jest.fn(),
+      completeOnboarding: jest.fn(),
       logout: jest.fn(),
       refreshAuth: refreshMock,
       refreshContexts: jest.fn(),
       switchContext: jest.fn(),
       clearAuth: jest.fn(),
     });
+
     replaceMock.mockClear();
     refreshMock.mockReset();
   });
@@ -70,6 +74,8 @@ describe('AcceptInvitePage', () => {
           orgName: 'Acme Org',
           roles: ['Member'],
           status: 'valid',
+          orgId: 'org_1',
+          expiresAt: null,
         },
       })
       .mockResolvedValueOnce({
@@ -78,6 +84,7 @@ describe('AcceptInvitePage', () => {
           id: 'user_1',
           email: 'new.member@example.com',
           isPlatformAdmin: false,
+          emailVerifiedAt: null,
         },
         activeContext: {
           orgId: 'org_1',
@@ -94,6 +101,7 @@ describe('AcceptInvitePage', () => {
           roles: ['Member'],
           role: 'Member',
         },
+        onboardingRequired: false,
       });
 
     const { container } = render(<AcceptInvitePage />);
@@ -145,6 +153,8 @@ describe('AcceptInvitePage', () => {
         orgName: 'Acme Org',
         roles: ['Member'],
         status: 'expired',
+        orgId: 'org_1',
+        expiresAt: null,
       },
     });
 
@@ -157,6 +167,8 @@ describe('AcceptInvitePage', () => {
     });
 
     expect(screen.getByText(/this invite has expired/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /accept invite/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /accept invite/i })
+    ).not.toBeInTheDocument();
   });
 });

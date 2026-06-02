@@ -15,6 +15,20 @@ jest.mock('next/navigation', () => ({
   }),
 }));
 
+const activeContext = {
+  orgId: 'consumer_org_1',
+  membershipId: 'membership_consumer_1',
+  kind: 'consumer_org' as const,
+  category: 'company' as const,
+  roles: ['OrgAdmin', 'Member'] as const,
+};
+
+const orgContext = {
+  ...activeContext,
+  roles: ['OrgAdmin', 'Member'] as ['OrgAdmin', 'Member'],
+  role: 'OrgAdmin' as const,
+};
+
 describe('AuthGate', () => {
   beforeEach(() => {
     replaceMock.mockClear();
@@ -24,8 +38,22 @@ describe('AuthGate', () => {
   it('shows a session-checking state while auth bootstrap is loading', () => {
     jest.mocked(useAuth).mockReturnValue({
       user: null,
+      activeContext: null,
+      orgContext: null,
+      contexts: [],
+      contextsLoading: false,
       loading: true,
-    } as ReturnType<typeof useAuth>);
+      isAuthenticated: false,
+      onboardingRequired: false,
+      login: jest.fn(),
+      register: jest.fn(),
+      completeOnboarding: jest.fn(),
+      logout: jest.fn(),
+      refreshAuth: jest.fn(),
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
+      clearAuth: jest.fn(),
+    });
 
     render(
       <AuthGate>
@@ -40,8 +68,22 @@ describe('AuthGate', () => {
   it('redirects unauthenticated users to login with a next parameter', async () => {
     jest.mocked(useAuth).mockReturnValue({
       user: null,
+      activeContext: null,
+      orgContext: null,
+      contexts: [],
+      contextsLoading: false,
       loading: false,
-    } as ReturnType<typeof useAuth>);
+      isAuthenticated: false,
+      onboardingRequired: false,
+      login: jest.fn(),
+      register: jest.fn(),
+      completeOnboarding: jest.fn(),
+      logout: jest.fn(),
+      refreshAuth: jest.fn(),
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
+      clearAuth: jest.fn(),
+    });
 
     render(
       <AuthGate>
@@ -50,17 +92,79 @@ describe('AuthGate', () => {
     );
 
     await waitFor(() => {
-      expect(replaceMock).toHaveBeenCalledWith('/login?reason=auth-required&next=%2Fdashboard');
+      expect(replaceMock).toHaveBeenCalledWith(
+        '/login?reason=auth-required&next=%2Fdashboard'
+      );
     });
 
     expect(screen.queryByText(/protected content/i)).not.toBeInTheDocument();
   });
 
-  it('renders protected content for authenticated users', () => {
+  it('redirects authenticated users without an active context to onboarding', async () => {
     jest.mocked(useAuth).mockReturnValue({
-      user: { id: 'user_1', email: 'member@example.com', isPlatformAdmin: false },
+      user: {
+        id: 'user_1',
+        email: 'member@example.com',
+        isPlatformAdmin: false,
+        emailVerifiedAt: '2026-05-01T00:00:00.000Z',
+      },
+      activeContext: null,
+      orgContext: null,
+      contexts: [],
+      contextsLoading: false,
       loading: false,
-    } as ReturnType<typeof useAuth>);
+      isAuthenticated: true,
+      onboardingRequired: true,
+      login: jest.fn(),
+      register: jest.fn(),
+      completeOnboarding: jest.fn(),
+      logout: jest.fn(),
+      refreshAuth: jest.fn(),
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
+      clearAuth: jest.fn(),
+    });
+
+    render(
+      <AuthGate>
+        <p>Protected content</p>
+      </AuthGate>
+    );
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith('/onboarding/choose-path');
+    });
+
+    expect(screen.queryByText(/protected content/i)).not.toBeInTheDocument();
+  });
+
+  it('renders protected content for authenticated users with an active context', () => {
+    jest.mocked(useAuth).mockReturnValue({
+      user: {
+        id: 'user_1',
+        email: 'member@example.com',
+        isPlatformAdmin: false,
+        emailVerifiedAt: '2026-05-01T00:00:00.000Z',
+      },
+      activeContext: {
+        ...activeContext,
+        roles: ['OrgAdmin', 'Member'],
+      },
+      orgContext,
+      contexts: [],
+      contextsLoading: false,
+      loading: false,
+      isAuthenticated: true,
+      onboardingRequired: false,
+      login: jest.fn(),
+      register: jest.fn(),
+      completeOnboarding: jest.fn(),
+      logout: jest.fn(),
+      refreshAuth: jest.fn(),
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
+      clearAuth: jest.fn(),
+    });
 
     render(
       <AuthGate>

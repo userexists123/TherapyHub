@@ -295,10 +295,10 @@ export default function RegisterPageClient() {
     }
   }
 
-  function handleGoogleSignup() {
+    function handleGoogleSignup() {
     startGoogleOAuth({
       intent: 'signup',
-      returnTo: '/dashboard',
+      returnTo: '/onboarding/choose-path',
     });
   }
 

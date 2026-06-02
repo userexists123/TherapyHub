@@ -45,7 +45,12 @@ function GoogleIcon() {
 }
 
 export default function LoginPageClient() {
-  const { login, isAuthenticated, loading: authLoading } = useAuth();
+  const {
+    login,
+    isAuthenticated,
+    onboardingRequired,
+    loading: authLoading,
+  } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -68,13 +73,15 @@ export default function LoginPageClient() {
 
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
-      if (next) {
+      if (onboardingRequired) {
+        router.replace('/onboarding/choose-path');
+      } else if (next) {
         router.replace(decodeURIComponent(next));
       } else {
         router.replace('/dashboard');
       }
     }
-  }, [authLoading, isAuthenticated, next, router]);
+  }, [authLoading, isAuthenticated, next, onboardingRequired, router]);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -85,9 +92,11 @@ export default function LoginPageClient() {
     setSubmitting(true);
 
     try {
-      await login({ email, password });
+      const response = await login({ email, password });
 
-      if (next) {
+      if (response.onboardingRequired || !response.activeContext) {
+        router.replace('/onboarding/choose-path');
+      } else if (next) {
         router.replace(decodeURIComponent(next));
       } else {
         router.replace('/dashboard');

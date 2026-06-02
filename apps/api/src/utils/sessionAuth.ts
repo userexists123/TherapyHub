@@ -108,6 +108,8 @@ export function setActiveContext(
 export function getSessionResponse(req: Request) {
   const sessionUser = req.session.user;
   const activeContext = getNormalizedSessionActiveContext(req);
+  const onboardingRequired = Boolean(sessionUser && !activeContext);
+
   const legacyOrgContext = activeContext
     ? {
         orgId: activeContext.orgId,
@@ -130,5 +132,6 @@ export function getSessionResponse(req: Request) {
       : null,
     activeContext,
     orgContext: legacyOrgContext,
+    onboardingRequired,
   };
 }
