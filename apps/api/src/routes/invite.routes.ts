@@ -3,6 +3,7 @@ import {
   acceptInviteHandler,
   createOrgInviteHandler,
   getInvitePreviewHandler,
+  listOrgInvitesHandler,
 } from '../controllers/orgInvite.controller';
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
@@ -11,8 +12,13 @@ import { requireInviteManagingAdmin } from '../middleware/contextGuards';
 
 export const inviteRouter = Router();
 
-inviteRouter.get('/:token', getInvitePreviewHandler);
-inviteRouter.post('/accept', acceptInviteHandler);
+inviteRouter.get(
+  '/',
+  requireAuth,
+  requireOrg,
+  requireInviteManagingAdmin,
+  listOrgInvitesHandler
+);
 
 inviteRouter.post(
   '/',
@@ -22,3 +28,6 @@ inviteRouter.post(
   requireEmailVerified,
   createOrgInviteHandler
 );
+
+inviteRouter.get('/:token', getInvitePreviewHandler);
+inviteRouter.post('/accept', acceptInviteHandler);

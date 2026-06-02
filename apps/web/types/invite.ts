@@ -7,6 +7,12 @@ export type InvitePreviewStatus =
 
 export type InviteRole = 'OrgAdmin' | 'Therapist' | 'Member';
 
+export type InviteLifecycleStatus =
+  | 'pending'
+  | 'accepted'
+  | 'expired'
+  | 'revoked';
+
 export type InvitePreview = {
   email: string;
   roles: InviteRole[];
@@ -16,9 +22,33 @@ export type InvitePreview = {
   expiresAt: string | null;
 };
 
-export type InvitePreviewResponse = {
+export type InviteListItem = {
+  id: string;
+  email: string;
+  roles: InviteRole[];
+  status: InviteLifecycleStatus;
+  storedStatus: InviteLifecycleStatus;
+  expiresAt: string;
+  acceptedAt: string | null;
+  acceptedByUserId: string | null;
+  invitedByUserId: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type InvitePagination = {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type InviteListResponse = {
   ok: boolean;
-  invite: InvitePreview;
+  invites: InviteListItem[];
+  pagination: InvitePagination;
 };
 
 export type CreateInviteResponse = {
@@ -27,7 +57,14 @@ export type CreateInviteResponse = {
     id: string;
     email: string;
     roles: InviteRole[];
+    status: InviteLifecycleStatus;
     expiresAt: string;
+    createdAt: string;
     inviteUrl: string;
   };
+};
+
+export type InvitePreviewResponse = {
+  ok: boolean;
+  invite: InvitePreview;
 };

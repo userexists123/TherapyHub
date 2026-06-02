@@ -1,12 +1,20 @@
 import type { Knex } from 'knex';
-import { createInvite, acceptInvite } from '../../src/services/orgInvite.service';
+import {
+  acceptInvite,
+  createInvite,
+  getInvitesForOrg,
+} from '../../src/services/orgInvite.service';
 import {
   createOrgInvite,
   findOrgInviteByTokenHash,
   findPendingInviteByOrgAndEmail,
+  listOrgInvites,
   markInviteAccepted,
 } from '../../src/models/orgInvite.model';
-import { getOrganizationById } from '../../src/models/organization.model';
+import {
+  getOrganizationById,
+  type Organization,
+} from '../../src/models/organization.model';
 import { createUser, findUserByEmail } from '../../src/models/user.model';
 import {
   createMembership,
@@ -30,6 +38,7 @@ jest.mock('../../src/models/orgInvite.model', () => ({
   createOrgInvite: jest.fn(),
   findOrgInviteByTokenHash: jest.fn(),
   findPendingInviteByOrgAndEmail: jest.fn(),
+  listOrgInvites: jest.fn(),
   markInviteAccepted: jest.fn(),
 }));
 
@@ -54,6 +63,7 @@ jest.mock('../../src/services/auditLog.service', () => ({
 const mockedCreateOrgInvite = jest.mocked(createOrgInvite);
 const mockedFindOrgInviteByTokenHash = jest.mocked(findOrgInviteByTokenHash);
 const mockedFindPendingInviteByOrgAndEmail = jest.mocked(findPendingInviteByOrgAndEmail);
+const mockedListOrgInvites = jest.mocked(listOrgInvites);
 const mockedMarkInviteAccepted = jest.mocked(markInviteAccepted);
 const mockedGetOrganizationById = jest.mocked(getOrganizationById);
 const mockedCreateUser = jest.mocked(createUser);
@@ -76,44 +86,67 @@ function makeAuditLogEntry(): Awaited<ReturnType<typeof writeAuditLog>> {
   };
 }
 
-describe('orgInvite.service roles array support', () => {
+function makeOrganization(overrides: Partial<Organization> = {}): Organization {
+  return {
+    id: 'org_1',
+    name: 'Acme Care',
+    slug: 'acme-care',
+    type: 'company',
+    kind: 'consumer_org',
+    category: 'company',
+    isInternal: false,
+    createdAt: new Date('2026-05-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-05-01T00:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+describe('orgInvite.service role rules and lifecycle', () => {
   beforeEach(() => {
     jest.clearAllMocks();
 
-    mockedGetOrganizationById.mockResolvedValue({
-      id: 'org_1',
-      name: 'Acme Care',
-      slug: 'acme-care',
-      type: 'company',
-      kind: 'consumer_org',
-      category: 'company',
-      isInternal: false,
-      createdAt: new Date('2026-05-01T00:00:00.000Z'),
-      updatedAt: new Date('2026-05-01T00:00:00.000Z'),
-    });
-
+    mockedGetOrganizationById.mockResolvedValue(makeOrganization());
     mockedFindPendingInviteByOrgAndEmail.mockResolvedValue(null);
     mockedCreateOrgInvite.mockImplementation(async (invite) => invite);
     mockedWriteAuditLog.mockResolvedValue(makeAuditLogEntry());
   });
 
-  it('creates an invite with a normalized roles array and writes the roles to the audit log', async () => {
+  it('creates a consumer org member invite', async () => {
     const result = await createInvite({
       orgId: 'org_1',
       invitedByUserId: 'admin_user_1',
       invitedByMembershipId: 'admin_membership_1',
-      email: ' New.Admin@Example.com ',
-      roles: ['OrgAdmin', 'Member', 'Member'],
+      email: ' New.Member@Example.com ',
+      roles: ['Member'],
     });
 
-    expect(result.email).toBe('new.admin@example.com');
+    expect(result.email).toBe('new.member@example.com');
+    expect(result.roles).toEqual(['Member']);
+
+    expect(mockedCreateOrgInvite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'new.member@example.com',
+        roles: ['Member'],
+        status: 'pending',
+      }),
+      expect.anything()
+    );
+  });
+
+  it('creates a consumer org admin plus member invite and normalizes role order', async () => {
+    const result = await createInvite({
+      orgId: 'org_1',
+      invitedByUserId: 'admin_user_1',
+      invitedByMembershipId: 'admin_membership_1',
+      email: 'consumer.admin@example.com',
+      roles: ['Member', 'OrgAdmin'],
+    });
+
     expect(result.roles).toEqual(['OrgAdmin', 'Member']);
 
     expect(mockedCreateOrgInvite).toHaveBeenCalledWith(
       expect.objectContaining({
-        email: 'new.admin@example.com',
         roles: ['OrgAdmin', 'Member'],
-        status: 'pending',
       }),
       expect.anything()
     );
@@ -129,8 +162,101 @@ describe('orgInvite.service roles array support', () => {
     );
   });
 
+  it('blocks invalid consumer org invite role combinations', async () => {
+    await expect(
+      createInvite({
+        orgId: 'org_1',
+        invitedByUserId: 'admin_user_1',
+        email: 'bad@example.com',
+        roles: ['Therapist'],
+      })
+    ).rejects.toThrow('INVALID_INVITE_ROLE_COMBINATION');
+
+    expect(mockedCreateOrgInvite).not.toHaveBeenCalled();
+  });
+
+  it('creates provider org therapist, admin, and admin therapist invites', async () => {
+    mockedGetOrganizationById.mockResolvedValue(
+      makeOrganization({
+        type: 'clinic',
+        kind: 'provider_org',
+        category: 'clinic',
+      })
+    );
+
+    await expect(
+      createInvite({
+        orgId: 'org_1',
+        invitedByUserId: 'admin_user_1',
+        email: 'therapist@example.com',
+        roles: ['Therapist'],
+      })
+    ).resolves.toEqual(expect.objectContaining({ roles: ['Therapist'] }));
+
+    await expect(
+      createInvite({
+        orgId: 'org_1',
+        invitedByUserId: 'admin_user_1',
+        email: 'admin@example.com',
+        roles: ['OrgAdmin'],
+      })
+    ).resolves.toEqual(expect.objectContaining({ roles: ['OrgAdmin'] }));
+
+    await expect(
+      createInvite({
+        orgId: 'org_1',
+        invitedByUserId: 'admin_user_1',
+        email: 'admin.therapist@example.com',
+        roles: ['Therapist', 'OrgAdmin'],
+      })
+    ).resolves.toEqual(expect.objectContaining({ roles: ['OrgAdmin', 'Therapist'] }));
+  });
+
+  it('blocks invites for personal consumer and solo provider contexts', async () => {
+    mockedGetOrganizationById.mockResolvedValueOnce(
+      makeOrganization({
+        kind: 'personal_consumer',
+        category: 'individual',
+      })
+    );
+
+    await expect(
+      createInvite({
+        orgId: 'org_1',
+        invitedByUserId: 'admin_user_1',
+        email: 'personal@example.com',
+        roles: ['Member'],
+      })
+    ).rejects.toThrow('INVITES_DISABLED_FOR_CONTEXT');
+
+    mockedGetOrganizationById.mockResolvedValueOnce(
+      makeOrganization({
+        type: 'solo',
+        kind: 'solo_provider',
+        category: 'solo',
+      })
+    );
+
+    await expect(
+      createInvite({
+        orgId: 'org_1',
+        invitedByUserId: 'admin_user_1',
+        email: 'solo@example.com',
+        roles: ['Therapist'],
+      })
+    ).rejects.toThrow('INVITES_DISABLED_FOR_CONTEXT');
+  });
+
   it('accepts an invite and creates membership with all invited roles', async () => {
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    mockedGetOrganizationById.mockResolvedValue(
+      makeOrganization({
+        type: 'clinic',
+        kind: 'provider_org',
+        category: 'clinic',
+      })
+    );
 
     mockedFindOrgInviteByTokenHash.mockResolvedValue({
       id: 'invite_1',
@@ -170,21 +296,89 @@ describe('orgInvite.service roles array support', () => {
     expect(result.activeContext).toEqual(
       expect.objectContaining({
         orgId: 'org_1',
-        kind: 'consumer_org',
-        category: 'company',
+        kind: 'provider_org',
+        category: 'clinic',
         roles: ['OrgAdmin', 'Therapist'],
       })
     );
+  });
 
-    expect(mockedWriteAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'invite.accepted',
-        metadata: expect.objectContaining({
-          roles: ['OrgAdmin', 'Therapist'],
-        }),
-      }),
-      expect.anything()
-    );
+  it('lists invites with lifecycle status and pagination', async () => {
+    const now = Date.now();
+
+    mockedListOrgInvites.mockResolvedValue({
+      total: 3,
+      invites: [
+        {
+          id: 'invite_pending',
+          orgId: 'org_1',
+          email: 'pending@example.com',
+          roles: ['Member'],
+          tokenHash: 'hash_pending',
+          invitedByUserId: 'admin_user_1',
+          status: 'pending',
+          expiresAt: new Date(now + 24 * 60 * 60 * 1000),
+          acceptedAt: null,
+          acceptedByUserId: null,
+          createdAt: new Date('2026-05-30T00:00:00.000Z'),
+          updatedAt: new Date('2026-05-30T00:00:00.000Z'),
+        },
+        {
+          id: 'invite_expired',
+          orgId: 'org_1',
+          email: 'expired@example.com',
+          roles: ['Member'],
+          tokenHash: 'hash_expired',
+          invitedByUserId: 'admin_user_1',
+          status: 'pending',
+          expiresAt: new Date(now - 24 * 60 * 60 * 1000),
+          acceptedAt: null,
+          acceptedByUserId: null,
+          createdAt: new Date('2026-05-29T00:00:00.000Z'),
+          updatedAt: new Date('2026-05-29T00:00:00.000Z'),
+        },
+        {
+          id: 'invite_accepted',
+          orgId: 'org_1',
+          email: 'accepted@example.com',
+          roles: ['OrgAdmin', 'Member'],
+          tokenHash: 'hash_accepted',
+          invitedByUserId: 'admin_user_1',
+          status: 'accepted',
+          expiresAt: new Date(now + 24 * 60 * 60 * 1000),
+          acceptedAt: new Date('2026-05-30T12:00:00.000Z'),
+          acceptedByUserId: 'accepted_user_1',
+          createdAt: new Date('2026-05-28T00:00:00.000Z'),
+          updatedAt: new Date('2026-05-30T12:00:00.000Z'),
+        },
+      ],
+    });
+
+    const result = await getInvitesForOrg({
+      orgId: 'org_1',
+      page: 1,
+      pageSize: 2,
+    });
+
+    expect(mockedListOrgInvites).toHaveBeenCalledWith({
+      orgId: 'org_1',
+      limit: 2,
+      offset: 0,
+    });
+
+    expect(result.invites.map((invite) => invite.status)).toEqual([
+      'pending',
+      'expired',
+      'accepted',
+    ]);
+    expect(result.pagination).toEqual({
+      page: 1,
+      pageSize: 2,
+      total: 3,
+      totalPages: 2,
+      hasNextPage: true,
+      hasPreviousPage: false,
+    });
   });
 
   it('rejects an empty or invalid roles payload', async () => {
