@@ -5,6 +5,10 @@ import { scopedToOrg } from '../utils/orgScope';
 export type AuditAction =
   | 'invite.created'
   | 'invite.accepted'
+  | 'invite.resent'
+  | 'invite.revoked'
+  | 'invite.email_sent'
+  | 'invite.email_failed'
   | 'availability.created'
   | 'availability.updated'
   | 'availability.deleted'

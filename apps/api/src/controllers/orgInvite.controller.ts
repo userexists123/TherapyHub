@@ -3,12 +3,14 @@ import {
   acceptInvite,
   createInvite,
   getInvitePreviewByToken,
-  getInvitesForOrg,
+  listInvites,
+  resendInvite,
+  revokeInvite,
 } from '../services/orgInvite.service';
+import type { OrgInviteStatus } from '../models/orgInvite.model';
 import {
   badRequest,
   conflict,
-  forbidden,
   gone,
   internalServerError,
   notFound,
@@ -16,48 +18,51 @@ import {
 } from '../utils/authResponses';
 import { getSessionResponse, setAuthenticatedSession } from '../utils/sessionAuth';
 
-function parsePositiveInteger(
-  value: unknown,
-  fallback: number,
-  maxValue?: number
-): number {
-  const rawValue = Array.isArray(value) ? value[0] : value;
-  const parsed =
-    typeof rawValue === 'string' || typeof rawValue === 'number'
-      ? Number(rawValue)
-      : Number.NaN;
+const LIST_STATUSES = new Set(['pending', 'accepted', 'expired', 'revoked']);
 
-  if (!Number.isFinite(parsed)) {
+function getInviteUrl(token?: string) {
+  if (!token) return undefined;
+
+  const baseUrl = process.env.WEB_ORIGIN || process.env.APP_BASE_URL;
+  return baseUrl ? `${baseUrl}/invite/${token}` : undefined;
+}
+
+function parsePositiveInt(value: unknown, fallback: number, max: number) {
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed < 1) {
     return fallback;
   }
 
-  const normalized = Math.max(Math.floor(parsed), 1);
-  return maxValue ? Math.min(normalized, maxValue) : normalized;
+  return Math.min(parsed, max);
 }
 
-function handleInviteError(err: unknown, res: Response) {
-  if (err instanceof Error && err.message === 'INVALID_ROLES') {
+function getInviteLifecycleErrorResponse(res: Response, err: unknown) {
+  if (!(err instanceof Error)) {
+    return internalServerError(res);
+  }
+
+  if (err.message === 'INVALID_ROLES') {
     return badRequest(res, 'Invalid invite roles.', 'INVALID_ROLES');
   }
 
-  if (err instanceof Error && err.message === 'INVALID_INVITE_ROLE_COMBINATION') {
+  if (err.message === 'INVALID_INVITE_ROLE_COMBINATION') {
     return badRequest(
       res,
-      'Invalid invite role combination for this organization context.',
+      'This invite role combination is not allowed for the active organization context.',
       'INVALID_INVITE_ROLE_COMBINATION'
     );
   }
 
-  if (err instanceof Error && err.message === 'INVITES_DISABLED_FOR_CONTEXT') {
-    return forbidden(
+  if (err.message === 'INVITES_DISABLED_FOR_CONTEXT') {
+    return badRequest(
       res,
-      [],
-      'Invites are disabled for this organization context.',
+      'Invites are disabled for this context.',
       'INVITES_DISABLED_FOR_CONTEXT'
     );
   }
 
-  if (err instanceof Error && err.message === 'INVITE_ALREADY_EXISTS') {
+  if (err.message === 'INVITE_ALREADY_EXISTS') {
     return conflict(
       res,
       'An active invite already exists for this email in this organization.',
@@ -65,7 +70,27 @@ function handleInviteError(err: unknown, res: Response) {
     );
   }
 
-  if (err instanceof Error && err.message === 'ORG_NOT_FOUND') {
+  if (err.message === 'INVITE_NOT_FOUND') {
+    return notFound(res, 'Invite not found.', 'INVITE_NOT_FOUND');
+  }
+
+  if (err.message === 'INVITE_ALREADY_ACCEPTED') {
+    return conflict(
+      res,
+      'Invite has already been accepted.',
+      'INVITE_ALREADY_ACCEPTED'
+    );
+  }
+
+  if (err.message === 'INVITE_REVOKED') {
+    return conflict(res, 'Invite has been revoked.', 'INVITE_REVOKED');
+  }
+
+  if (err.message === 'INVITE_EXPIRED') {
+    return gone(res, 'Invite has expired.', 'INVITE_EXPIRED');
+  }
+
+  if (err.message === 'ORG_NOT_FOUND') {
     return notFound(res, 'Organization not found.', 'ORG_NOT_FOUND');
   }
 
@@ -99,9 +124,6 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
       role,
     });
 
-    const baseUrl = process.env.WEB_ORIGIN;
-    const inviteUrl = `${baseUrl}/invite/${result.inviteToken}`;
-
     return res.status(201).json({
       ok: true,
       invite: {
@@ -110,42 +132,135 @@ export async function createOrgInviteHandler(req: Request, res: Response) {
         roles: result.roles,
         status: result.status,
         expiresAt: result.expiresAt,
-        createdAt: result.createdAt,
-        inviteUrl,
+        inviteUrl: getInviteUrl(result.inviteToken),
+        emailSent: result.emailSent,
       },
     });
   } catch (err) {
     console.error('CREATE INVITE ERROR:', err);
-    return handleInviteError(err, res);
+    return getInviteLifecycleErrorResponse(res, err);
   }
 }
 
 export async function listOrgInvitesHandler(req: Request, res: Response) {
+  const activeContext = req.session.activeContext;
+
+  if (!activeContext?.orgId) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
+
+  const rawStatus = typeof req.query.status === 'string' ? req.query.status : undefined;
+  const status = rawStatus && LIST_STATUSES.has(rawStatus) ? rawStatus : undefined;
+
+  if (rawStatus && !status) {
+    return badRequest(res, 'Invalid invite status filter.', 'INVALID_INVITE_STATUS');
+  }
+
+  try {
+    const result = await listInvites({
+      orgId: activeContext.orgId,
+      filters: {
+        status: status as OrgInviteStatus | 'expired' | undefined,
+        page: parsePositiveInt(req.query.page, 1, 100000),
+        pageSize: parsePositiveInt(req.query.pageSize, 20, 50),
+      },
+    });
+
+    const totalPages = Math.ceil(result.total / result.pageSize);
+
+    return res.json({
+      ok: true,
+      invites: result.invites,
+      pagination: {
+        total: result.total,
+        page: result.page,
+        pageSize: result.pageSize,
+        totalPages,
+        hasNextPage: result.page < totalPages,
+        hasPreviousPage: result.page > 1,
+      },
+    });
+  } catch (err) {
+    console.error('LIST INVITES ERROR:', err);
+    return getInviteLifecycleErrorResponse(res, err);
+  }
+}
+
+export async function resendOrgInviteHandler(req: Request, res: Response) {
   const sessionUser = req.session.user;
   const activeContext = req.session.activeContext;
+  const inviteId = req.params.inviteId;
 
   if (!sessionUser?.id || !activeContext?.orgId) {
     return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
   }
 
-  const page = parsePositiveInteger(req.query.page, 1);
-  const pageSize = parsePositiveInteger(req.query.pageSize, 20, 50);
+  if (!inviteId) {
+    return badRequest(res, 'Invite id is required.', 'VALIDATION_ERROR');
+  }
 
   try {
-    const result = await getInvitesForOrg({
+    const result = await resendInvite({
       orgId: activeContext.orgId,
-      page,
-      pageSize,
+      inviteId,
+      actorUserId: sessionUser.id,
+      actorMembershipId: activeContext.membershipId,
     });
 
     return res.json({
       ok: true,
-      invites: result.invites,
-      pagination: result.pagination,
+      invite: {
+        id: result.inviteId,
+        email: result.email,
+        roles: result.roles,
+        status: result.status,
+        expiresAt: result.expiresAt,
+        inviteUrl: getInviteUrl(result.inviteToken),
+        emailSent: result.emailSent,
+      },
     });
   } catch (err) {
-    console.error('LIST INVITES ERROR:', err);
-    return handleInviteError(err, res);
+    console.error('RESEND INVITE ERROR:', err);
+    return getInviteLifecycleErrorResponse(res, err);
+  }
+}
+
+export async function revokeOrgInviteHandler(req: Request, res: Response) {
+  const sessionUser = req.session.user;
+  const activeContext = req.session.activeContext;
+  const inviteId = req.params.inviteId;
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason : null;
+
+  if (!sessionUser?.id || !activeContext?.orgId) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
+
+  if (!inviteId) {
+    return badRequest(res, 'Invite id is required.', 'VALIDATION_ERROR');
+  }
+
+  try {
+    const result = await revokeInvite({
+      orgId: activeContext.orgId,
+      inviteId,
+      actorUserId: sessionUser.id,
+      actorMembershipId: activeContext.membershipId,
+      reason,
+    });
+
+    return res.json({
+      ok: true,
+      invite: {
+        id: result.inviteId,
+        email: result.email,
+        roles: result.roles,
+        status: result.status,
+        expiresAt: result.expiresAt,
+      },
+    });
+  } catch (err) {
+    console.error('REVOKE INVITE ERROR:', err);
+    return getInviteLifecycleErrorResponse(res, err);
   }
 }
 
@@ -187,7 +302,7 @@ export async function acceptInviteHandler(req: Request, res: Response) {
       fullName,
     });
 
-    req.session.regenerate((err) => {
+    req.session.regenerate((err: Error | null) => {
       if (err) {
         return internalServerError(
           res,
