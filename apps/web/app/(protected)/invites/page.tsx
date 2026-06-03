@@ -12,6 +12,8 @@ import type {
   InviteListResponse,
   InvitePagination,
   InviteRole,
+  ResendInviteResponse,
+  RevokeInviteResponse,
 } from '@/types/invite';
 import type { OrganizationKind } from '@/types/auth';
 import {
@@ -41,12 +43,12 @@ const ROLE_OPTIONS_BY_KIND: Partial<Record<OrganizationKind, InviteRoleOption[]>
   consumer_org: [
     {
       label: 'Member',
-      description: 'Can receive services and view their own benefit/booking information.',
+      description: 'Can receive services and view their own benefit and booking information.',
       roles: ['Member'],
     },
     {
       label: 'Org admin + Member',
-      description: 'Can manage consumer-org benefits/admin surfaces and also receive services.',
+      description: 'Can manage consumer-org benefits and admin surfaces, and also receive services.',
       roles: ['OrgAdmin', 'Member'],
     },
   ],
@@ -112,7 +114,7 @@ function getStatusDescription(invite: InviteListItem) {
   }
 
   if (invite.status === 'revoked') {
-    return 'Revoked';
+    return `Revoked ${formatDateTime(invite.revokedAt)}`;
   }
 
   return `Expires ${formatDateTime(invite.expiresAt)}`;
@@ -121,6 +123,22 @@ function getStatusDescription(invite: InviteListItem) {
 function getAllowedRoleOptions(kind?: OrganizationKind | null) {
   if (!kind) return [];
   return ROLE_OPTIONS_BY_KIND[kind] ?? [];
+}
+
+function canMutateInvite(invite: InviteListItem) {
+  return invite.status === 'pending';
+}
+
+function getApiErrorMessage(err: unknown, fallback: string) {
+  if (err instanceof ApiError) {
+    return getErrorMessage(err.code, err.message);
+  }
+
+  if (err instanceof Error) {
+    return err.message;
+  }
+
+  return fallback;
 }
 
 export default function InvitesPage() {
@@ -135,11 +153,10 @@ export default function InvitesPage() {
   );
 
   const [email, setEmail] = useState('');
-  const [selectedRoles, setSelectedRoles] = useState<InviteRole[]>(
-    roleOptions[0]?.roles ?? []
-  );
+  const [selectedRoles, setSelectedRoles] = useState<InviteRole[]>([]);
   const [loading, setLoading] = useState(false);
   const [listLoading, setListLoading] = useState(false);
+  const [mutatingInviteId, setMutatingInviteId] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState('');
   const [error, setError] = useState('');
   const [inviteUrl, setInviteUrl] = useState('');
@@ -166,7 +183,7 @@ export default function InvitesPage() {
   }, [roleOptions]);
 
   const loadInvites = useCallback(
-    async (page = pagination.page) => {
+    async (page = 1) => {
       if (!canManageInvites) return;
 
       setListLoading(true);
@@ -179,22 +196,15 @@ export default function InvitesPage() {
         setInvites(data.invites);
         setPagination(data.pagination);
       } catch (err: unknown) {
-        const message =
-          err instanceof ApiError
-            ? getErrorMessage(err.code, err.message)
-            : err instanceof Error
-              ? err.message
-              : 'Failed to load invites.';
-
         setToast({
           tone: 'error',
-          message,
+          message: getApiErrorMessage(err, 'Failed to load invites.'),
         });
       } finally {
         setListLoading(false);
       }
     },
-    [canManageInvites, pagination.page]
+    [canManageInvites]
   );
 
   useEffect(() => {
@@ -243,21 +253,18 @@ export default function InvitesPage() {
         }),
       });
 
-      setInviteUrl(data.invite.inviteUrl);
+      setInviteUrl(data.invite.inviteUrl ?? '');
       setToast({
-        tone: 'success',
-        message: `Invite created for ${data.invite.email}.`,
+        tone: data.invite.emailSent ? 'success' : 'warning',
+        message: data.invite.emailSent
+          ? `Invite email sent to ${data.invite.email}.`
+          : `Invite created for ${data.invite.email}, but email delivery was not confirmed. Copy the link manually.`,
       });
       setEmail('');
       setSelectedRoles(roleOptions[0]?.roles ?? []);
       await loadInvites(1);
     } catch (err: unknown) {
-      const message =
-        err instanceof ApiError
-          ? getErrorMessage(err.code, err.message)
-          : err instanceof Error
-            ? err.message
-            : 'Failed to create invite.';
+      const message = getApiErrorMessage(err, 'Failed to create invite.');
 
       setError(message);
       setToast({
@@ -266,6 +273,64 @@ export default function InvitesPage() {
       });
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleResend(invite: InviteListItem) {
+    if (!canMutateInvite(invite) || mutatingInviteId) return;
+
+    setMutatingInviteId(invite.id);
+    setToast(null);
+
+    try {
+      const data = await apiFetch<ResendInviteResponse>(`/invites/${invite.id}/resend`, {
+        method: 'POST',
+      });
+
+      setInviteUrl(data.invite.inviteUrl ?? '');
+      setToast({
+        tone: data.invite.emailSent ? 'success' : 'warning',
+        message: data.invite.emailSent
+          ? `Invite email resent to ${data.invite.email}.`
+          : `Invite was refreshed, but email delivery was not confirmed. Copy the latest link manually.`,
+      });
+      await loadInvites(pagination.page);
+    } catch (err: unknown) {
+      setToast({
+        tone: 'error',
+        message: getApiErrorMessage(err, 'Failed to resend invite.'),
+      });
+    } finally {
+      setMutatingInviteId(null);
+    }
+  }
+
+  async function handleRevoke(invite: InviteListItem) {
+    if (!canMutateInvite(invite) || mutatingInviteId) return;
+
+    const confirmed = window.confirm(`Revoke invite for ${invite.email}?`);
+    if (!confirmed) return;
+
+    setMutatingInviteId(invite.id);
+    setToast(null);
+
+    try {
+      const data = await apiFetch<RevokeInviteResponse>(`/invites/${invite.id}/revoke`, {
+        method: 'POST',
+      });
+
+      setToast({
+        tone: 'success',
+        message: `Invite revoked for ${data.invite.email}.`,
+      });
+      await loadInvites(pagination.page);
+    } catch (err: unknown) {
+      setToast({
+        tone: 'error',
+        message: getApiErrorMessage(err, 'Failed to revoke invite.'),
+      });
+    } finally {
+      setMutatingInviteId(null);
     }
   }
 
@@ -319,7 +384,7 @@ export default function InvitesPage() {
       <PageHeader
         eyebrow="Organization onboarding"
         title="Invites"
-        description="Create context-safe invite links and inspect the invite lifecycle for this organization."
+        description="Create context-safe invite links, send them by email, and manage pending invite lifecycle actions."
       />
 
       <SectionCard>
@@ -413,7 +478,7 @@ export default function InvitesPage() {
                 disabled={loading || !roleOptions.length}
                 className="inline-flex w-full justify-center rounded-xl bg-[#8B6B55] px-4 py-2.5 text-sm font-semibold text-[#FFF8F1] transition hover:bg-[#7B5E4B] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
               >
-                {loading ? 'Creating invite...' : 'Create invite'}
+                {loading ? 'Creating invite...' : 'Create and email invite'}
               </button>
             </form>
           </div>
@@ -426,7 +491,8 @@ export default function InvitesPage() {
                     Latest invite link
                   </p>
                   <p className="mt-1 text-xs text-[#8A7C70]">
-                    Copy this link now. Email delivery is scheduled for the June 1 target.
+                    Keep this copy-link fallback for demos and email delivery failures.
+                    Resending rotates the token and makes the previous link invalid.
                   </p>
                 </div>
 
@@ -445,7 +511,7 @@ export default function InvitesPage() {
             ) : (
               <EmptyState
                 title="No invite generated yet"
-                description="Create an invite to see the one-time acceptance link here."
+                description="Create or resend an invite to see the latest one-time acceptance link here."
               />
             )}
           </div>
@@ -482,34 +548,64 @@ export default function InvitesPage() {
                     <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 font-semibold">Created</th>
                     <th className="px-4 py-3 font-semibold">Lifecycle detail</th>
+                    <th className="px-4 py-3 text-right font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDE3D7] bg-white">
-                  {invites.map((invite) => (
-                    <tr key={invite.id}>
-                      <td className="whitespace-nowrap px-4 py-3 font-medium text-[#4A4036]">
-                        {invite.email}
-                      </td>
-                      <td className="px-4 py-3 text-[#6B5F53]">
-                        {invite.roles.join(' + ')}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${
-                            STATUS_BADGE_CLASSNAMES[invite.status]
-                          }`}
-                        >
-                          {STATUS_LABELS[invite.status]}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-[#6B5F53]">
-                        {formatDateTime(invite.createdAt)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-[#6B5F53]">
-                        {getStatusDescription(invite)}
-                      </td>
-                    </tr>
-                  ))}
+                  {invites.map((invite) => {
+                    const mutable = canMutateInvite(invite);
+                    const isMutating = mutatingInviteId === invite.id;
+
+                    return (
+                      <tr key={invite.id}>
+                        <td className="whitespace-nowrap px-4 py-3 font-medium text-[#4A4036]">
+                          {invite.email}
+                        </td>
+                        <td className="px-4 py-3 text-[#6B5F53]">
+                          {invite.roles.join(' + ')}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${
+                              STATUS_BADGE_CLASSNAMES[invite.status]
+                            }`}
+                          >
+                            {STATUS_LABELS[invite.status]}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-[#6B5F53]">
+                          {formatDateTime(invite.createdAt)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-[#6B5F53]">
+                          <div>{getStatusDescription(invite)}</div>
+                          <div className="text-xs text-[#8A7C70]">
+                            Resent {invite.resendCount} time
+                            {invite.resendCount === 1 ? '' : 's'}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={!mutable || Boolean(mutatingInviteId)}
+                              onClick={() => void handleResend(invite)}
+                              className="rounded-lg border border-[#D8CCBF] px-3 py-1.5 text-xs font-semibold text-[#4A4036] transition hover:bg-[#F8F4EE] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {isMutating ? 'Working...' : 'Resend'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!mutable || Boolean(mutatingInviteId)}
+                              onClick={() => void handleRevoke(invite)}
+                              className="rounded-lg border border-[#E8CFCF] px-3 py-1.5 text-xs font-semibold text-[#9B4B4B] transition hover:bg-[#FBECEC] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              Revoke
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

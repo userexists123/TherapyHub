@@ -7,11 +7,7 @@ export type InvitePreviewStatus =
 
 export type InviteRole = 'OrgAdmin' | 'Therapist' | 'Member';
 
-export type InviteLifecycleStatus =
-  | 'pending'
-  | 'accepted'
-  | 'expired'
-  | 'revoked';
+export type InviteLifecycleStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
 
 export type InvitePreview = {
   email: string;
@@ -20,6 +16,11 @@ export type InvitePreview = {
   orgName: string;
   status: InvitePreviewStatus;
   expiresAt: string | null;
+};
+
+export type InvitePreviewResponse = {
+  ok: boolean;
+  invite: InvitePreview;
 };
 
 export type InviteListItem = {
@@ -31,7 +32,16 @@ export type InviteListItem = {
   expiresAt: string;
   acceptedAt: string | null;
   acceptedByUserId: string | null;
+  revokedAt: string | null;
+  revokedByUserId: string | null;
+  lastSentAt: string | null;
+  lastSentByUserId: string | null;
+  resendCount: number;
   invitedByUserId: string;
+  invitedByEmail?: string | null;
+  invitedByFullName?: string | null;
+  acceptedByEmail?: string | null;
+  acceptedByFullName?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -45,13 +55,7 @@ export type InvitePagination = {
   hasPreviousPage: boolean;
 };
 
-export type InviteListResponse = {
-  ok: boolean;
-  invites: InviteListItem[];
-  pagination: InvitePagination;
-};
-
-export type CreateInviteResponse = {
+export type InviteMutationResponse = {
   ok: boolean;
   invite: {
     id: string;
@@ -59,12 +63,17 @@ export type CreateInviteResponse = {
     roles: InviteRole[];
     status: InviteLifecycleStatus;
     expiresAt: string;
-    createdAt: string;
-    inviteUrl: string;
+    inviteUrl?: string;
+    emailSent?: boolean;
   };
 };
 
-export type InvitePreviewResponse = {
+export type CreateInviteResponse = InviteMutationResponse;
+export type ResendInviteResponse = InviteMutationResponse;
+export type RevokeInviteResponse = InviteMutationResponse;
+
+export type InviteListResponse = {
   ok: boolean;
-  invite: InvitePreview;
+  invites: InviteListItem[];
+  pagination: InvitePagination;
 };

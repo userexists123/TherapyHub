@@ -9,11 +9,15 @@ import {
 } from '../models/organization.model';
 import {
   createOrgInvite,
+  findOrgInviteById,
   findOrgInviteByTokenHash,
   findPendingInviteByOrgAndEmail,
   listOrgInvites,
+  listOrgInvitesForOrg,
   markInviteAccepted,
+  updateOrgInvite,
   type OrgInvite,
+  type OrgInviteListItem,
   type OrgInviteStatus,
 } from '../models/orgInvite.model';
 import { findUserByEmail, createUser } from '../models/user.model';
@@ -24,6 +28,7 @@ import {
 import { hashPassword } from '../utils/password';
 import type { User } from '../types/user';
 import { writeAuditLog } from './auditLog.service';
+import { getMailService } from './mail';
 
 type InviteableRole = Extract<OrgRole, 'OrgAdmin' | 'Therapist' | 'Member'>;
 
@@ -42,6 +47,7 @@ export type AcceptedInviteUser = {
   id: string;
   email: string;
   isPlatformAdmin: boolean;
+  emailVerifiedAt?: Date | null;
   activeContext: {
     orgId: string;
     membershipId: string;
@@ -60,24 +66,29 @@ export type InviteListItem = {
   expiresAt: Date;
   acceptedAt: Date | null;
   acceptedByUserId: string | null;
+  revokedAt: Date | null;
+  revokedByUserId: string | null;
+  lastSentAt: Date | null;
+  lastSentByUserId: string | null;
+  resendCount: number;
   invitedByUserId: string;
+  invitedByEmail?: string | null;
+  invitedByFullName?: string | null;
+  acceptedByEmail?: string | null;
+  acceptedByFullName?: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
 
 export type InviteListResult = {
   invites: InviteListItem[];
-  pagination: {
-    page: number;
-    pageSize: number;
-    total: number;
-    totalPages: number;
-    hasNextPage: boolean;
-    hasPreviousPage: boolean;
-  };
+  total: number;
+  page: number;
+  pageSize: number;
 };
 
 const INVITE_TTL_DAYS = 7;
+const INVITE_TTL_MINUTES = INVITE_TTL_DAYS * 24 * 60;
 const MIN_PAGE = 1;
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
@@ -170,7 +181,10 @@ function deriveInviteState(invite: OrgInvite | null): InvitePreview['status'] {
   if (!invite) return 'invalid';
   if (invite.status === 'revoked') return 'revoked';
   if (invite.status === 'accepted') return 'used';
-  if (invite.status === 'expired' || invite.expiresAt.getTime() < Date.now()) return 'expired';
+  if (invite.status === 'expired' || invite.expiresAt.getTime() < Date.now()) {
+    return 'expired';
+  }
+
   return 'valid';
 }
 
@@ -182,6 +196,38 @@ function deriveInviteLifecycleStatus(invite: OrgInvite): InviteLifecycleStatus {
   }
 
   return 'pending';
+}
+
+function assertInviteCanBeResent(invite: OrgInvite): void {
+  const lifecycleStatus = deriveInviteLifecycleStatus(invite);
+
+  if (lifecycleStatus === 'accepted') {
+    throw new Error('INVITE_ALREADY_ACCEPTED');
+  }
+
+  if (lifecycleStatus === 'revoked') {
+    throw new Error('INVITE_REVOKED');
+  }
+
+  if (lifecycleStatus === 'expired') {
+    throw new Error('INVITE_EXPIRED');
+  }
+}
+
+function assertInviteCanBeRevoked(invite: OrgInvite): void {
+  const lifecycleStatus = deriveInviteLifecycleStatus(invite);
+
+  if (lifecycleStatus === 'accepted') {
+    throw new Error('INVITE_ALREADY_ACCEPTED');
+  }
+
+  if (lifecycleStatus === 'revoked') {
+    throw new Error('INVITE_REVOKED');
+  }
+
+  if (lifecycleStatus === 'expired') {
+    throw new Error('INVITE_EXPIRED');
+  }
 }
 
 function clampPagination(input?: {
@@ -206,7 +252,7 @@ function clampPagination(input?: {
   };
 }
 
-function mapInviteListItem(invite: OrgInvite): InviteListItem {
+function mapInviteListItem(invite: OrgInvite | OrgInviteListItem): InviteListItem {
   return {
     id: invite.id,
     email: invite.email,
@@ -216,10 +262,123 @@ function mapInviteListItem(invite: OrgInvite): InviteListItem {
     expiresAt: invite.expiresAt,
     acceptedAt: invite.acceptedAt,
     acceptedByUserId: invite.acceptedByUserId,
+    revokedAt: invite.revokedAt ?? null,
+    revokedByUserId: invite.revokedByUserId ?? null,
+    lastSentAt: invite.lastSentAt ?? null,
+    lastSentByUserId: invite.lastSentByUserId ?? null,
+    resendCount: invite.resendCount ?? 0,
     invitedByUserId: invite.invitedByUserId,
+    invitedByEmail: 'invitedByEmail' in invite ? invite.invitedByEmail : null,
+    invitedByFullName: 'invitedByFullName' in invite ? invite.invitedByFullName : null,
+    acceptedByEmail: 'acceptedByEmail' in invite ? invite.acceptedByEmail : null,
+    acceptedByFullName: 'acceptedByFullName' in invite ? invite.acceptedByFullName : null,
     createdAt: invite.createdAt,
     updatedAt: invite.updatedAt,
   };
+}
+
+function getInviteUrl(token: string): string | null {
+  const baseUrl = process.env.WEB_ORIGIN || process.env.APP_BASE_URL;
+
+  if (!baseUrl) {
+    return null;
+  }
+
+  return `${baseUrl}/invite/${token}`;
+}
+
+async function auditInviteEmail(input: {
+  orgId: string;
+  actorUserId: string | null;
+  actorMembershipId: string | null;
+  inviteId: string;
+  email: string;
+  action: 'invite.email_sent' | 'invite.email_failed';
+  provider?: string;
+  messageId?: string;
+  reason?: string;
+}) {
+  await writeAuditLog({
+    orgId: input.orgId,
+    actor: {
+      userId: input.actorUserId,
+      membershipId: input.actorMembershipId,
+    },
+    action: input.action,
+    targetType: 'OrgInvite',
+    targetId: input.inviteId,
+    metadata: {
+      email: input.email,
+      provider: input.provider ?? null,
+      messageId: input.messageId ?? null,
+      reason: input.reason ?? null,
+    },
+  });
+}
+
+async function sendInviteEmailAndAudit(input: {
+  invite: OrgInvite;
+  inviteToken: string;
+  orgName: string;
+  actorUserId: string | null;
+  actorMembershipId: string | null;
+}): Promise<boolean> {
+  const inviteUrl = getInviteUrl(input.inviteToken);
+
+  if (!inviteUrl) {
+    await auditInviteEmail({
+      orgId: input.invite.orgId,
+      actorUserId: input.actorUserId,
+      actorMembershipId: input.actorMembershipId,
+      inviteId: input.invite.id,
+      email: input.invite.email,
+      action: 'invite.email_failed',
+      reason: 'WEB_ORIGIN_OR_APP_BASE_URL_MISSING',
+    });
+
+    return false;
+  }
+
+  try {
+    const result = await getMailService().sendInviteEmail({
+      to: {
+        email: input.invite.email,
+      },
+      url: inviteUrl,
+      orgName: input.orgName,
+      expiresInMinutes: INVITE_TTL_MINUTES,
+      metadata: {
+        orgId: input.invite.orgId,
+        inviteId: input.invite.id,
+        roles: input.invite.roles.join(','),
+      },
+    });
+
+    await auditInviteEmail({
+      orgId: input.invite.orgId,
+      actorUserId: input.actorUserId,
+      actorMembershipId: input.actorMembershipId,
+      inviteId: input.invite.id,
+      email: input.invite.email,
+      action: 'invite.email_sent',
+      provider: result.provider,
+      messageId: result.messageId,
+    });
+
+    return true;
+  } catch (err) {
+    await auditInviteEmail({
+      orgId: input.invite.orgId,
+      actorUserId: input.actorUserId,
+      actorMembershipId: input.actorMembershipId,
+      inviteId: input.invite.id,
+      email: input.invite.email,
+      action: 'invite.email_failed',
+      reason: err instanceof Error ? err.message : 'UNKNOWN_MAIL_ERROR',
+    });
+
+    return false;
+  }
 }
 
 export function getInviteRoleRulesForContext(kind: OrganizationKind) {
@@ -264,6 +423,11 @@ export async function createInvite(input: {
     expiresAt,
     acceptedAt: null,
     acceptedByUserId: null,
+    revokedAt: null,
+    revokedByUserId: null,
+    lastSentAt: now,
+    lastSentByUserId: input.invitedByUserId,
+    resendCount: 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -291,6 +455,14 @@ export async function createInvite(input: {
     );
   });
 
+  const emailSent = await sendInviteEmailAndAudit({
+    invite,
+    inviteToken: rawToken,
+    orgName: org.name,
+    actorUserId: input.invitedByUserId,
+    actorMembershipId: input.invitedByMembershipId ?? null,
+  });
+
   return {
     inviteId: invite.id,
     email: invite.email,
@@ -299,6 +471,7 @@ export async function createInvite(input: {
     expiresAt: invite.expiresAt,
     createdAt: invite.createdAt,
     inviteToken: rawToken,
+    emailSent,
   };
 }
 
@@ -330,11 +503,57 @@ export async function getInvitePreviewByToken(token: string): Promise<InvitePrev
   };
 }
 
+export async function listInvites(input: {
+  orgId: string;
+  filters?: {
+    status?: OrgInviteStatus | 'expired';
+    page?: number;
+    pageSize?: number;
+  };
+}): Promise<InviteListResult> {
+  const org = await getOrganizationById(input.orgId);
+  if (!org) {
+    throw new Error('ORG_NOT_FOUND');
+  }
+
+  if (!getAllowedInviteRoleSets(org.kind).length) {
+    throw new Error('INVITES_DISABLED_FOR_CONTEXT');
+  }
+
+  const pagination = clampPagination({
+    page: input.filters?.page,
+    pageSize: input.filters?.pageSize,
+  });
+
+  const result = await listOrgInvitesForOrg(input.orgId, {
+    status: input.filters?.status,
+    page: pagination.page,
+    pageSize: pagination.pageSize,
+  });
+
+  return {
+    invites: result.invites.map(mapInviteListItem),
+    total: result.total,
+    page: result.page,
+    pageSize: result.pageSize,
+  };
+}
+
 export async function getInvitesForOrg(input: {
   orgId: string;
   page?: number;
   pageSize?: number;
-}): Promise<InviteListResult> {
+}): Promise<{
+  invites: InviteListItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+    hasNextPage: boolean;
+    hasPreviousPage: boolean;
+  };
+}> {
   const org = await getOrganizationById(input.orgId);
   if (!org) {
     throw new Error('ORG_NOT_FOUND');
@@ -367,6 +586,174 @@ export async function getInvitesForOrg(input: {
       hasNextPage: pagination.page < totalPages,
       hasPreviousPage: pagination.page > 1,
     },
+  };
+}
+
+export async function resendInvite(input: {
+  orgId: string;
+  inviteId: string;
+  actorUserId: string;
+  actorMembershipId?: string | null;
+}) {
+  const org = await getOrganizationById(input.orgId);
+  if (!org) {
+    throw new Error('ORG_NOT_FOUND');
+  }
+
+  if (!getAllowedInviteRoleSets(org.kind).length) {
+    throw new Error('INVITES_DISABLED_FOR_CONTEXT');
+  }
+
+  const invite = await findOrgInviteById(input.inviteId);
+  if (!invite || invite.orgId !== input.orgId) {
+    throw new Error('INVITE_NOT_FOUND');
+  }
+
+  assertInviteCanBeResent(invite);
+
+  const rawToken = generateInviteToken();
+  const tokenHash = hashInviteToken(rawToken);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000);
+
+  const resendCount = (invite.resendCount ?? 0) + 1;
+
+  await getDb().transaction(async (trx) => {
+    await updateOrgInvite(
+      invite.id,
+      {
+        tokenHash,
+        expiresAt,
+        status: 'pending',
+        lastSentAt: now,
+        lastSentByUserId: input.actorUserId,
+        resendCount,
+      },
+      trx
+    );
+
+    await writeAuditLog(
+      {
+        orgId: invite.orgId,
+        actor: {
+          userId: input.actorUserId,
+          membershipId: input.actorMembershipId ?? null,
+        },
+        action: 'invite.resent',
+        targetType: 'OrgInvite',
+        targetId: invite.id,
+        metadata: {
+          email: invite.email,
+          roles: invite.roles,
+          previousExpiresAt: invite.expiresAt.toISOString(),
+          expiresAt: expiresAt.toISOString(),
+          resendCount,
+        },
+      },
+      trx
+    );
+  });
+
+  const updatedInvite: OrgInvite = {
+    ...invite,
+    tokenHash,
+    expiresAt,
+    status: 'pending',
+    lastSentAt: now,
+    lastSentByUserId: input.actorUserId,
+    resendCount,
+    updatedAt: now,
+  };
+
+  const emailSent = await sendInviteEmailAndAudit({
+    invite: updatedInvite,
+    inviteToken: rawToken,
+    orgName: org.name,
+    actorUserId: input.actorUserId,
+    actorMembershipId: input.actorMembershipId ?? null,
+  });
+
+  return {
+    inviteId: updatedInvite.id,
+    email: updatedInvite.email,
+    roles: updatedInvite.roles,
+    status: deriveInviteLifecycleStatus(updatedInvite),
+    expiresAt: updatedInvite.expiresAt,
+    inviteToken: rawToken,
+    emailSent,
+  };
+}
+
+export async function revokeInvite(input: {
+  orgId: string;
+  inviteId: string;
+  actorUserId: string;
+  actorMembershipId?: string | null;
+  reason?: string | null;
+}) {
+  const org = await getOrganizationById(input.orgId);
+  if (!org) {
+    throw new Error('ORG_NOT_FOUND');
+  }
+
+  if (!getAllowedInviteRoleSets(org.kind).length) {
+    throw new Error('INVITES_DISABLED_FOR_CONTEXT');
+  }
+
+  const invite = await findOrgInviteById(input.inviteId);
+  if (!invite || invite.orgId !== input.orgId) {
+    throw new Error('INVITE_NOT_FOUND');
+  }
+
+  assertInviteCanBeRevoked(invite);
+
+  const now = new Date();
+
+  await getDb().transaction(async (trx) => {
+    await updateOrgInvite(
+      invite.id,
+      {
+        status: 'revoked',
+        revokedAt: now,
+        revokedByUserId: input.actorUserId,
+      },
+      trx
+    );
+
+    await writeAuditLog(
+      {
+        orgId: invite.orgId,
+        actor: {
+          userId: input.actorUserId,
+          membershipId: input.actorMembershipId ?? null,
+        },
+        action: 'invite.revoked',
+        targetType: 'OrgInvite',
+        targetId: invite.id,
+        metadata: {
+          email: invite.email,
+          roles: invite.roles,
+          reason: input.reason?.trim() || null,
+        },
+      },
+      trx
+    );
+  });
+
+  const revokedInvite: OrgInvite = {
+    ...invite,
+    status: 'revoked',
+    revokedAt: now,
+    revokedByUserId: input.actorUserId,
+    updatedAt: now,
+  };
+
+  return {
+    inviteId: revokedInvite.id,
+    email: revokedInvite.email,
+    roles: revokedInvite.roles,
+    status: deriveInviteLifecycleStatus(revokedInvite),
+    expiresAt: revokedInvite.expiresAt,
   };
 }
 
@@ -408,6 +795,7 @@ export async function acceptInvite(input: {
     passwordHash,
     fullName: input.fullName?.trim() || null,
     isPlatformAdmin: false,
+    emailVerifiedAt: now,
     createdAt: now,
     updatedAt: now,
   };
@@ -471,6 +859,7 @@ export async function acceptInvite(input: {
     id: user.id,
     email: user.email,
     isPlatformAdmin: user.isPlatformAdmin,
+    emailVerifiedAt: user.emailVerifiedAt ?? null,
     activeContext: {
       orgId: invite.orgId,
       membershipId,
