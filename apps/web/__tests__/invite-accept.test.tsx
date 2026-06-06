@@ -145,6 +145,158 @@ describe('AcceptInvitePage', () => {
     expect(replaceMock).toHaveBeenCalledWith('/dashboard');
   });
 
+  it('accepts a valid invite with an already logged-in matching account', async () => {
+    jest.mocked(useAuth).mockReturnValue({
+      user: {
+        id: 'existing_user_1',
+        email: 'existing.member@example.com',
+        isPlatformAdmin: false,
+        emailVerifiedAt: '2026-06-01T00:00:00.000Z',
+      },
+      activeContext: {
+        orgId: 'personal_org_1',
+        membershipId: 'personal_membership_1',
+        kind: 'personal_consumer',
+        category: 'individual',
+        roles: ['Member'],
+      },
+      orgContext: null,
+      contexts: [],
+      contextsLoading: false,
+      loading: false,
+      isAuthenticated: true,
+      onboardingRequired: false,
+      login: jest.fn(),
+      register: jest.fn(),
+      completeOnboarding: jest.fn(),
+      logout: jest.fn(),
+      refreshAuth: refreshMock,
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
+      clearAuth: jest.fn(),
+    });
+
+    jest
+      .mocked(apiFetch)
+      .mockResolvedValueOnce({
+        ok: true,
+        invite: {
+          email: 'existing.member@example.com',
+          orgName: 'Acme Org',
+          roles: ['Member'],
+          status: 'valid',
+          orgId: 'org_1',
+          expiresAt: null,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        user: {
+          id: 'existing_user_1',
+          email: 'existing.member@example.com',
+          isPlatformAdmin: false,
+          emailVerifiedAt: '2026-06-01T00:00:00.000Z',
+        },
+        activeContext: {
+          orgId: 'org_1',
+          membershipId: 'membership_1',
+          kind: 'consumer_org',
+          category: 'company',
+          roles: ['Member'],
+        },
+        orgContext: {
+          orgId: 'org_1',
+          membershipId: 'membership_1',
+          kind: 'consumer_org',
+          category: 'company',
+          roles: ['Member'],
+          role: 'Member',
+        },
+        onboardingRequired: false,
+      });
+
+    render(<AcceptInvitePage />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/you are already signed in with the invited email/i)
+      ).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: /accept invite/i }));
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/invites/accept-existing', {
+        method: 'POST',
+        body: JSON.stringify({ token: 'invite-token-123' }),
+      });
+    });
+
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(replaceMock).toHaveBeenCalledWith('/dashboard');
+  });
+
+  it('blocks accepting when logged in with a different email', async () => {
+    const logoutMock = jest.fn();
+
+    jest.mocked(useAuth).mockReturnValue({
+      user: {
+        id: 'wrong_user_1',
+        email: 'wrong@example.com',
+        isPlatformAdmin: false,
+        emailVerifiedAt: '2026-06-01T00:00:00.000Z',
+      },
+      activeContext: {
+        orgId: 'personal_org_1',
+        membershipId: 'personal_membership_1',
+        kind: 'personal_consumer',
+        category: 'individual',
+        roles: ['Member'],
+      },
+      orgContext: null,
+      contexts: [],
+      contextsLoading: false,
+      loading: false,
+      isAuthenticated: true,
+      onboardingRequired: false,
+      login: jest.fn(),
+      register: jest.fn(),
+      completeOnboarding: jest.fn(),
+      logout: logoutMock,
+      refreshAuth: refreshMock,
+      refreshContexts: jest.fn(),
+      switchContext: jest.fn(),
+      clearAuth: jest.fn(),
+    });
+
+    jest.mocked(apiFetch).mockResolvedValueOnce({
+      ok: true,
+      invite: {
+        email: 'invited@example.com',
+        orgName: 'Acme Org',
+        roles: ['Member'],
+        status: 'valid',
+        orgId: 'org_1',
+        expiresAt: null,
+      },
+    });
+
+    render(<AcceptInvitePage />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/this invite was sent to invited@example.com/i)
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.queryByRole('button', { name: /^accept invite$/i })
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    expect(logoutMock).toHaveBeenCalledTimes(1);
+  });
+
   it('shows invalid invite states without rendering the accept form', async () => {
     jest.mocked(apiFetch).mockResolvedValueOnce({
       ok: true,

@@ -1,4 +1,5 @@
 import crypto, { randomUUID } from 'crypto';
+import type { Knex } from 'knex';
 import { getDb } from '../db/knex';
 import type { OrgRole } from '../auth/roles';
 import { normalizeOrgRoles } from '../auth/roles';
@@ -20,7 +21,7 @@ import {
   type OrgInviteListItem,
   type OrgInviteStatus,
 } from '../models/orgInvite.model';
-import { findUserByEmail, createUser } from '../models/user.model';
+import { findUserByEmail, findUserById, createUser } from '../models/user.model';
 import {
   createMembership,
   findMembershipByUserAndOrg,
@@ -43,6 +44,8 @@ export type InvitePreview = {
   expiresAt: Date | null;
 };
 
+export type AcceptedInviteMode = 'new_account' | 'existing_account';
+
 export type AcceptedInviteUser = {
   id: string;
   email: string;
@@ -55,6 +58,7 @@ export type AcceptedInviteUser = {
     category: OrganizationCategory;
     roles: OrgRole[];
   } | null;
+  acceptanceMode?: AcceptedInviteMode;
 };
 
 export type InviteListItem = {
@@ -230,6 +234,24 @@ function assertInviteCanBeRevoked(invite: OrgInvite): void {
   }
 }
 
+function assertInviteAcceptable(invite: OrgInvite | null): asserts invite is OrgInvite {
+  if (!invite) {
+    throw new Error('INVITE_INVALID');
+  }
+
+  if (invite.status === 'accepted') {
+    throw new Error('INVITE_USED');
+  }
+
+  if (invite.status === 'revoked') {
+    throw new Error('INVITE_REVOKED');
+  }
+
+  if (invite.status === 'expired' || invite.expiresAt.getTime() < Date.now()) {
+    throw new Error('INVITE_EXPIRED');
+  }
+}
+
 function clampPagination(input?: {
   page?: number;
   pageSize?: number;
@@ -379,6 +401,71 @@ async function sendInviteEmailAndAudit(input: {
 
     return false;
   }
+}
+
+async function createInviteMembershipIfMissing(input: {
+  invite: OrgInvite;
+  userId: string;
+  now: Date;
+  trx: Knex.Transaction;
+}): Promise<{ membershipId: string; roles: OrgRole[] }> {
+  const existingMembership = await findMembershipByUserAndOrg(
+    input.userId,
+    input.invite.orgId,
+    input.trx
+  );
+
+  if (existingMembership) {
+    return {
+      membershipId: existingMembership.id,
+      roles: existingMembership.roles,
+    };
+  }
+
+  const membership = {
+    id: randomUUID(),
+    orgId: input.invite.orgId,
+    userId: input.userId,
+    roles: input.invite.roles,
+    createdAt: input.now,
+    updatedAt: input.now,
+  };
+
+  await createMembership(membership, input.trx);
+
+  return {
+    membershipId: membership.id,
+    roles: membership.roles,
+  };
+}
+
+async function buildAcceptedInviteUser(input: {
+  user: Pick<User, 'id' | 'email' | 'isPlatformAdmin' | 'emailVerifiedAt'>;
+  invite: OrgInvite;
+  membershipId: string;
+  roles: OrgRole[];
+  acceptanceMode: AcceptedInviteMode;
+}): Promise<AcceptedInviteUser> {
+  const org = await getOrganizationById(input.invite.orgId);
+
+  if (!org) {
+    throw new Error('ORG_NOT_FOUND');
+  }
+
+  return {
+    id: input.user.id,
+    email: input.user.email,
+    isPlatformAdmin: input.user.isPlatformAdmin,
+    emailVerifiedAt: input.user.emailVerifiedAt ?? null,
+    activeContext: {
+      orgId: input.invite.orgId,
+      membershipId: input.membershipId,
+      kind: org.kind,
+      category: org.category,
+      roles: input.roles,
+    },
+    acceptanceMode: input.acceptanceMode,
+  };
 }
 
 export function getInviteRoleRulesForContext(kind: OrganizationKind) {
@@ -765,21 +852,7 @@ export async function acceptInvite(input: {
   const tokenHash = hashInviteToken(input.token);
   const invite = await findOrgInviteByTokenHash(tokenHash);
 
-  if (!invite) {
-    throw new Error('INVITE_INVALID');
-  }
-
-  if (invite.status === 'accepted') {
-    throw new Error('INVITE_USED');
-  }
-
-  if (invite.status === 'revoked') {
-    throw new Error('INVITE_REVOKED');
-  }
-
-  if (invite.status === 'expired' || invite.expiresAt.getTime() < Date.now()) {
-    throw new Error('INVITE_EXPIRED');
-  }
+  assertInviteAcceptable(invite);
 
   const existingUser = await findUserByEmail(invite.email);
   if (existingUser) {
@@ -800,32 +873,15 @@ export async function acceptInvite(input: {
     updatedAt: now,
   };
 
-  let membershipId: string | null = null;
-
-  await getDb().transaction(async (trx) => {
+  const acceptedMembership = await getDb().transaction(async (trx) => {
     await createUser(user, trx);
 
-    const existingMembership = await findMembershipByUserAndOrg(
-      user.id,
-      invite.orgId,
-      trx
-    );
-
-    if (!existingMembership) {
-      const membership = {
-        id: randomUUID(),
-        orgId: invite.orgId,
-        userId: user.id,
-        roles: invite.roles,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      await createMembership(membership, trx);
-      membershipId = membership.id;
-    } else {
-      membershipId = existingMembership.id;
-    }
+    const membership = await createInviteMembershipIfMissing({
+      invite,
+      userId: user.id,
+      now,
+      trx,
+    });
 
     await markInviteAccepted(invite.id, user.id, trx);
 
@@ -834,7 +890,7 @@ export async function acceptInvite(input: {
         orgId: invite.orgId,
         actor: {
           userId: user.id,
-          membershipId,
+          membershipId: membership.membershipId,
         },
         action: 'invite.accepted',
         targetType: 'OrgInvite',
@@ -843,29 +899,82 @@ export async function acceptInvite(input: {
           email: invite.email,
           roles: invite.roles,
           acceptedByUserId: user.id,
+          acceptanceMode: 'new_account',
         },
       },
       trx
     );
+
+    return membership;
   });
 
-  const org = await getOrganizationById(invite.orgId);
+  return buildAcceptedInviteUser({
+    user,
+    invite,
+    membershipId: acceptedMembership.membershipId,
+    roles: acceptedMembership.roles,
+    acceptanceMode: 'new_account',
+  });
+}
 
-  if (!org || !membershipId) {
-    throw new Error('ORG_NOT_FOUND');
+export async function acceptInviteForExistingUser(input: {
+  token: string;
+  userId: string;
+}): Promise<AcceptedInviteUser> {
+  const tokenHash = hashInviteToken(input.token);
+  const invite = await findOrgInviteByTokenHash(tokenHash);
+
+  assertInviteAcceptable(invite);
+
+  const user = await findUserById(input.userId);
+  if (!user) {
+    throw new Error('AUTHENTICATED_USER_NOT_FOUND');
   }
 
-  return {
-    id: user.id,
-    email: user.email,
-    isPlatformAdmin: user.isPlatformAdmin,
-    emailVerifiedAt: user.emailVerifiedAt ?? null,
-    activeContext: {
-      orgId: invite.orgId,
-      membershipId,
-      kind: org.kind,
-      category: org.category,
-      roles: invite.roles,
-    },
-  };
+  if (normalizeEmail(user.email) !== invite.email) {
+    throw new Error('INVITE_EMAIL_MISMATCH');
+  }
+
+  const now = new Date();
+
+  const acceptedMembership = await getDb().transaction(async (trx) => {
+    const membership = await createInviteMembershipIfMissing({
+      invite,
+      userId: user.id,
+      now,
+      trx,
+    });
+
+    await markInviteAccepted(invite.id, user.id, trx);
+
+    await writeAuditLog(
+      {
+        orgId: invite.orgId,
+        actor: {
+          userId: user.id,
+          membershipId: membership.membershipId,
+        },
+        action: 'invite.accepted',
+        targetType: 'OrgInvite',
+        targetId: invite.id,
+        metadata: {
+          email: invite.email,
+          roles: invite.roles,
+          acceptedByUserId: user.id,
+          acceptanceMode: 'existing_account',
+        },
+      },
+      trx
+    );
+
+    return membership;
+  });
+
+  return buildAcceptedInviteUser({
+    user,
+    invite,
+    membershipId: acceptedMembership.membershipId,
+    roles: acceptedMembership.roles,
+    acceptanceMode: 'existing_account',
+  });
 }

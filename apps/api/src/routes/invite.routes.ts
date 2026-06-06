@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  acceptExistingAccountInviteHandler,
   acceptInviteHandler,
   createOrgInviteHandler,
   getInvitePreviewHandler,
@@ -15,6 +16,12 @@ import { requireInviteManagingAdmin } from '../middleware/contextGuards';
 export const inviteRouter = Router();
 
 inviteRouter.post('/accept', acceptInviteHandler);
+
+inviteRouter.post(
+  '/accept-existing',
+  requireAuth,
+  acceptExistingAccountInviteHandler
+);
 
 inviteRouter.get(
   '/',

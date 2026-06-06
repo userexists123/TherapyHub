@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import {
   acceptInvite,
+  acceptInviteForExistingUser,
   createInvite,
   getInvitePreviewByToken,
   listInvites,
@@ -11,6 +12,7 @@ import type { OrgInviteStatus } from '../models/orgInvite.model';
 import {
   badRequest,
   conflict,
+  forbidden,
   gone,
   internalServerError,
   notFound,
@@ -35,6 +37,55 @@ function parsePositiveInt(value: unknown, fallback: number, max: number) {
   }
 
   return Math.min(parsed, max);
+}
+
+function getInviteAcceptanceErrorResponse(res: Response, err: unknown) {
+  if (!(err instanceof Error)) {
+    return internalServerError(res);
+  }
+
+  if (err.message === 'INVITE_INVALID') {
+    return notFound(res, 'Invite is invalid.', 'INVITE_INVALID');
+  }
+
+  if (err.message === 'INVITE_USED') {
+    return conflict(res, 'Invite has already been used.', 'INVITE_ALREADY_USED');
+  }
+
+  if (err.message === 'INVITE_REVOKED') {
+    return conflict(res, 'Invite has been revoked.', 'INVITE_REVOKED');
+  }
+
+  if (err.message === 'INVITE_EXPIRED') {
+    return gone(res, 'Invite has expired.', 'INVITE_EXPIRED');
+  }
+
+  if (err.message === 'INVITE_EMAIL_ALREADY_REGISTERED') {
+    return conflict(
+      res,
+      'An account with this invite email already exists. Please log in instead.',
+      'INVITE_EMAIL_ALREADY_REGISTERED'
+    );
+  }
+
+  if (err.message === 'INVITE_EMAIL_MISMATCH') {
+    return forbidden(
+      res,
+      [],
+      'You are logged in with a different email than the one this invite was sent to.',
+      'INVITE_EMAIL_MISMATCH'
+    );
+  }
+
+  if (err.message === 'AUTHENTICATED_USER_NOT_FOUND') {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
+
+  if (err.message === 'ORG_NOT_FOUND') {
+    return notFound(res, 'Organization not found.', 'ORG_NOT_FOUND');
+  }
+
+  return internalServerError(res);
 }
 
 function getInviteLifecycleErrorResponse(res: Response, err: unknown) {
@@ -316,42 +367,56 @@ export async function acceptInviteHandler(req: Request, res: Response) {
       return res.status(201).json({
         ok: true,
         ...getSessionResponse(req),
+        invite: {
+          acceptanceMode: user.acceptanceMode ?? 'new_account',
+        },
       });
     });
   } catch (err) {
     console.error('ACCEPT INVITE ERROR:', err);
+    return getInviteAcceptanceErrorResponse(res, err);
+  }
+}
 
-    if (err instanceof Error && err.message === 'INVITE_INVALID') {
-      return notFound(res, 'Invite is invalid.', 'INVITE_INVALID');
-    }
+export async function acceptExistingAccountInviteHandler(req: Request, res: Response) {
+  const { token } = req.body ?? {};
+  const sessionUser = req.session.user;
 
-    if (err instanceof Error && err.message === 'INVITE_USED') {
-      return conflict(res, 'Invite has already been used.', 'INVITE_ALREADY_USED');
-    }
+  if (!sessionUser?.id) {
+    return unauthorized(res, 'Authentication required.', 'UNAUTHORIZED');
+  }
 
-    if (err instanceof Error && err.message === 'INVITE_REVOKED') {
-      return conflict(res, 'Invite has been revoked.', 'INVITE_REVOKED');
-    }
+  if (!token) {
+    return badRequest(res, 'Invite token is required.', 'VALIDATION_ERROR');
+  }
 
-    if (err instanceof Error && err.message === 'INVITE_EXPIRED') {
-      return gone(res, 'Invite has expired.', 'INVITE_EXPIRED');
-    }
+  try {
+    const user = await acceptInviteForExistingUser({
+      token,
+      userId: sessionUser.id,
+    });
 
-    if (
-      err instanceof Error &&
-      err.message === 'INVITE_EMAIL_ALREADY_REGISTERED'
-    ) {
-      return conflict(
-        res,
-        'An account with this invite email already exists. Please log in instead.',
-        'INVITE_EMAIL_ALREADY_REGISTERED'
-      );
-    }
+    setAuthenticatedSession(req, user);
 
-    if (err instanceof Error && err.message === 'ORG_NOT_FOUND') {
-      return notFound(res, 'Organization not found.', 'ORG_NOT_FOUND');
-    }
+    req.session.save((err: Error | null) => {
+      if (err) {
+        return internalServerError(
+          res,
+          'Failed to update session.',
+          'SESSION_ERROR'
+        );
+      }
 
-    return internalServerError(res);
+      return res.status(200).json({
+        ok: true,
+        ...getSessionResponse(req),
+        invite: {
+          acceptanceMode: user.acceptanceMode ?? 'existing_account',
+        },
+      });
+    });
+  } catch (err) {
+    console.error('ACCEPT EXISTING ACCOUNT INVITE ERROR:', err);
+    return getInviteAcceptanceErrorResponse(res, err);
   }
 }
