@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import {
   acceptInvite,
+  acceptInviteForExistingUser,
   createInvite,
   getInvitesForOrg,
 } from '../../src/services/orgInvite.service';
@@ -15,7 +16,7 @@ import {
   getOrganizationById,
   type Organization,
 } from '../../src/models/organization.model';
-import { createUser, findUserByEmail } from '../../src/models/user.model';
+import { createUser, findUserByEmail, findUserById } from '../../src/models/user.model';
 import {
   createMembership,
   findMembershipByUserAndOrg,
@@ -45,6 +46,7 @@ jest.mock('../../src/models/orgInvite.model', () => ({
 jest.mock('../../src/models/user.model', () => ({
   createUser: jest.fn(),
   findUserByEmail: jest.fn(),
+  findUserById: jest.fn(),
 }));
 
 jest.mock('../../src/models/membership.model', () => ({
@@ -68,6 +70,7 @@ const mockedMarkInviteAccepted = jest.mocked(markInviteAccepted);
 const mockedGetOrganizationById = jest.mocked(getOrganizationById);
 const mockedCreateUser = jest.mocked(createUser);
 const mockedFindUserByEmail = jest.mocked(findUserByEmail);
+const mockedFindUserById = jest.mocked(findUserById);
 const mockedCreateMembership = jest.mocked(createMembership);
 const mockedFindMembershipByUserAndOrg = jest.mocked(findMembershipByUserAndOrg);
 const mockedWriteAuditLog = jest.mocked(writeAuditLog);
@@ -301,6 +304,169 @@ describe('orgInvite.service role rules and lifecycle', () => {
         roles: ['OrgAdmin', 'Therapist'],
       })
     );
+  });
+
+  it('accepts an invite for a logged-in existing account with matching email', async () => {
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const existingUser = {
+      id: 'existing_user_1',
+      email: 'existing.member@example.com',
+      passwordHash: 'hashed-password',
+      fullName: 'Existing Member',
+      isPlatformAdmin: false,
+      emailVerifiedAt: new Date('2026-06-01T00:00:00.000Z'),
+      createdAt: new Date('2026-05-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-05-01T00:00:00.000Z'),
+    };
+
+    mockedFindOrgInviteByTokenHash.mockResolvedValue({
+      id: 'invite_existing_1',
+      orgId: 'org_1',
+      email: 'existing.member@example.com',
+      roles: ['Member'],
+      tokenHash: 'hash_1',
+      invitedByUserId: 'admin_user_1',
+      status: 'pending',
+      expiresAt,
+      acceptedAt: null,
+      acceptedByUserId: null,
+      createdAt: new Date('2026-06-02T00:00:00.000Z'),
+      updatedAt: new Date('2026-06-02T00:00:00.000Z'),
+    });
+
+    mockedFindUserById.mockResolvedValue(existingUser);
+    mockedFindMembershipByUserAndOrg.mockResolvedValue(null);
+    mockedCreateMembership.mockImplementation(async (membership) => membership);
+    mockedMarkInviteAccepted.mockResolvedValue(undefined);
+
+    const result = await acceptInviteForExistingUser({
+      token: 'raw-token',
+      userId: 'existing_user_1',
+    });
+
+    expect(mockedCreateUser).not.toHaveBeenCalled();
+    expect(mockedCreateMembership).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orgId: 'org_1',
+        userId: 'existing_user_1',
+        roles: ['Member'],
+      }),
+      expect.anything()
+    );
+    expect(mockedMarkInviteAccepted).toHaveBeenCalledWith(
+      'invite_existing_1',
+      'existing_user_1',
+      expect.anything()
+    );
+    expect(result.acceptanceMode).toBe('existing_account');
+    expect(result.activeContext).toEqual(
+      expect.objectContaining({
+        orgId: 'org_1',
+        roles: ['Member'],
+      })
+    );
+    expect(mockedWriteAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'invite.accepted',
+        metadata: expect.objectContaining({
+          acceptanceMode: 'existing_account',
+        }),
+      }),
+      expect.anything()
+    );
+  });
+
+  it('uses the existing membership roles when accepting an invite for an already joined account', async () => {
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    mockedFindOrgInviteByTokenHash.mockResolvedValue({
+      id: 'invite_existing_member_1',
+      orgId: 'org_1',
+      email: 'existing.member@example.com',
+      roles: ['OrgAdmin', 'Member'],
+      tokenHash: 'hash_existing_member',
+      invitedByUserId: 'admin_user_1',
+      status: 'pending',
+      expiresAt,
+      acceptedAt: null,
+      acceptedByUserId: null,
+      createdAt: new Date('2026-06-02T00:00:00.000Z'),
+      updatedAt: new Date('2026-06-02T00:00:00.000Z'),
+    });
+
+    mockedFindUserById.mockResolvedValue({
+      id: 'existing_user_1',
+      email: 'existing.member@example.com',
+      passwordHash: 'hashed-password',
+      fullName: 'Existing Member',
+      isPlatformAdmin: false,
+      emailVerifiedAt: new Date('2026-06-01T00:00:00.000Z'),
+      createdAt: new Date('2026-05-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-05-01T00:00:00.000Z'),
+    });
+
+    mockedFindMembershipByUserAndOrg.mockResolvedValue({
+      id: 'existing_membership_1',
+      orgId: 'org_1',
+      userId: 'existing_user_1',
+      roles: ['Member'],
+      createdAt: new Date('2026-05-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-05-01T00:00:00.000Z'),
+    });
+    mockedMarkInviteAccepted.mockResolvedValue(undefined);
+
+    const result = await acceptInviteForExistingUser({
+      token: 'raw-token',
+      userId: 'existing_user_1',
+    });
+
+    expect(mockedCreateMembership).not.toHaveBeenCalled();
+    expect(result.activeContext).toEqual(
+      expect.objectContaining({
+        membershipId: 'existing_membership_1',
+        roles: ['Member'],
+      })
+    );
+  });
+
+  it('rejects existing-account invite acceptance when the logged-in email differs', async () => {
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    mockedFindOrgInviteByTokenHash.mockResolvedValue({
+      id: 'invite_existing_2',
+      orgId: 'org_1',
+      email: 'invited@example.com',
+      roles: ['Member'],
+      tokenHash: 'hash_2',
+      invitedByUserId: 'admin_user_1',
+      status: 'pending',
+      expiresAt,
+      acceptedAt: null,
+      acceptedByUserId: null,
+      createdAt: new Date('2026-06-02T00:00:00.000Z'),
+      updatedAt: new Date('2026-06-02T00:00:00.000Z'),
+    });
+
+    mockedFindUserById.mockResolvedValue({
+      id: 'wrong_user_1',
+      email: 'wrong@example.com',
+      passwordHash: 'hashed-password',
+      fullName: null,
+      isPlatformAdmin: false,
+      emailVerifiedAt: new Date('2026-06-01T00:00:00.000Z'),
+      createdAt: new Date('2026-05-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-05-01T00:00:00.000Z'),
+    });
+
+    await expect(
+      acceptInviteForExistingUser({
+        token: 'raw-token',
+        userId: 'wrong_user_1',
+      })
+    ).rejects.toThrow('INVITE_EMAIL_MISMATCH');
+
+    expect(mockedCreateMembership).not.toHaveBeenCalled();
+    expect(mockedMarkInviteAccepted).not.toHaveBeenCalled();
   });
 
   it('lists invites with lifecycle status and pagination', async () => {
