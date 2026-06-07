@@ -15,6 +15,8 @@ import {
   listCurrentTherapistAppointments,
   listCurrentTherapistPendingRequests,
   requestAppointment,
+  listCurrentProviderOrgAppointments,
+  listCurrentProviderOrgClients,
 } from '../services/appointment.service';
 
 function parseRequestInput(body: unknown) {
@@ -280,6 +282,56 @@ export async function listCurrentTherapistPendingRequestsHandler(
     }
 
     logDetailedError('LIST THERAPIST PENDING REQUESTS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listCurrentProviderOrgAppointmentsHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointments = await listCurrentProviderOrgAppointments(ctx.orgId);
+
+    return res.json({
+      ok: true,
+      appointments,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('LIST PROVIDER ORG APPOINTMENTS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listCurrentProviderOrgClientsHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const clients = await listCurrentProviderOrgClients(ctx.orgId);
+
+    return res.json({
+      ok: true,
+      clients,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('LIST PROVIDER ORG CLIENTS ERROR:', err);
     return internalServerError(res);
   }
 }

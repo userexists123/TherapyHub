@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { Knex } from 'knex';
 import { getDb } from '../db/knex';
+import { getConsumerOrgAppointmentAggregateStats } from '../models/appointment.model';
 import {
   createBenefitProgram,
   getBenefitProgramById,
@@ -57,6 +58,36 @@ export type AssignBenefitEnrollmentInput = {
   programId: string;
 };
 
+export type ConsumerOrgPrivacySafeAnalytics = {
+  members: {
+    totalMembers: number;
+    enrolledMembers: number;
+    activeEnrollments: number;
+    inactiveEnrollments: number;
+  };
+  benefits: {
+    totalPrograms: number;
+    activePrograms: number;
+    totalSessionsAllowed: number;
+    totalSessionsUsed: number;
+    totalSessionsRemaining: number;
+    utilizationRate: number;
+  };
+  appointments: {
+    totalAppointments: number;
+    pendingAppointments: number;
+    confirmedAppointments: number;
+    completedAppointments: number;
+    cancelledAppointments: number;
+    declinedAppointments: number;
+    noShowAppointments: number;
+    benefitBackedAppointments: number;
+    personalOrUnfundedAppointments: number;
+    uniqueMembersWithBookings: number;
+    upcomingAppointments: number;
+  };
+};
+
 async function assertConsumerOrganization(orgId: string, trx?: Knex.Transaction) {
   const org = await getOrganizationById(orgId, trx);
 
@@ -81,6 +112,19 @@ function assertBenefitProgramDateRange(validFrom: Date, validUntil: Date) {
   if (validUntil <= validFrom) {
     throw new Error('BENEFIT_PROGRAM_DATE_RANGE_INVALID');
   }
+}
+
+function toSafeNumber(value: unknown): number {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function toUtilizationRate(used: number, allowed: number): number {
+  if (allowed <= 0) {
+    return 0;
+  }
+
+  return Math.round((used / allowed) * 1000) / 10;
 }
 
 export async function listBenefitProgramsForOrg(
@@ -191,6 +235,129 @@ export async function listBenefitEnrollmentsForOrg(
 ): Promise<BenefitEnrollmentSummary[]> {
   await assertConsumerOrganization(orgId);
   return listBenefitEnrollmentSummariesByOrg(orgId);
+}
+
+export async function getConsumerOrgPrivacySafeAnalytics(
+  orgId: string
+): Promise<ConsumerOrgPrivacySafeAnalytics> {
+  await assertConsumerOrganization(orgId);
+
+  const db = getDb();
+  const now = new Date();
+
+  const [memberRow, programRow, enrollmentRow, appointmentStats] =
+    await Promise.all([
+      db('OrgMembership as membership')
+        .where('membership.orgId', orgId)
+        .whereRaw('membership.roles ? ?', ['Member'])
+        .first({
+          totalMembers: db.raw('count(membership.id)'),
+        }),
+
+      db('BenefitProgram as program')
+        .where('program.orgId', orgId)
+        .first({
+          totalPrograms: db.raw('count(program.id)'),
+          activePrograms: db.raw(
+            `sum(
+              case
+                when program."isActive" = true
+                 and program."validFrom" <= ?
+                 and program."validUntil" >= ?
+                then 1
+                else 0
+              end
+            )`,
+            [now, now]
+          ),
+        }),
+
+      db('EmployeeBenefitEnrollment as enrollment')
+        .where('enrollment.orgId', orgId)
+        .first({
+          enrolledMembers: db.raw(
+            'count(distinct enrollment."memberMembershipId")'
+          ),
+          activeEnrollments: db.raw(
+            `sum(
+              case
+                when enrollment."isActive" = true
+                 and enrollment."validFrom" <= ?
+                 and enrollment."validUntil" >= ?
+                then 1
+                else 0
+              end
+            )`,
+            [now, now]
+          ),
+          inactiveEnrollments: db.raw(
+            `sum(
+              case
+                when enrollment."isActive" = false
+                  or enrollment."validFrom" > ?
+                  or enrollment."validUntil" < ?
+                then 1
+                else 0
+              end
+            )`,
+            [now, now]
+          ),
+          totalSessionsAllowed: db.raw(
+            'coalesce(sum(enrollment."sessionsAllowed"), 0)'
+          ),
+          totalSessionsUsed: db.raw(
+            'coalesce(sum(enrollment."sessionsUsed"), 0)'
+          ),
+        }),
+
+      getConsumerOrgAppointmentAggregateStats(orgId),
+    ]);
+
+  const totalSessionsAllowed = toSafeNumber(
+    enrollmentRow?.totalSessionsAllowed
+  );
+  const totalSessionsUsed = toSafeNumber(enrollmentRow?.totalSessionsUsed);
+  const totalSessionsRemaining = Math.max(
+    totalSessionsAllowed - totalSessionsUsed,
+    0
+  );
+
+  return {
+    members: {
+      totalMembers: toSafeNumber(memberRow?.totalMembers),
+      enrolledMembers: toSafeNumber(enrollmentRow?.enrolledMembers),
+      activeEnrollments: toSafeNumber(enrollmentRow?.activeEnrollments),
+      inactiveEnrollments: toSafeNumber(enrollmentRow?.inactiveEnrollments),
+    },
+    benefits: {
+      totalPrograms: toSafeNumber(programRow?.totalPrograms),
+      activePrograms: toSafeNumber(programRow?.activePrograms),
+      totalSessionsAllowed,
+      totalSessionsUsed,
+      totalSessionsRemaining,
+      utilizationRate: toUtilizationRate(
+        totalSessionsUsed,
+        totalSessionsAllowed
+      ),
+    },
+    appointments: {
+      totalAppointments: appointmentStats.totalAppointments,
+      pendingAppointments: appointmentStats.pendingAppointments,
+      confirmedAppointments: appointmentStats.confirmedAppointments,
+      completedAppointments: appointmentStats.completedAppointments,
+      cancelledAppointments: appointmentStats.cancelledAppointments,
+      declinedAppointments: appointmentStats.declinedAppointments,
+      noShowAppointments: appointmentStats.noShowAppointments,
+      benefitBackedAppointments: appointmentStats.benefitBackedAppointments,
+      personalOrUnfundedAppointments: Math.max(
+        appointmentStats.totalAppointments -
+          appointmentStats.benefitBackedAppointments,
+        0
+      ),
+      uniqueMembersWithBookings: appointmentStats.uniqueMembersWithBookings,
+      upcomingAppointments: appointmentStats.upcomingAppointments,
+    },
+  };
 }
 
 export async function assignBenefitEnrollmentForOrg(
@@ -313,13 +480,21 @@ export async function unassignBenefitEnrollmentForOrg(
   await getDb().transaction(async (trx: Knex.Transaction) => {
     await assertConsumerOrganization(orgId, trx);
 
-    const enrollment = await getBenefitEnrollmentSummaryById(orgId, enrollmentId, trx);
+    const enrollment = await getBenefitEnrollmentSummaryById(
+      orgId,
+      enrollmentId,
+      trx
+    );
 
     if (!enrollment) {
       throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
     }
 
-    const deletedCount = await deleteEmployeeBenefitEnrollment(orgId, enrollmentId, trx);
+    const deletedCount = await deleteEmployeeBenefitEnrollment(
+      orgId,
+      enrollmentId,
+      trx
+    );
 
     if (!deletedCount) {
       throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
@@ -368,7 +543,10 @@ export async function getCurrentMemberBenefitSummary(
 
   return {
     enrollment: summary,
-    sessionsRemaining: Math.max(summary.sessionsAllowed - summary.sessionsUsed, 0),
+    sessionsRemaining: Math.max(
+      summary.sessionsAllowed - summary.sessionsUsed,
+      0
+    ),
     isCurrentlyActive: isBenefitEnrollmentBookable(summary),
   };
 }
@@ -421,7 +599,11 @@ export async function consumeBenefitEnrollmentForBooking(
     throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
   }
 
-  const summary = await getBenefitEnrollmentSummaryById(orgId, enrollment.id, trx);
+  const summary = await getBenefitEnrollmentSummaryById(
+    orgId,
+    enrollment.id,
+    trx
+  );
 
   if (!summary) {
     throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');

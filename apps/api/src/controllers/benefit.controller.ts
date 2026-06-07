@@ -10,6 +10,7 @@ import { getActiveOrgContext } from '../utils/orgContext';
 import {
   assignBenefitEnrollmentForOrg,
   createBenefitProgramForOrg,
+  getConsumerOrgPrivacySafeAnalytics,
   getCurrentMemberBenefitSummary,
   listBenefitEnrollmentsForOrg,
   listBenefitProgramsForOrg,
@@ -228,17 +229,9 @@ function toKnownErrorResponse(res: Response, err: Error) {
         'VALIDATION_ERROR'
       );
     case 'BENEFIT_PROGRAM_ID_REQUIRED':
-      return badRequest(
-        res,
-        'programId is required.',
-        'VALIDATION_ERROR'
-      );
+      return badRequest(res, 'programId is required.', 'VALIDATION_ERROR');
     case 'BENEFIT_ENROLLMENT_ID_REQUIRED':
-      return badRequest(
-        res,
-        'enrollmentId is required.',
-        'VALIDATION_ERROR'
-      );
+      return badRequest(res, 'enrollmentId is required.', 'VALIDATION_ERROR');
     case 'MEMBER_MEMBERSHIP_ID_REQUIRED':
       return badRequest(
         res,
@@ -249,7 +242,7 @@ function toKnownErrorResponse(res: Response, err: Error) {
       return forbidden(
         res,
         [],
-        'Benefits are available only for company organizations.',
+        'Benefits are available only for consumer organizations.',
         'CONSUMER_ORG_REQUIRED'
       );
     case 'BENEFIT_PROGRAM_NOT_FOUND':
@@ -309,6 +302,31 @@ export async function listBenefitProgramsHandler(req: Request, res: Response) {
   }
 }
 
+export async function getConsumerOrgAnalyticsHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const analytics = await getConsumerOrgPrivacySafeAnalytics(ctx.orgId);
+
+    return res.json({
+      ok: true,
+      analytics,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('GET CONSUMER ORG ANALYTICS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
 export async function createBenefitProgramHandler(req: Request, res: Response) {
   try {
     const ctx = getActiveOrgContext(req);
@@ -340,10 +358,15 @@ export async function updateBenefitProgramHandler(req: Request, res: Response) {
     const ctx = getActiveOrgContext(req);
     const programId = parseProgramId(req);
     const input = parseUpdateBenefitProgramInput(req.body);
-    const program = await updateBenefitProgramForOrg(ctx.orgId, programId, input, {
-      userId: ctx.userId,
-      membershipId: ctx.membershipId,
-    });
+    const program = await updateBenefitProgramForOrg(
+      ctx.orgId,
+      programId,
+      input,
+      {
+        userId: ctx.userId,
+        membershipId: ctx.membershipId,
+      }
+    );
 
     return res.json({
       ok: true,
@@ -384,7 +407,10 @@ export async function listBenefitMembersHandler(req: Request, res: Response) {
   }
 }
 
-export async function listBenefitEnrollmentsHandler(req: Request, res: Response) {
+export async function listBenefitEnrollmentsHandler(
+  req: Request,
+  res: Response
+) {
   try {
     const ctx = getActiveOrgContext(req);
     const enrollments = await listBenefitEnrollmentsForOrg(ctx.orgId);
@@ -406,7 +432,10 @@ export async function listBenefitEnrollmentsHandler(req: Request, res: Response)
   }
 }
 
-export async function assignBenefitEnrollmentHandler(req: Request, res: Response) {
+export async function assignBenefitEnrollmentHandler(
+  req: Request,
+  res: Response
+) {
   try {
     const ctx = getActiveOrgContext(req);
     const input = parseAssignEnrollmentInput(req.body);
@@ -432,7 +461,10 @@ export async function assignBenefitEnrollmentHandler(req: Request, res: Response
   }
 }
 
-export async function unassignBenefitEnrollmentHandler(req: Request, res: Response) {
+export async function unassignBenefitEnrollmentHandler(
+  req: Request,
+  res: Response
+) {
   try {
     const ctx = getActiveOrgContext(req);
     const enrollmentId = parseEnrollmentId(req);

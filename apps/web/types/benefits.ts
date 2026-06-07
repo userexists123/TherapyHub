@@ -92,3 +92,38 @@ export type CurrentMemberBenefitSummaryResponse = {
   ok: boolean;
   summary: CurrentMemberBenefitSummary;
 };
+
+export type ConsumerOrgPrivacySafeAnalytics = {
+  members: {
+    totalMembers: number;
+    enrolledMembers: number;
+    activeEnrollments: number;
+    inactiveEnrollments: number;
+  };
+  benefits: {
+    totalPrograms: number;
+    activePrograms: number;
+    totalSessionsAllowed: number;
+    totalSessionsUsed: number;
+    totalSessionsRemaining: number;
+    utilizationRate: number;
+  };
+  appointments: {
+    totalAppointments: number;
+    pendingAppointments: number;
+    confirmedAppointments: number;
+    completedAppointments: number;
+    cancelledAppointments: number;
+    declinedAppointments: number;
+    noShowAppointments: number;
+    benefitBackedAppointments: number;
+    personalOrUnfundedAppointments: number;
+    uniqueMembersWithBookings: number;
+    upcomingAppointments: number;
+  };
+};
+
+export type ConsumerOrgAnalyticsResponse = {
+  ok: boolean;
+  analytics: ConsumerOrgPrivacySafeAnalytics;
+};

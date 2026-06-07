@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
 import { requireEmailVerified } from '../middleware/requireEmailVerified';
 import {
+  requireProviderAdmin,
   requireProviderTherapist,
   requireServiceRecipient,
 } from '../middleware/contextGuards';
@@ -17,6 +18,8 @@ import {
   confirmCurrentTherapistAppointmentHandler,
   declineCurrentTherapistAppointmentHandler,
   listCurrentMemberAppointmentsHandler,
+  listCurrentProviderOrgAppointmentsHandler,
+  listCurrentProviderOrgClientsHandler,
   listCurrentTherapistAppointmentsHandler,
   listCurrentTherapistPendingRequestsHandler,
   requestAppointmentHandler,
@@ -56,6 +59,22 @@ appointmentRouter.get(
   requireOrg,
   requireProviderTherapist,
   listCurrentTherapistPendingRequestsHandler
+);
+
+appointmentRouter.get(
+  '/provider/schedule',
+  requireAuth,
+  requireOrg,
+  requireProviderAdmin,
+  listCurrentProviderOrgAppointmentsHandler
+);
+
+appointmentRouter.get(
+  '/provider/clients',
+  requireAuth,
+  requireOrg,
+  requireProviderAdmin,
+  listCurrentProviderOrgClientsHandler
 );
 
 appointmentRouter.post(

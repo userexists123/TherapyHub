@@ -56,6 +56,32 @@ export type AppointmentDashboardItem = Appointment & {
   providerOrgType: string;
 };
 
+export type ProviderClientSummary = {
+  memberMembershipId: string;
+  memberUserId: string;
+  memberName: string | null;
+  memberEmail: string;
+  firstBookedAt: Date;
+  lastBookedAt: Date;
+  totalAppointments: number;
+  pendingAppointments: number;
+  confirmedAppointments: number;
+  completedAppointments: number;
+};
+
+export type ConsumerOrgAppointmentAggregateStats = {
+  totalAppointments: number;
+  pendingAppointments: number;
+  confirmedAppointments: number;
+  completedAppointments: number;
+  cancelledAppointments: number;
+  declinedAppointments: number;
+  noShowAppointments: number;
+  benefitBackedAppointments: number;
+  uniqueMembersWithBookings: number;
+  upcomingAppointments: number;
+};
+
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
@@ -70,7 +96,11 @@ function createAppointmentDashboardBaseQuery(db: Knex | Knex.Transaction) {
       );
     })
     .join('Organization as providerOrg', 'providerOrg.id', 'appointment.orgId')
-    .join('OrgMembership as memberMembership', 'memberMembership.id', 'appointment.memberMembershipId')
+    .join(
+      'OrgMembership as memberMembership',
+      'memberMembership.id',
+      'appointment.memberMembershipId'
+    )
     .join('User as memberUser', 'memberUser.id', 'memberMembership.userId')
     .select(
       'appointment.id',
@@ -207,6 +237,140 @@ export async function listAppointmentDashboardItemsForTherapist(
     .orderBy('appointment.startsAt', 'asc');
 }
 
+export async function listAppointmentDashboardItemsForProviderOrg(
+  orgId: string,
+  trx?: Knex.Transaction
+): Promise<AppointmentDashboardItem[]> {
+  const db = getExecutor(trx);
+
+  return createAppointmentDashboardBaseQuery(db)
+    .where('appointment.orgId', orgId)
+    .orderBy('appointment.startsAt', 'asc');
+}
+
+export async function listProviderClientsForBookedAppointments(
+  orgId: string,
+  trx?: Knex.Transaction
+): Promise<ProviderClientSummary[]> {
+  const db = getExecutor(trx);
+
+  const rows = await db('Appointment as appointment')
+    .join(
+      'OrgMembership as memberMembership',
+      'memberMembership.id',
+      'appointment.memberMembershipId'
+    )
+    .join('User as memberUser', 'memberUser.id', 'memberMembership.userId')
+    .where('appointment.orgId', orgId)
+    .groupBy(
+      'appointment.memberMembershipId',
+      'memberMembership.userId',
+      'memberUser.fullName',
+      'memberUser.email'
+    )
+    .select(
+      'appointment.memberMembershipId as memberMembershipId',
+      'memberMembership.userId as memberUserId',
+      'memberUser.fullName as memberName',
+      'memberUser.email as memberEmail'
+    )
+    .min('appointment.bookedAt as firstBookedAt')
+    .max('appointment.bookedAt as lastBookedAt')
+    .count({ totalAppointments: 'appointment.id' })
+    .sum({
+      pendingAppointments: db.raw(
+        "case when appointment.status = 'pending' then 1 else 0 end"
+      ),
+      confirmedAppointments: db.raw(
+        "case when appointment.status = 'confirmed' then 1 else 0 end"
+      ),
+      completedAppointments: db.raw(
+        "case when appointment.status = 'completed' then 1 else 0 end"
+      ),
+    })
+    .orderBy('lastBookedAt', 'desc');
+
+  return rows.map((row) => ({
+    memberMembershipId: row.memberMembershipId,
+    memberUserId: row.memberUserId,
+    memberName: row.memberName,
+    memberEmail: row.memberEmail,
+    firstBookedAt: row.firstBookedAt,
+    lastBookedAt: row.lastBookedAt,
+    totalAppointments: Number(row.totalAppointments ?? 0),
+    pendingAppointments: Number(row.pendingAppointments ?? 0),
+    confirmedAppointments: Number(row.confirmedAppointments ?? 0),
+    completedAppointments: Number(row.completedAppointments ?? 0),
+  }));
+}
+
+export async function getConsumerOrgAppointmentAggregateStats(
+  consumerOrgId: string,
+  trx?: Knex.Transaction
+): Promise<ConsumerOrgAppointmentAggregateStats> {
+  const db = getExecutor(trx);
+  const now = new Date();
+
+  const row = await db('Appointment as appointment')
+    .join(
+      'OrgMembership as memberMembership',
+      'memberMembership.id',
+      'appointment.memberMembershipId'
+    )
+    .where('memberMembership.orgId', consumerOrgId)
+    .first({
+      totalAppointments: db.raw('count(appointment.id)'),
+      pendingAppointments: db.raw(
+        "sum(case when appointment.status = 'pending' then 1 else 0 end)"
+      ),
+      confirmedAppointments: db.raw(
+        "sum(case when appointment.status = 'confirmed' then 1 else 0 end)"
+      ),
+      completedAppointments: db.raw(
+        "sum(case when appointment.status = 'completed' then 1 else 0 end)"
+      ),
+      cancelledAppointments: db.raw(
+        "sum(case when appointment.status = 'cancelled' then 1 else 0 end)"
+      ),
+      declinedAppointments: db.raw(
+        "sum(case when appointment.status = 'declined' then 1 else 0 end)"
+      ),
+      noShowAppointments: db.raw(
+        "sum(case when appointment.status = 'no_show' then 1 else 0 end)"
+      ),
+      benefitBackedAppointments: db.raw(
+        'sum(case when appointment."benefitEnrollmentId" is not null then 1 else 0 end)'
+      ),
+      uniqueMembersWithBookings: db.raw(
+        'count(distinct appointment."memberMembershipId")'
+      ),
+      upcomingAppointments: db.raw(
+        `sum(
+          case
+            when appointment.status in ('pending', 'confirmed')
+             and appointment."startsAt" >= ?
+            then 1
+            else 0
+          end
+        )`,
+        [now]
+      ),
+    });
+
+  return {
+    totalAppointments: Number(row?.totalAppointments ?? 0),
+    pendingAppointments: Number(row?.pendingAppointments ?? 0),
+    confirmedAppointments: Number(row?.confirmedAppointments ?? 0),
+    completedAppointments: Number(row?.completedAppointments ?? 0),
+    cancelledAppointments: Number(row?.cancelledAppointments ?? 0),
+    declinedAppointments: Number(row?.declinedAppointments ?? 0),
+    noShowAppointments: Number(row?.noShowAppointments ?? 0),
+    benefitBackedAppointments: Number(row?.benefitBackedAppointments ?? 0),
+    uniqueMembersWithBookings: Number(row?.uniqueMembersWithBookings ?? 0),
+    upcomingAppointments: Number(row?.upcomingAppointments ?? 0),
+  };
+}
+
 export async function updateAppointment(
   orgId: string,
   appointmentId: string,
@@ -240,5 +404,9 @@ export async function updateAppointmentForMemberMembership(
       updatedAt: new Date(),
     });
 
-  return getAppointmentByIdForMemberMembership(memberMembershipId, appointmentId, trx);
+  return getAppointmentByIdForMemberMembership(
+    memberMembershipId,
+    appointmentId,
+    trx
+  );
 }

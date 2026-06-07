@@ -44,3 +44,21 @@ export type AppointmentListResponse = {
 export type AppointmentRequestPayload = {
   availabilitySlotId: string;
 };
+
+export type ProviderClientSummary = {
+  memberMembershipId: string;
+  memberUserId: string;
+  memberName: string | null;
+  memberEmail: string;
+  firstBookedAt: string;
+  lastBookedAt: string;
+  totalAppointments: number;
+  pendingAppointments: number;
+  confirmedAppointments: number;
+  completedAppointments: number;
+};
+
+export type ProviderClientListResponse = {
+  ok: boolean;
+  clients: ProviderClientSummary[];
+};
