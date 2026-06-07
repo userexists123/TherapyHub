@@ -9,6 +9,7 @@ import {
 import {
   assignBenefitEnrollmentHandler,
   createBenefitProgramHandler,
+  getConsumerOrgAnalyticsHandler,
   getCurrentMemberBenefitSummaryHandler,
   listBenefitEnrollmentsHandler,
   listBenefitMembersHandler,
@@ -25,6 +26,14 @@ benefitRouter.get(
   requireOrg,
   requireServiceRecipient,
   getCurrentMemberBenefitSummaryHandler
+);
+
+benefitRouter.get(
+  '/analytics',
+  requireAuth,
+  requireOrg,
+  requireConsumerAdmin,
+  getConsumerOrgAnalyticsHandler
 );
 
 benefitRouter.get(

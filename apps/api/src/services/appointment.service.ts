@@ -8,12 +8,15 @@ import {
   getAppointmentDashboardItemById,
   getAppointmentDashboardItemByIdForMemberMembership,
   listAppointmentDashboardItemsForMemberMembership,
+  listAppointmentDashboardItemsForProviderOrg,
   listAppointmentDashboardItemsForTherapist,
+  listProviderClientsForBookedAppointments,
   findSlotBlockingAppointmentByAvailabilitySlotId,
   updateAppointment,
   updateAppointmentForMemberMembership,
   type Appointment,
   type AppointmentDashboardItem,
+  type ProviderClientSummary,
 } from '../models/appointment.model';
 import { getAvailabilitySlotByIdGlobalForUpdate } from '../models/availabilitySlot.model';
 import {
@@ -34,7 +37,8 @@ import { writeAuditLog } from './auditLog.service';
 
 const MEMBER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed']);
 const THERAPIST_PENDING_STATUS = 'pending';
-const APPOINTMENT_ACTIVE_SLOT_UNIQUE_INDEX = 'appointment_one_active_booking_per_slot_idx';
+const APPOINTMENT_ACTIVE_SLOT_UNIQUE_INDEX =
+  'appointment_one_active_booking_per_slot_idx';
 const BOOKING_SLOT_LOCK_TTL_MS = 10000;
 const BOOKING_SLOT_LOCK_WAIT_MS = 2500;
 
@@ -207,6 +211,18 @@ export async function listCurrentTherapistPendingRequests(
   return appointments.filter(
     (appointment) => appointment.status === THERAPIST_PENDING_STATUS
   );
+}
+
+export async function listCurrentProviderOrgAppointments(
+  orgId: string
+): Promise<AppointmentDashboardItem[]> {
+  return listAppointmentDashboardItemsForProviderOrg(orgId);
+}
+
+export async function listCurrentProviderOrgClients(
+  orgId: string
+): Promise<ProviderClientSummary[]> {
+  return listProviderClientsForBookedAppointments(orgId);
 }
 
 export async function confirmCurrentTherapistAppointment(
