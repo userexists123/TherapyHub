@@ -18,6 +18,7 @@ import {
   listCurrentProviderOrgAppointments,
   listCurrentProviderOrgClients,
 } from '../services/appointment.service';
+import { isBookingFundingType } from '../types/booking';
 
 function parseRequestInput(body: unknown) {
   const payload = (body ?? {}) as Record<string, unknown>;
@@ -27,8 +28,18 @@ function parseRequestInput(body: unknown) {
     throw new Error('APPOINTMENT_SLOT_ID_REQUIRED');
   }
 
+  const bookingFundingType = payload.bookingFundingType;
+
+  if (
+    bookingFundingType !== undefined &&
+    !isBookingFundingType(bookingFundingType)
+  ) {
+    throw new Error('BOOKING_FUNDING_TYPE_INVALID');
+  }
+
   return {
     availabilitySlotId: availabilitySlotId.trim(),
+    bookingFundingType,
   };
 }
 
@@ -52,6 +63,12 @@ function toKnownErrorResponse(res: Response, err: Error) {
       );
     case 'APPOINTMENT_ID_REQUIRED':
       return badRequest(res, 'appointmentId is required.', 'VALIDATION_ERROR');
+    case 'BOOKING_FUNDING_TYPE_INVALID':
+      return badRequest(
+        res,
+        'bookingFundingType must be ORG_BENEFIT or PERSONAL.',
+        'BOOKING_FUNDING_TYPE_INVALID'
+      );
     case 'ACTIVE_ORG_CONTEXT_REQUIRED':
       return forbidden(
         res,
@@ -106,6 +123,18 @@ function toKnownErrorResponse(res: Response, err: Error) {
         res,
         'Booking safety lock is temporarily unavailable. Please try again.',
         'BOOKING_LOCK_UNAVAILABLE'
+      );
+    case 'MEMBER_MEMBERSHIP_NOT_FOUND':
+      return notFound(
+        res,
+        'Member membership not found.',
+        'MEMBER_MEMBERSHIP_NOT_FOUND'
+      );
+    case 'BENEFIT_FUNDING_UNAVAILABLE':
+      return conflict(
+        res,
+        'Organization benefit funding is not available for this booking.',
+        'BENEFIT_FUNDING_UNAVAILABLE'
       );
     case 'BENEFIT_ENROLLMENT_REQUIRED':
       return conflict(
@@ -176,11 +205,12 @@ export async function requestAppointmentHandler(req: Request, res: Response) {
     const ctx = getActiveOrgContext(req);
     const input = parseRequestInput(req.body);
 
-    const appointment = await requestAppointment(
-      ctx.orgId,
-      ctx.membershipId,
-      input.availabilitySlotId
-    );
+    const appointment = await requestAppointment({
+      memberOrgId: ctx.orgId,
+      memberMembershipId: ctx.membershipId,
+      availabilitySlotId: input.availabilitySlotId,
+      bookingFundingType: input.bookingFundingType,
+    });
 
     return res.status(201).json({
       ok: true,

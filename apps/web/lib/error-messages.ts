@@ -108,6 +108,10 @@ export const ERROR_MESSAGE_MAP = {
   PAYMENT_ALREADY_PROCESSED: 'This payment has already been processed.',
   PAYMENT_WEBHOOK_INVALID: 'Payment confirmation could not be verified.',
 
+  BOOKING_FUNDING_TYPE_INVALID: 'Choose either organization benefit or personal booking funding.',
+  BENEFIT_FUNDING_UNAVAILABLE: 'Organization benefit funding is not available for this booking.',
+  MEMBER_MEMBERSHIP_NOT_FOUND: 'We could not find your member profile for this context.',
+
   VALIDATION_ERROR: 'Please check the form and try again.',
 } as const satisfies Record<string, string>;
 

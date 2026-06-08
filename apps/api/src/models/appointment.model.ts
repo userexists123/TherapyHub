@@ -4,6 +4,8 @@ import { scopedToOrg } from '../utils/orgScope';
 import {
   SLOT_BLOCKING_APPOINTMENT_STATUSES,
   type AppointmentStatus,
+  type BookingFundingType,
+  type PaymentStatus,
   type SessionMode,
 } from '../types/booking';
 
@@ -14,6 +16,10 @@ export interface Appointment {
   availabilitySlotId: string;
   memberMembershipId: string;
   benefitEnrollmentId: string | null;
+  bookingFundingType: BookingFundingType;
+  sponsorOrgId: string | null;
+  recipientUserId: string;
+  paymentStatus: PaymentStatus;
   status: AppointmentStatus;
   startsAt: Date;
   endsAt: Date;
@@ -27,6 +33,10 @@ export interface Appointment {
 
 export interface AppointmentPatch {
   benefitEnrollmentId?: string | null;
+  bookingFundingType?: BookingFundingType;
+  sponsorOrgId?: string | null;
+  recipientUserId?: string;
+  paymentStatus?: PaymentStatus;
   status?: AppointmentStatus;
   cancelledAt?: Date | null;
   cancellationReason?: string | null;
@@ -39,6 +49,10 @@ export type CreateAppointmentInput = {
   availabilitySlotId: string;
   memberMembershipId: string;
   benefitEnrollmentId: string | null;
+  bookingFundingType: BookingFundingType;
+  sponsorOrgId: string | null;
+  recipientUserId: string;
+  paymentStatus: PaymentStatus;
   status: AppointmentStatus;
   startsAt: Date;
   endsAt: Date;
@@ -109,6 +123,10 @@ function createAppointmentDashboardBaseQuery(db: Knex | Knex.Transaction) {
       'appointment.availabilitySlotId',
       'appointment.memberMembershipId',
       'appointment.benefitEnrollmentId',
+      'appointment.bookingFundingType',
+      'appointment.sponsorOrgId',
+      'appointment.recipientUserId',
+      'appointment.paymentStatus',
       'appointment.status',
       'appointment.startsAt',
       'appointment.endsAt',
@@ -339,7 +357,7 @@ export async function getConsumerOrgAppointmentAggregateStats(
         "sum(case when appointment.status = 'no_show' then 1 else 0 end)"
       ),
       benefitBackedAppointments: db.raw(
-        'sum(case when appointment."benefitEnrollmentId" is not null then 1 else 0 end)'
+        "sum(case when appointment.\"bookingFundingType\" = 'ORG_BENEFIT' then 1 else 0 end)"
       ),
       uniqueMembersWithBookings: db.raw(
         'count(distinct appointment."memberMembershipId")'

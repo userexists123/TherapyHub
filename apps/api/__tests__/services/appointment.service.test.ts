@@ -17,6 +17,10 @@ jest.mock('../../src/models/therapist.model', () => ({
   getTherapistByMembershipId: jest.fn(),
 }));
 
+jest.mock('../../src/models/membership.model', () => ({
+  getMembershipById: jest.fn(),
+}));
+
 jest.mock('../../src/models/appointment.model', () => ({
   createAppointment: jest.fn(),
   findSlotBlockingAppointmentByAvailabilitySlotId: jest.fn(),
@@ -46,6 +50,7 @@ jest.mock('../../src/services/auditLog.service', () => ({
 import { getDb } from '../../src/db/knex';
 import { getAvailabilitySlotByIdGlobalForUpdate } from '../../src/models/availabilitySlot.model';
 import { getTherapistById } from '../../src/models/therapist.model';
+import { getMembershipById } from '../../src/models/membership.model';
 import {
   createAppointment,
   findSlotBlockingAppointmentByAvailabilitySlotId,
@@ -61,6 +66,7 @@ const mockedGetAvailabilitySlotByIdGlobalForUpdate = jest.mocked(
   getAvailabilitySlotByIdGlobalForUpdate
 );
 const mockedGetTherapistById = jest.mocked(getTherapistById);
+const mockedGetMembershipById = jest.mocked(getMembershipById);
 const mockedCreateAppointment = jest.mocked(createAppointment);
 const mockedFindSlotBlockingAppointmentByAvailabilitySlotId = jest.mocked(
   findSlotBlockingAppointmentByAvailabilitySlotId
@@ -106,6 +112,15 @@ const therapist = {
   updatedAt: new Date(),
 };
 
+const memberMembership = {
+  id: 'member_membership_1',
+  orgId: 'member_org_1',
+  userId: 'member_user_1',
+  roles: ['Member' as const],
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
 const consumedEnrollment = {
   id: 'enrollment_1',
   orgId: 'member_org_1',
@@ -143,6 +158,7 @@ describe('requestAppointment', () => {
     mockedGetAvailabilitySlotByIdGlobalForUpdate.mockResolvedValue(slot);
     mockedGetTherapistById.mockResolvedValue(therapist);
     mockedFindSlotBlockingAppointmentByAvailabilitySlotId.mockResolvedValue(null);
+    mockedGetMembershipById.mockResolvedValue(memberMembership);
     mockedConsumeBenefitEnrollmentForBooking.mockResolvedValue(consumedEnrollment);
 
     mockedCreateAppointment.mockImplementation(async (input) => ({
@@ -153,11 +169,11 @@ describe('requestAppointment', () => {
   });
 
   it('books a slot inside a transaction, consumes quota, writes audit, invalidates cache, and releases the lock', async () => {
-    const appointment = await requestAppointment(
-      'member_org_1',
-      'member_membership_1',
-      'slot_1'
-    );
+    const appointment = await requestAppointment({
+      memberOrgId: 'member_org_1',
+      memberMembershipId: 'member_membership_1',
+      availabilitySlotId: 'slot_1',
+    });
 
     expect(mockedAcquireRedisLock).toHaveBeenCalledWith('lock:availability-slot:slot_1', {
       ttlMs: 10000,
@@ -181,6 +197,12 @@ describe('requestAppointment', () => {
       trx
     );
 
+    expect(mockedGetMembershipById).toHaveBeenCalledWith(
+      'member_org_1',
+      'member_membership_1',
+      trx
+    );
+
     expect(mockedConsumeBenefitEnrollmentForBooking).toHaveBeenCalledWith(
       'member_org_1',
       'member_membership_1',
@@ -195,6 +217,10 @@ describe('requestAppointment', () => {
         availabilitySlotId: 'slot_1',
         memberMembershipId: 'member_membership_1',
         benefitEnrollmentId: 'enrollment_1',
+        bookingFundingType: 'ORG_BENEFIT',
+        sponsorOrgId: 'member_org_1',
+        recipientUserId: 'member_user_1',
+        paymentStatus: 'NOT_REQUIRED',
         status: 'pending',
         startsAt: futureStart,
         endsAt: futureEnd,
@@ -224,7 +250,11 @@ describe('requestAppointment', () => {
     } as never);
 
     await expect(
-      requestAppointment('member_org_1', 'member_membership_1', 'slot_1')
+      requestAppointment({
+        memberOrgId: 'member_org_1',
+        memberMembershipId: 'member_membership_1',
+        availabilitySlotId: 'slot_1',
+      })
     ).rejects.toThrow('APPOINTMENT_SLOT_ALREADY_RESERVED');
 
     expect(mockedCreateAppointment).not.toHaveBeenCalled();
@@ -232,11 +262,36 @@ describe('requestAppointment', () => {
     expect(mockedReleaseRedisLock).toHaveBeenCalledWith(lock);
   });
 
+  it('stores personal booking metadata without consuming benefit quota when personal funding is selected', async () => {
+    await requestAppointment({
+      memberOrgId: 'member_org_1',
+      memberMembershipId: 'member_membership_1',
+      availabilitySlotId: 'slot_1',
+      bookingFundingType: 'PERSONAL',
+    });
+
+    expect(mockedConsumeBenefitEnrollmentForBooking).not.toHaveBeenCalled();
+    expect(mockedCreateAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        benefitEnrollmentId: null,
+        bookingFundingType: 'PERSONAL',
+        sponsorOrgId: null,
+        recipientUserId: 'member_user_1',
+        paymentStatus: 'PENDING',
+      }),
+      trx
+    );
+  });
+
   it('fails fast when the per-slot Redis lock cannot be acquired', async () => {
     mockedAcquireRedisLock.mockResolvedValue(null);
 
     await expect(
-      requestAppointment('member_org_1', 'member_membership_1', 'slot_1')
+      requestAppointment({
+        memberOrgId: 'member_org_1',
+        memberMembershipId: 'member_membership_1',
+        availabilitySlotId: 'slot_1',
+      })
     ).rejects.toThrow('BOOKING_SLOT_LOCK_BUSY');
 
     expect(mockedGetDb).not.toHaveBeenCalled();
