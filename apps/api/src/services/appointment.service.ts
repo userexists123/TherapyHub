@@ -32,6 +32,8 @@ import {
   consumeBenefitEnrollmentForBooking,
   releaseConsumedBenefitEnrollmentById,
 } from './benefit.service';
+import { getMembershipById } from '../models/membership.model';
+import type { BookingFundingType } from '../types/booking';
 import { invalidateTherapistDiscoveryCache } from './therapist.service';
 import { writeAuditLog } from './auditLog.service';
 
@@ -60,11 +62,20 @@ function isUniqueViolationForActiveSlot(err: unknown): boolean {
   );
 }
 
-export async function requestAppointment(
-  memberOrgId: string,
-  memberMembershipId: string,
-  availabilitySlotId: string
-): Promise<Appointment> {
+export type RequestAppointmentInput = {
+  memberOrgId: string;
+  memberMembershipId: string;
+  availabilitySlotId: string;
+  bookingFundingType?: BookingFundingType;
+};
+
+export async function requestAppointment(input: RequestAppointmentInput): Promise<Appointment> {
+  const {
+    memberOrgId,
+    memberMembershipId,
+    availabilitySlotId,
+    bookingFundingType = 'ORG_BENEFIT',
+  } = input;
   const lock = await acquireRedisLock(
     createAvailabilitySlotLockKey(availabilitySlotId),
     {
@@ -112,11 +123,28 @@ export async function requestAppointment(
         throw new Error('APPOINTMENT_SLOT_ALREADY_RESERVED');
       }
 
-      const consumedEnrollment = await consumeBenefitEnrollmentForBooking(
+      const memberMembership = await getMembershipById(
         memberOrgId,
         memberMembershipId,
         trx
       );
+
+      if (!memberMembership) {
+        throw new Error('MEMBER_MEMBERSHIP_NOT_FOUND');
+      }
+
+      const consumedEnrollment =
+        bookingFundingType === 'ORG_BENEFIT'
+          ? await consumeBenefitEnrollmentForBooking(
+              memberOrgId,
+              memberMembershipId,
+              trx
+            )
+          : null;
+
+      if (bookingFundingType === 'ORG_BENEFIT' && !consumedEnrollment) {
+        throw new Error('BENEFIT_FUNDING_UNAVAILABLE');
+      }
 
       const now = new Date();
 
@@ -129,6 +157,12 @@ export async function requestAppointment(
             availabilitySlotId: slot.id,
             memberMembershipId,
             benefitEnrollmentId: consumedEnrollment?.id ?? null,
+            bookingFundingType,
+            sponsorOrgId:
+              bookingFundingType === 'ORG_BENEFIT' ? consumedEnrollment?.orgId ?? null : null,
+            recipientUserId: memberMembership.userId,
+            paymentStatus:
+              bookingFundingType === 'ORG_BENEFIT' ? 'NOT_REQUIRED' : 'PENDING',
             status: 'pending',
             startsAt: slot.startsAt,
             endsAt: slot.endsAt,
@@ -155,6 +189,10 @@ export async function requestAppointment(
               availabilitySlotId: createdAppointment.availabilitySlotId,
               memberMembershipId: createdAppointment.memberMembershipId,
               benefitEnrollmentId: createdAppointment.benefitEnrollmentId,
+              bookingFundingType: createdAppointment.bookingFundingType,
+              sponsorOrgId: createdAppointment.sponsorOrgId,
+              recipientUserId: createdAppointment.recipientUserId,
+              paymentStatus: createdAppointment.paymentStatus,
               status: createdAppointment.status,
               startsAt: createdAppointment.startsAt.toISOString(),
               endsAt: createdAppointment.endsAt.toISOString(),

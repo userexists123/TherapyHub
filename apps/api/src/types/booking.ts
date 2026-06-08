@@ -30,3 +30,29 @@ export function isAppointmentStatus(value: unknown): value is AppointmentStatus 
     APPOINTMENT_STATUSES.includes(value as AppointmentStatus)
   );
 }
+
+export const BOOKING_FUNDING_TYPES = ['ORG_BENEFIT', 'PERSONAL'] as const;
+
+export type BookingFundingType = (typeof BOOKING_FUNDING_TYPES)[number];
+
+export function isBookingFundingType(value: unknown): value is BookingFundingType {
+  return (
+    typeof value === 'string' &&
+    BOOKING_FUNDING_TYPES.includes(value as BookingFundingType)
+  );
+}
+
+export const PAYMENT_STATUSES = [
+  'NOT_REQUIRED',
+  'PENDING',
+  'PAID',
+  'FAILED',
+  'CANCELLED',
+  'REFUNDED',
+] as const;
+
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+export function isPaymentStatus(value: unknown): value is PaymentStatus {
+  return typeof value === 'string' && PAYMENT_STATUSES.includes(value as PaymentStatus);
+}

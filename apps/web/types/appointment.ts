@@ -1,5 +1,15 @@
 import type { SessionMode } from './therapist';
 
+export type BookingFundingType = 'ORG_BENEFIT' | 'PERSONAL';
+
+export type PaymentStatus =
+  | 'NOT_REQUIRED'
+  | 'PENDING'
+  | 'PAID'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'REFUNDED';
+
 export type AppointmentStatus =
   | 'pending'
   | 'confirmed'
@@ -15,6 +25,10 @@ export type Appointment = {
   availabilitySlotId: string;
   memberMembershipId: string;
   benefitEnrollmentId: string | null;
+  bookingFundingType: BookingFundingType;
+  sponsorOrgId: string | null;
+  recipientUserId: string;
+  paymentStatus: PaymentStatus;
   status: AppointmentStatus;
   startsAt: string;
   endsAt: string;
@@ -43,6 +57,7 @@ export type AppointmentListResponse = {
 
 export type AppointmentRequestPayload = {
   availabilitySlotId: string;
+  bookingFundingType?: BookingFundingType;
 };
 
 export type ProviderClientSummary = {
