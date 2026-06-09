@@ -74,7 +74,7 @@ export async function requestAppointment(input: RequestAppointmentInput): Promis
     memberOrgId,
     memberMembershipId,
     availabilitySlotId,
-    bookingFundingType = 'ORG_BENEFIT',
+    bookingFundingType = 'PERSONAL',
   } = input;
   const lock = await acquireRedisLock(
     createAvailabilitySlotLockKey(availabilitySlotId),
@@ -159,7 +159,9 @@ export async function requestAppointment(input: RequestAppointmentInput): Promis
             benefitEnrollmentId: consumedEnrollment?.id ?? null,
             bookingFundingType,
             sponsorOrgId:
-              bookingFundingType === 'ORG_BENEFIT' ? consumedEnrollment?.orgId ?? null : null,
+              bookingFundingType === 'ORG_BENEFIT'
+                ? consumedEnrollment?.orgId ?? null
+                : null,
             recipientUserId: memberMembership.userId,
             paymentStatus:
               bookingFundingType === 'ORG_BENEFIT' ? 'NOT_REQUIRED' : 'PENDING',

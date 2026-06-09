@@ -173,6 +173,7 @@ describe('requestAppointment', () => {
       memberOrgId: 'member_org_1',
       memberMembershipId: 'member_membership_1',
       availabilitySlotId: 'slot_1',
+      bookingFundingType: 'ORG_BENEFIT',
     });
 
     expect(mockedAcquireRedisLock).toHaveBeenCalledWith('lock:availability-slot:slot_1', {
@@ -260,6 +261,26 @@ describe('requestAppointment', () => {
     expect(mockedCreateAppointment).not.toHaveBeenCalled();
     expect(mockedInvalidateTherapistDiscoveryCache).not.toHaveBeenCalled();
     expect(mockedReleaseRedisLock).toHaveBeenCalledWith(lock);
+  });
+
+  it('defaults omitted funding to a personal booking so benefit quota is never consumed accidentally', async () => {
+    await requestAppointment({
+      memberOrgId: 'member_org_1',
+      memberMembershipId: 'member_membership_1',
+      availabilitySlotId: 'slot_1',
+    });
+
+    expect(mockedConsumeBenefitEnrollmentForBooking).not.toHaveBeenCalled();
+    expect(mockedCreateAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        benefitEnrollmentId: null,
+        bookingFundingType: 'PERSONAL',
+        sponsorOrgId: null,
+        recipientUserId: 'member_user_1',
+        paymentStatus: 'PENDING',
+      }),
+      trx
+    );
   });
 
   it('stores personal booking metadata without consuming benefit quota when personal funding is selected', async () => {
