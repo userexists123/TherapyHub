@@ -12,15 +12,17 @@ export async function up(knex: Knex): Promise<void> {
   const hasCity = await knex.schema.hasColumn("Therapist", "city");
   const hasLocation = await knex.schema.hasColumn("Therapist", "location");
 
-  await knex.schema.alterTable("Therapist", (table) => {
-    if (!hasCity) {
-      table.string("city", 80).nullable();
-    }
+  if (!hasCity || !hasLocation) {
+    await knex.schema.alterTable("Therapist", (table) => {
+      if (!hasCity) {
+        table.string("city", 80).nullable();
+      }
 
-    if (!hasLocation) {
-      table.string("location", 120).nullable();
-    }
-  });
+      if (!hasLocation) {
+        table.string("location", 120).nullable();
+      }
+    });
+  }
 
   await knex.raw(`
     CREATE INDEX IF NOT EXISTS "${THERAPIST_CITY_SEARCH_INDEX}"
@@ -68,13 +70,15 @@ export async function down(knex: Knex): Promise<void> {
   const hasCity = await knex.schema.hasColumn("Therapist", "city");
   const hasLocation = await knex.schema.hasColumn("Therapist", "location");
 
-  await knex.schema.alterTable("Therapist", (table) => {
-    if (hasLocation) {
-      table.dropColumn("location");
-    }
+  if (hasCity || hasLocation) {
+    await knex.schema.alterTable("Therapist", (table) => {
+      if (hasLocation) {
+        table.dropColumn("location");
+      }
 
-    if (hasCity) {
-      table.dropColumn("city");
-    }
-  });
+      if (hasCity) {
+        table.dropColumn("city");
+      }
+    });
+  }
 }
