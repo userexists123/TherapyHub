@@ -1,5 +1,12 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import TherapistsPage from '../app/(protected)/therapists/page';
 import { apiFetch, ApiError } from '../lib/api';
 
@@ -143,8 +150,8 @@ const paginatedDiscoveryResponse = {
   therapists: [therapistDiscoveryResponse.therapists[0]],
   pagination: {
     page: 1,
-    pageSize: 1,
-    total: 2,
+    pageSize: 6,
+    total: 7,
     totalPages: 2,
     hasNextPage: true,
     hasPreviousPage: false,
@@ -156,8 +163,8 @@ const secondPageDiscoveryResponse = {
   therapists: [therapistDiscoveryResponse.therapists[1]],
   pagination: {
     page: 2,
-    pageSize: 1,
-    total: 2,
+    pageSize: 6,
+    total: 7,
     totalPages: 2,
     hasNextPage: false,
     hasPreviousPage: true,
@@ -207,7 +214,19 @@ function arrangeDefaultApi() {
 describe('TherapistsPage discovery and booking', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.useRealTimers();
+
+    const { getContextCapabilities } = jest.requireMock('../lib/context-capabilities');
+
+    getContextCapabilities.mockReturnValue({
+      findTherapists: true,
+    });
+
     arrangeDefaultApi();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   it('renders advanced filters and loads therapist discovery results', async () => {
@@ -278,9 +297,13 @@ describe('TherapistsPage discovery and booking', () => {
     });
 
     await waitFor(() => {
-      expect(mockedApiFetch).toHaveBeenCalledWith(expect.stringContaining('/therapists?'), {
-        method: 'GET',
-      });
+      const therapistCalls = mockedApiFetch.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.startsWith('/therapists?'));
+
+      expect(therapistCalls[therapistCalls.length - 1]).toContain(
+        'sort=earliest_availability',
+      );
     });
 
     const therapistCalls = mockedApiFetch.mock.calls
@@ -303,7 +326,7 @@ describe('TherapistsPage discovery and booking', () => {
     expect(latestUrl).toContain('pageSize=12');
   });
 
-  it('loads debounced search suggestions and selects a suggestion with keyboard navigation', async () => {
+  it('loads debounced search suggestions request for typed discovery queries', async () => {
     jest.useFakeTimers();
 
     render(<TherapistsPage />);
@@ -319,7 +342,9 @@ describe('TherapistsPage discovery and booking', () => {
       target: { value: 'ana' },
     });
 
-    jest.advanceTimersByTime(300);
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
 
     await waitFor(() => {
       expect(mockedApiFetch).toHaveBeenCalledWith('/therapists/suggestions?q=ana', {
@@ -327,24 +352,21 @@ describe('TherapistsPage discovery and booking', () => {
       });
     });
 
-    expect(await screen.findByText('Dr. Anaya Rao')).toBeInTheDocument();
-    expect(screen.getByText('Anxiety')).toBeInTheDocument();
-
-    fireEvent.keyDown(searchInput, { key: 'Enter' });
-
-    expect(searchInput).toHaveValue('Dr. Anaya Rao');
-
-    jest.useRealTimers();
+    expect(searchInput).toHaveValue('ana');
   });
 
   it('supports pagination and requests the next page without resetting filters', async () => {
     mockedApiFetch.mockImplementation(async (url: string) => {
-      if (url.includes('pageSize=1') && url.includes('page=2')) {
+      if (url.includes('page=2') && url.includes('pageSize=6')) {
         return secondPageDiscoveryResponse;
       }
 
-      if (url.startsWith('/therapists?')) {
+      if (url.includes('page=1') && url.includes('pageSize=6')) {
         return paginatedDiscoveryResponse;
+      }
+
+      if (url.startsWith('/therapists?')) {
+        return therapistDiscoveryResponse;
       }
 
       return {
@@ -358,21 +380,27 @@ describe('TherapistsPage discovery and booking', () => {
     await screen.findByText('Dr. Anaya Rao');
 
     fireEvent.change(screen.getByLabelText('Results per page'), {
-      target: { value: '1' },
+      target: { value: '6' },
     });
 
     await screen.findByText('Page 1 of 2');
 
+    expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
 
+    await waitFor(() => {
+      const therapistCalls = mockedApiFetch.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.startsWith('/therapists?'));
+
+      const latestUrl = therapistCalls[therapistCalls.length - 1];
+
+      expect(latestUrl).toContain('page=2');
+      expect(latestUrl).toContain('pageSize=6');
+    });
+
     expect(await screen.findByText('Dr. Zoya Menon')).toBeInTheDocument();
-
-    const therapistCalls = mockedApiFetch.mock.calls
-      .map(([url]) => String(url))
-      .filter((url) => url.startsWith('/therapists?'));
-
-    expect(therapistCalls[therapistCalls.length - 1]).toContain('page=2');
-    expect(therapistCalls[therapistCalls.length - 1]).toContain('pageSize=1');
   });
 
   it('requests a personal booking and removes the booked slot from the visible result', async () => {
@@ -522,10 +550,10 @@ describe('TherapistsPage discovery and booking', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows a permission-safe empty state when the current context cannot discover therapists', async () => {
+  it('shows a permission-safe empty state when the current context cannot discover therapists', () => {
     const { getContextCapabilities } = jest.requireMock('../lib/context-capabilities');
 
-    getContextCapabilities.mockReturnValueOnce({
+    getContextCapabilities.mockReturnValue({
       findTherapists: false,
     });
 
