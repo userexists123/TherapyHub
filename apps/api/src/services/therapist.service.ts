@@ -8,6 +8,7 @@ import {
   type DiscoverableTherapistRecord,
   type Therapist,
   type TherapistProfilePatch,
+  type TherapistProviderTypeFilter,
   type TherapistSuggestionRecord,
 } from '../models/therapist.model';
 import {
@@ -31,6 +32,8 @@ export type TherapistProfileInput = {
   specialties: string[];
   languages: string[];
   sessionMode: SessionMode;
+  city: string | null;
+  location: string | null;
 };
 
 export type AvailabilitySlotInput = {
@@ -44,21 +47,52 @@ export type AvailabilitySlotRangeInput = {
   endsAt?: Date;
 };
 
+export type TherapistDiscoverySort = 'relevance' | 'earliest_availability' | 'name';
+
+export type TherapistDiscoveryTimeOfDay = 'morning' | 'afternoon' | 'evening';
+
 export type TherapistDiscoveryFilters = {
   query?: string;
   specialty?: string;
+  language?: string;
+  sessionMode?: SessionMode;
+  providerType?: TherapistProviderTypeFilter;
+  city?: string;
   startsAt?: Date;
   endsAt?: Date;
+  timeOfDay?: TherapistDiscoveryTimeOfDay;
+  availabilityOnly?: boolean;
+  page?: number;
+  pageSize?: number;
+  sort?: TherapistDiscoverySort;
 };
 
 export type DiscoverableTherapist = DiscoverableTherapistRecord & {
   matchingAvailabilitySlots: AvailabilitySlot[];
+  earliestAvailabilityAt: string | null;
+};
+
+export type TherapistDiscoveryResult = {
+  therapists: DiscoverableTherapist[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+    hasNextPage: boolean;
+    hasPreviousPage: boolean;
+  };
+  sort: TherapistDiscoverySort;
 };
 
 const THERAPIST_DISCOVERY_CACHE_TTL_SECONDS = 30;
 const THERAPIST_AVAILABILITY_CACHE_TTL_SECONDS = 30;
 const THERAPIST_DISCOVERY_CACHE_PREFIX = 'cache:therapist-discovery';
 const THERAPIST_AVAILABILITY_CACHE_PREFIX = 'cache:therapist-availability';
+const DEFAULT_DISCOVERY_PAGE = 1;
+const DEFAULT_DISCOVERY_PAGE_SIZE = 12;
+const MAX_DISCOVERY_CANDIDATES = 1000;
+const AVAILABILITY_LOOKAHEAD_DAYS = 30;
 
 function normalizeSearchValue(value: string) {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -72,15 +106,24 @@ function createTherapistDiscoveryCacheKey(filters: TherapistDiscoveryFilters) {
   return createCacheKey(THERAPIST_DISCOVERY_CACHE_PREFIX, [
     filters.query ? normalizeSearchValue(filters.query) : null,
     filters.specialty ? normalizeSearchValue(filters.specialty) : null,
+    filters.language ? normalizeSearchValue(filters.language) : null,
+    filters.sessionMode ?? null,
+    filters.providerType ?? null,
+    filters.city ? normalizeSearchValue(filters.city) : null,
     dateCachePart(filters.startsAt),
     dateCachePart(filters.endsAt),
+    filters.timeOfDay ?? null,
+    filters.availabilityOnly ?? false,
+    filters.page ?? DEFAULT_DISCOVERY_PAGE,
+    filters.pageSize ?? DEFAULT_DISCOVERY_PAGE_SIZE,
+    filters.sort ?? 'relevance',
   ]);
 }
 
 function createTherapistAvailabilityCacheKey(
   orgId: string,
   membershipId: string,
-  range: AvailabilitySlotRangeInput
+  range: AvailabilitySlotRangeInput,
 ) {
   return createCacheKey(THERAPIST_AVAILABILITY_CACHE_PREFIX, [
     orgId,
@@ -90,24 +133,189 @@ function createTherapistAvailabilityCacheKey(
   ]);
 }
 
+function addDays(date: Date, days: number) {
+  const next = new Date(date);
+  next.setUTCDate(next.getUTCDate() + days);
+  return next;
+}
+
+function getDiscoveryAvailabilityRange(filters: TherapistDiscoveryFilters) {
+  if (filters.startsAt || filters.endsAt) {
+    return {
+      startsAt: filters.startsAt,
+      endsAt: filters.endsAt,
+    };
+  }
+
+  if (filters.availabilityOnly || filters.sort === 'earliest_availability') {
+    const now = new Date();
+    return {
+      startsAt: now,
+      endsAt: addDays(now, AVAILABILITY_LOOKAHEAD_DAYS),
+    };
+  }
+
+  return {};
+}
+
+function getHourFromDate(date: Date) {
+  return date.getUTCHours();
+}
+
+function slotMatchesTimeOfDay(slot: AvailabilitySlot, timeOfDay?: TherapistDiscoveryTimeOfDay) {
+  if (!timeOfDay) {
+    return true;
+  }
+
+  const hour = getHourFromDate(slot.startsAt);
+
+  if (timeOfDay === 'morning') {
+    return hour >= 5 && hour < 12;
+  }
+
+  if (timeOfDay === 'afternoon') {
+    return hour >= 12 && hour < 17;
+  }
+
+  return hour >= 17 && hour < 23;
+}
+
+function slotMatchesSessionMode(slot: AvailabilitySlot, sessionMode?: SessionMode) {
+  if (!sessionMode) {
+    return true;
+  }
+
+  if (sessionMode === 'hybrid') {
+    return slot.sessionMode === 'hybrid';
+  }
+
+  return slot.sessionMode === sessionMode || slot.sessionMode === 'hybrid';
+}
+
+function therapistRelevanceScore(therapist: DiscoverableTherapistRecord, query?: string) {
+  if (!query) {
+    return 0;
+  }
+
+  const normalizedQuery = normalizeSearchValue(query);
+  const fullName = normalizeSearchValue(therapist.fullName);
+  const organizationName = normalizeSearchValue(therapist.organizationName);
+  const city = therapist.city ? normalizeSearchValue(therapist.city) : '';
+  const location = therapist.location ? normalizeSearchValue(therapist.location) : '';
+
+  if (fullName === normalizedQuery) return 0;
+  if (fullName.startsWith(normalizedQuery)) return 1;
+  if (fullName.includes(normalizedQuery)) return 2;
+  if (organizationName === normalizedQuery) return 3;
+  if (organizationName.startsWith(normalizedQuery)) return 4;
+  if (organizationName.includes(normalizedQuery)) return 5;
+
+  const matchingSpecialtyIndex = therapist.specialties.findIndex((specialty) =>
+    normalizeSearchValue(specialty).includes(normalizedQuery),
+  );
+
+  if (matchingSpecialtyIndex >= 0) {
+    return 6 + matchingSpecialtyIndex;
+  }
+
+  const matchingLanguageIndex = therapist.languages.findIndex((language) =>
+    normalizeSearchValue(language).includes(normalizedQuery),
+  );
+
+  if (matchingLanguageIndex >= 0) {
+    return 20 + matchingLanguageIndex;
+  }
+
+  if (city && city.includes(normalizedQuery)) return 40;
+  if (location && location.includes(normalizedQuery)) return 41;
+
+  return 100;
+}
+
+function compareByEarliestAvailability(
+  left: DiscoverableTherapist,
+  right: DiscoverableTherapist,
+) {
+  if (!left.earliestAvailabilityAt && !right.earliestAvailabilityAt) {
+    return left.fullName.localeCompare(right.fullName);
+  }
+
+  if (!left.earliestAvailabilityAt) {
+    return 1;
+  }
+
+  if (!right.earliestAvailabilityAt) {
+    return -1;
+  }
+
+  const dateDelta =
+    new Date(left.earliestAvailabilityAt).getTime() -
+    new Date(right.earliestAvailabilityAt).getTime();
+
+  if (dateDelta !== 0) {
+    return dateDelta;
+  }
+
+  return left.fullName.localeCompare(right.fullName);
+}
+
+function sortDiscoverableTherapists(
+  therapists: DiscoverableTherapist[],
+  filters: TherapistDiscoveryFilters,
+) {
+  const sort = filters.sort ?? 'relevance';
+
+  if (sort === 'name') {
+    return therapists.sort((left, right) => left.fullName.localeCompare(right.fullName));
+  }
+
+  if (sort === 'earliest_availability') {
+    return therapists.sort(compareByEarliestAvailability);
+  }
+
+  return therapists.sort((left, right) => {
+    const relevanceDelta =
+      therapistRelevanceScore(left, filters.query) -
+      therapistRelevanceScore(right, filters.query);
+
+    if (relevanceDelta !== 0) {
+      return relevanceDelta;
+    }
+
+    return compareByEarliestAvailability(left, right);
+  });
+}
+
+function paginateDiscoverableTherapists(
+  therapists: DiscoverableTherapist[],
+  filters: TherapistDiscoveryFilters,
+) {
+  const page = filters.page ?? DEFAULT_DISCOVERY_PAGE;
+  const pageSize = filters.pageSize ?? DEFAULT_DISCOVERY_PAGE_SIZE;
+  const start = (page - 1) * pageSize;
+  const end = start + pageSize;
+
+  return therapists.slice(start, end);
+}
+
 export async function invalidateTherapistDiscoveryCache(): Promise<void> {
   await deleteCacheByPattern(`${THERAPIST_DISCOVERY_CACHE_PREFIX}:*`);
 }
 
 async function invalidateCurrentTherapistAvailabilityCache(
   orgId: string,
-  membershipId: string
+  membershipId: string,
 ): Promise<void> {
   await deleteCacheByPattern(
     `${THERAPIST_AVAILABILITY_CACHE_PREFIX}:${encodeURIComponent(orgId)}:${encodeURIComponent(
-      membershipId
-    )}:*`
+      membershipId,
+    )}:*`,
   );
 }
 
 export async function getCurrentTherapistProfile(
   orgId: string,
-  membershipId: string
+  membershipId: string,
 ): Promise<Therapist | null> {
   return getTherapistByMembershipId(orgId, membershipId);
 }
@@ -115,7 +323,7 @@ export async function getCurrentTherapistProfile(
 export async function createCurrentTherapistProfile(
   orgId: string,
   membershipId: string,
-  input: TherapistProfileInput
+  input: TherapistProfileInput,
 ): Promise<Therapist> {
   const existing = await getTherapistByMembershipId(orgId, membershipId);
 
@@ -134,6 +342,8 @@ export async function createCurrentTherapistProfile(
     specialties: input.specialties,
     languages: input.languages,
     sessionMode: input.sessionMode,
+    city: input.city,
+    location: input.location,
     isActive: true,
     createdAt: now,
     updatedAt: now,
@@ -147,7 +357,7 @@ export async function createCurrentTherapistProfile(
 export async function updateCurrentTherapistProfile(
   orgId: string,
   membershipId: string,
-  patch: TherapistProfilePatch
+  patch: TherapistProfilePatch,
 ): Promise<Therapist> {
   const existing = await getTherapistByMembershipId(orgId, membershipId);
 
@@ -180,14 +390,14 @@ async function ensureNoAvailabilityOverlap(
   orgId: string,
   therapistId: string,
   input: AvailabilitySlotInput,
-  excludeSlotId?: string
+  excludeSlotId?: string,
 ) {
   const overlapping = await findOverlappingAvailabilitySlot(
     orgId,
     therapistId,
     input.startsAt,
     input.endsAt,
-    excludeSlotId
+    excludeSlotId,
   );
 
   if (overlapping) {
@@ -198,7 +408,7 @@ async function ensureNoAvailabilityOverlap(
 export async function listCurrentTherapistAvailabilitySlots(
   orgId: string,
   membershipId: string,
-  range: AvailabilitySlotRangeInput = {}
+  range: AvailabilitySlotRangeInput = {},
 ): Promise<AvailabilitySlot[]> {
   const cacheKey = createTherapistAvailabilityCacheKey(orgId, membershipId, range);
   const cachedSlots = await getJsonCache<AvailabilitySlot[]>(cacheKey);
@@ -218,7 +428,7 @@ export async function listCurrentTherapistAvailabilitySlots(
 export async function createCurrentTherapistAvailabilitySlot(
   orgId: string,
   membershipId: string,
-  input: AvailabilitySlotInput
+  input: AvailabilitySlotInput,
 ): Promise<AvailabilitySlot> {
   const therapist = await requireCurrentTherapist(orgId, membershipId);
   await ensureNoAvailabilityOverlap(orgId, therapist.id, input);
@@ -265,7 +475,7 @@ export async function updateCurrentTherapistAvailabilitySlot(
   orgId: string,
   membershipId: string,
   slotId: string,
-  input: AvailabilitySlotInput
+  input: AvailabilitySlotInput,
 ): Promise<AvailabilitySlot> {
   const therapist = await requireCurrentTherapist(orgId, membershipId);
   const existing = await getAvailabilitySlotById(orgId, slotId);
@@ -317,7 +527,7 @@ export async function updateCurrentTherapistAvailabilitySlot(
 export async function deleteCurrentTherapistAvailabilitySlot(
   orgId: string,
   membershipId: string,
-  slotId: string
+  slotId: string,
 ): Promise<void> {
   const therapist = await requireCurrentTherapist(orgId, membershipId);
   const existing = await getAvailabilitySlotById(orgId, slotId);
@@ -355,45 +565,23 @@ export async function deleteCurrentTherapistAvailabilitySlot(
   ]);
 }
 
-export async function discoverTherapists(
-  _memberOrgId: string,
-  filters: TherapistDiscoveryFilters = {}
-): Promise<DiscoverableTherapist[]> {
-  const cacheKey = createTherapistDiscoveryCacheKey(filters);
-  const cachedTherapists = await getJsonCache<DiscoverableTherapist[]>(cacheKey);
+async function getAvailableDiscoverySlots(
+  therapists: DiscoverableTherapistRecord[],
+  filters: TherapistDiscoveryFilters,
+) {
+  const range = getDiscoveryAvailabilityRange(filters);
 
-  if (cachedTherapists) {
-    return cachedTherapists;
-  }
-
-  const therapists = await listDiscoverableTherapistsAcrossProviderOrgs({
-    query: filters.query,
-    specialty: filters.specialty,
-  });
-
-  if (!filters.startsAt || !filters.endsAt) {
-    const result = therapists.map((therapist) => ({
-      ...therapist,
-      matchingAvailabilitySlots: [],
-    }));
-
-    await setJsonCache(cacheKey, result, THERAPIST_DISCOVERY_CACHE_TTL_SECONDS);
-
-    return result;
+  if (!range.startsAt && !range.endsAt && !filters.timeOfDay && !filters.sessionMode) {
+    return new Map<string, AvailabilitySlot[]>();
   }
 
   const therapistIds = therapists.map((therapist) => therapist.id);
 
   if (therapistIds.length === 0) {
-    await setJsonCache(cacheKey, [], THERAPIST_DISCOVERY_CACHE_TTL_SECONDS);
-    return [];
+    return new Map<string, AvailabilitySlot[]>();
   }
 
-  const slots = await listAvailabilitySlotsForTherapistsGlobal(therapistIds, {
-    startsAt: filters.startsAt,
-    endsAt: filters.endsAt,
-  });
-
+  const slots = await listAvailabilitySlotsForTherapistsGlobal(therapistIds, range);
   const now = new Date();
 
   const slotAvailabilityChecks = await Promise.all(
@@ -402,17 +590,25 @@ export async function discoverTherapists(
         return null;
       }
 
+      if (!slotMatchesTimeOfDay(slot, filters.timeOfDay)) {
+        return null;
+      }
+
+      if (!slotMatchesSessionMode(slot, filters.sessionMode)) {
+        return null;
+      }
+
       const blockingAppointment = await findSlotBlockingAppointmentByAvailabilitySlotId(
         slot.orgId,
-        slot.id
+        slot.id,
       );
 
       return blockingAppointment ? null : slot;
-    })
+    }),
   );
 
   const availableSlots = slotAvailabilityChecks.filter(
-    (slot): slot is AvailabilitySlot => slot !== null
+    (slot): slot is AvailabilitySlot => slot !== null,
   );
 
   const slotsByTherapistId = new Map<string, AvailabilitySlot[]>();
@@ -423,17 +619,86 @@ export async function discoverTherapists(
     slotsByTherapistId.set(slot.therapistId, existingSlots);
   }
 
-  const result = therapists
-    .map((therapist) => ({
-      ...therapist,
-      matchingAvailabilitySlots: slotsByTherapistId.get(therapist.id) ?? [],
-    }))
+  for (const slotsForTherapist of slotsByTherapistId.values()) {
+    slotsForTherapist.sort((left, right) => left.startsAt.getTime() - right.startsAt.getTime());
+  }
+
+  return slotsByTherapistId;
+}
+
+export async function discoverTherapists(
+  _memberOrgId: string,
+  filters: TherapistDiscoveryFilters = {},
+): Promise<TherapistDiscoveryResult> {
+  const normalizedFilters: TherapistDiscoveryFilters = {
+    ...filters,
+    page: filters.page ?? DEFAULT_DISCOVERY_PAGE,
+    pageSize: filters.pageSize ?? DEFAULT_DISCOVERY_PAGE_SIZE,
+    sort: filters.sort ?? 'relevance',
+  };
+
+  const cacheKey = createTherapistDiscoveryCacheKey(normalizedFilters);
+  const cachedResult = await getJsonCache<TherapistDiscoveryResult>(cacheKey);
+
+  if (cachedResult) {
+    return cachedResult;
+  }
+
+  const therapists = await listDiscoverableTherapistsAcrossProviderOrgs({
+    query: normalizedFilters.query,
+    specialty: normalizedFilters.specialty,
+    language: normalizedFilters.language,
+    sessionMode: normalizedFilters.sessionMode,
+    providerType: normalizedFilters.providerType,
+    city: normalizedFilters.city,
+    limit: MAX_DISCOVERY_CANDIDATES,
+    offset: 0,
+  });
+
+  const slotsByTherapistId = await getAvailableDiscoverySlots(therapists, normalizedFilters);
+
+  const shouldRequireAvailability =
+    Boolean(normalizedFilters.availabilityOnly) ||
+    Boolean(normalizedFilters.startsAt && normalizedFilters.endsAt) ||
+    Boolean(normalizedFilters.timeOfDay);
+
+  const enrichedTherapists = therapists
+    .map((therapist) => {
+      const matchingAvailabilitySlots = slotsByTherapistId.get(therapist.id) ?? [];
+
+      return {
+        ...therapist,
+        matchingAvailabilitySlots,
+        earliestAvailabilityAt: matchingAvailabilitySlots[0]?.startsAt.toISOString() ?? null,
+      };
+    })
     .filter(
-      (therapist) =>
-        !filters.startsAt ||
-        !filters.endsAt ||
-        therapist.matchingAvailabilitySlots.length > 0
+      (therapist) => !shouldRequireAvailability || therapist.matchingAvailabilitySlots.length > 0,
     );
+
+  const sortedTherapists = sortDiscoverableTherapists(enrichedTherapists, normalizedFilters);
+  const paginatedTherapists = paginateDiscoverableTherapists(
+    sortedTherapists,
+    normalizedFilters,
+  );
+
+  const total = sortedTherapists.length;
+  const page = normalizedFilters.page ?? DEFAULT_DISCOVERY_PAGE;
+  const pageSize = normalizedFilters.pageSize ?? DEFAULT_DISCOVERY_PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  const result: TherapistDiscoveryResult = {
+    therapists: paginatedTherapists,
+    pagination: {
+      page,
+      pageSize,
+      total,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPreviousPage: page > 1,
+    },
+    sort: normalizedFilters.sort ?? 'relevance',
+  };
 
   await setJsonCache(cacheKey, result, THERAPIST_DISCOVERY_CACHE_TTL_SECONDS);
 
@@ -442,7 +707,7 @@ export async function discoverTherapists(
 
 export async function getTherapistSearchSuggestions(
   query: string,
-  limit = 8
+  limit = 8,
 ): Promise<TherapistSuggestionRecord[]> {
   return listTherapistSuggestions(query, limit);
 }

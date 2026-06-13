@@ -9,6 +9,8 @@ export type TherapistProfile = {
   specialties: string[];
   languages: string[];
   sessionMode: SessionMode;
+  city: string | null;
+  location: string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -25,4 +27,6 @@ export type TherapistProfilePayload = {
   specialties: string[];
   languages: string[];
   sessionMode: SessionMode;
+  city: string | null;
+  location: string | null;
 };

@@ -1,164 +1,229 @@
 'use client';
 
-import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { apiFetch, ApiError } from '@/lib/api';
+import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
+import { apiFetch, ApiError } from '@/lib/api';
 import { getContextCapabilities } from '@/lib/context-capabilities';
 import { getErrorMessage } from '@/lib/error-messages';
-import {
-  formatLocalDateTime,
-  getBrowserTimeZoneOffsetMinutes,
-  getLocalDateInputValue,
-} from '@/lib/date-time';
+import type { AvailabilitySlot } from '@/types/availability';
+import type { SessionMode } from '@/types/therapist';
 import type {
   DiscoverableTherapist,
   TherapistDiscoveryResponse,
+  TherapistDiscoverySort,
+  TherapistDiscoveryTimeOfDay,
+  TherapistProviderTypeFilter,
   TherapistSuggestion,
   TherapistSuggestionsResponse,
 } from '@/types/therapist-discovery';
-import type {
-  AppointmentRequestPayload,
-  AppointmentResponse,
-  BookingFundingType,
-} from '@/types/appointment';
-import type {
-  CurrentMemberBenefitSummary,
-  CurrentMemberBenefitSummaryResponse,
-} from '@/types/benefits';
 
-const MIN_SUGGESTION_QUERY_LENGTH = 2;
-const SUGGESTION_DEBOUNCE_MS = 250;
+type RequestBookingResponse = {
+  ok: boolean;
+  appointment: {
+    id: string;
+  };
+};
 
-function buildDiscoveryUrl(searchQuery: string, specialty: string, date: string) {
+type FundingType = 'ORG_BENEFIT' | 'PERSONAL';
+
+type DiscoveryFilters = {
+  q: string;
+  specialty: string;
+  language: string;
+  sessionMode: '' | SessionMode;
+  providerType: '' | TherapistProviderTypeFilter;
+  city: string;
+  date: string;
+  timeOfDay: '' | TherapistDiscoveryTimeOfDay;
+  availabilityOnly: boolean;
+  sort: TherapistDiscoverySort;
+  page: number;
+  pageSize: number;
+};
+
+const DEFAULT_FILTERS: DiscoveryFilters = {
+  q: '',
+  specialty: '',
+  language: '',
+  sessionMode: '',
+  providerType: '',
+  city: '',
+  date: '',
+  timeOfDay: '',
+  availabilityOnly: false,
+  sort: 'relevance',
+  page: 1,
+  pageSize: 12,
+};
+
+const SESSION_MODE_OPTIONS: { value: '' | SessionMode; label: string }[] = [
+  { value: '', label: 'Any session mode' },
+  { value: 'virtual', label: 'Virtual' },
+  { value: 'in_person', label: 'In person' },
+  { value: 'hybrid', label: 'Hybrid only' },
+];
+
+const PROVIDER_TYPE_OPTIONS: { value: '' | TherapistProviderTypeFilter; label: string }[] = [
+  { value: '', label: 'Any provider type' },
+  { value: 'provider_org', label: 'Clinic / provider organization' },
+  { value: 'solo_provider', label: 'Solo therapist' },
+];
+
+const TIME_OF_DAY_OPTIONS: { value: '' | TherapistDiscoveryTimeOfDay; label: string }[] = [
+  { value: '', label: 'Any time' },
+  { value: 'morning', label: 'Morning' },
+  { value: 'afternoon', label: 'Afternoon' },
+  { value: 'evening', label: 'Evening' },
+];
+
+const SORT_OPTIONS: { value: TherapistDiscoverySort; label: string }[] = [
+  { value: 'relevance', label: 'Most relevant' },
+  { value: 'earliest_availability', label: 'Earliest availability' },
+  { value: 'name', label: 'Name A-Z' },
+];
+
+function normalizeText(value: string) {
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+function formatSessionMode(mode: SessionMode) {
+  if (mode === 'in_person') return 'In person';
+  if (mode === 'virtual') return 'Virtual';
+  return 'Hybrid';
+}
+
+function formatProviderType(therapist: DiscoverableTherapist) {
+  return therapist.organizationKind === 'solo_provider' ? 'Solo therapist' : 'Provider organization';
+}
+
+function formatSlotTime(slot: AvailabilitySlot) {
+  const startsAt = new Date(slot.startsAt);
+  const endsAt = new Date(slot.endsAt);
+
+  return `${startsAt.toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  })}, ${startsAt.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  })} - ${endsAt.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  })}`;
+}
+
+function getBrowserTimezoneOffsetMinutes() {
+  return String(new Date().getTimezoneOffset());
+}
+
+function buildDiscoveryQuery(filters: DiscoveryFilters) {
   const params = new URLSearchParams();
 
-  if (searchQuery.trim()) {
-    params.set('q', searchQuery.trim());
-  }
+  const trimmedQuery = normalizeText(filters.q);
+  const trimmedSpecialty = normalizeText(filters.specialty);
+  const trimmedLanguage = normalizeText(filters.language);
+  const trimmedCity = normalizeText(filters.city);
 
-  if (specialty.trim()) {
-    params.set('specialty', specialty.trim());
+  if (trimmedQuery) params.set('q', trimmedQuery);
+  if (trimmedSpecialty) params.set('specialty', trimmedSpecialty);
+  if (trimmedLanguage) params.set('language', trimmedLanguage);
+  if (filters.sessionMode) params.set('sessionMode', filters.sessionMode);
+  if (filters.providerType) params.set('providerType', filters.providerType);
+  if (trimmedCity) params.set('city', trimmedCity);
+  if (filters.date) {
+    params.set('date', filters.date);
+    params.set('timeZoneOffsetMinutes', getBrowserTimezoneOffsetMinutes());
   }
+  if (filters.timeOfDay) params.set('timeOfDay', filters.timeOfDay);
+  if (filters.availabilityOnly) params.set('availabilityOnly', 'true');
 
-  if (date) {
-    params.set('date', date);
-    params.set('timeZoneOffsetMinutes', String(getBrowserTimeZoneOffsetMinutes()));
-  }
+  params.set('sort', filters.sort);
+  params.set('page', String(filters.page));
+  params.set('pageSize', String(filters.pageSize));
 
-  const queryString = params.toString();
-  return queryString ? `/therapists?${queryString}` : '/therapists';
+  return params.toString();
 }
 
-function buildSuggestionUrl(searchQuery: string) {
-  const params = new URLSearchParams({ q: searchQuery.trim() });
-  return `/therapists/suggestions?${params.toString()}`;
-}
+function buildSuggestionsQuery(search: string) {
+  const params = new URLSearchParams();
+  const normalized = normalizeText(search);
 
-function getUniqueSpecialties(therapists: DiscoverableTherapist[]) {
-  const seen: Record<string, true> = {};
-
-  for (const therapist of therapists) {
-    for (const specialty of therapist.specialties) {
-      seen[specialty] = true;
-    }
+  if (normalized) {
+    params.set('q', normalized);
   }
 
-  return Object.keys(seen).sort((a, b) => a.localeCompare(b));
+  return params.toString();
 }
 
-function getSuggestionTypeLabel(type: TherapistSuggestion['type']) {
-  switch (type) {
-    case 'therapist':
-      return 'Therapist';
-    case 'provider':
-      return 'Provider';
-    case 'specialty':
-      return 'Specialty';
-    case 'language':
-      return 'Language';
-    default:
-      return 'Suggestion';
-  }
+function getSuggestionIcon(type: TherapistSuggestion['type']) {
+  if (type === 'therapist') return 'Therapist';
+  if (type === 'provider') return 'Provider';
+  if (type === 'specialty') return 'Specialty';
+  if (type === 'language') return 'Language';
+  return 'City';
 }
 
-function isBenefitFundingAvailable(summary: CurrentMemberBenefitSummary | null) {
-  return Boolean(summary?.enrollment && summary.isCurrentlyActive && summary.sessionsRemaining > 0);
-}
-
-function getBenefitStatusMessage(summary: CurrentMemberBenefitSummary | null) {
-  if (!summary?.enrollment) {
-    return 'No active organization benefit is assigned to this context yet. You can still book personally/self-pay.';
-  }
-
-  if (!summary.isCurrentlyActive) {
-    return 'Your organization benefit is inactive or outside its valid dates. You can still book personally/self-pay.';
-  }
-
-  if (summary.sessionsRemaining <= 0) {
-    return 'Your organization benefit quota is exhausted. You can still book personally/self-pay.';
-  }
-
-  return `${summary.sessionsRemaining} organization benefit session(s) remaining.`;
-}
-
-export default function TherapistDiscoveryPage() {
+export default function TherapistsPage() {
   const { activeContext, orgContext } = useAuth();
   const currentContext = activeContext ?? orgContext;
-  const canFindTherapists = getContextCapabilities(currentContext).findTherapists;
-  const isConsumerOrgMemberContext = currentContext?.kind === 'consumer_org';
-  const suggestionListId = 'therapist-search-suggestions';
+  const capabilities = getContextCapabilities(currentContext);
+  const canDiscoverTherapists = capabilities.findTherapists;
 
+  const [filters, setFilters] = useState<DiscoveryFilters>(DEFAULT_FILTERS);
+  const [therapists, setTherapists] = useState<DiscoverableTherapist[]>([]);
+  const [pagination, setPagination] =
+    useState<TherapistDiscoveryResponse['pagination'] | null>(null);
   const [loading, setLoading] = useState(true);
-  const [searching, setSearching] = useState(false);
-  const [bookingSlotId, setBookingSlotId] = useState('');
+  const [bookingSlotId, setBookingSlotId] = useState<string | null>(null);
+  const [selectedFundingTypeBySlotId, setSelectedFundingTypeBySlotId] = useState<
+    Record<string, FundingType>
+  >({});
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [therapists, setTherapists] = useState<DiscoverableTherapist[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [specialty, setSpecialty] = useState('');
-  const [date, setDate] = useState(getLocalDateInputValue());
+
   const [suggestions, setSuggestions] = useState<TherapistSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
-  const [benefitSummary, setBenefitSummary] = useState<CurrentMemberBenefitSummary | null>(null);
-  const [benefitLoading, setBenefitLoading] = useState(false);
-  const [benefitError, setBenefitError] = useState('');
-  const [selectedFundingType, setSelectedFundingType] = useState<BookingFundingType>('PERSONAL');
-  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const suggestionsRequestIdRef = useRef(0);
+
+  const updateFilters = useCallback((patch: Partial<DiscoveryFilters>, resetPage = true) => {
+    setFilters((current) => ({
+      ...current,
+      ...patch,
+      page: resetPage ? 1 : patch.page ?? current.page,
+    }));
+  }, []);
+
+  const queryString = useMemo(() => buildDiscoveryQuery(filters), [filters]);
 
   useEffect(() => {
     let mounted = true;
 
     async function loadTherapists() {
-      if (!currentContext) {
-        setLoading(false);
-        return;
-      }
-
-      if (!canFindTherapists) {
+      if (!canDiscoverTherapists) {
         setLoading(false);
         return;
       }
 
       try {
+        setLoading(true);
         setError('');
-        setSuccess('');
 
-        const initialDate = getLocalDateInputValue();
         const data = await apiFetch<TherapistDiscoveryResponse>(
-          buildDiscoveryUrl('', '', initialDate),
+          `/therapists?${queryString}`,
           {
             method: 'GET',
-          }
+          },
         );
 
         if (!mounted) return;
 
         setTherapists(data.therapists);
-        setDate(data.filters.date ?? initialDate);
-        setSearchQuery(data.filters.q ?? '');
-        setSpecialty(data.filters.specialty ?? '');
+        setPagination(data.pagination);
       } catch (err) {
         if (!mounted) return;
 
@@ -181,307 +246,145 @@ export default function TherapistDiscoveryPage() {
     return () => {
       mounted = false;
     };
-  }, [currentContext, canFindTherapists]);
+  }, [canDiscoverTherapists, queryString]);
 
   useEffect(() => {
-    let mounted = true;
+    const normalizedQuery = normalizeText(filters.q);
 
-    async function loadBenefitSummary() {
-      if (!currentContext || !canFindTherapists || !isConsumerOrgMemberContext) {
-        setBenefitSummary(null);
-        setBenefitError('');
-        setSelectedFundingType('PERSONAL');
-        return;
-      }
+    if (!normalizedQuery) {
+      setSuggestions([]);
+      setSuggestionsLoading(false);
+      setSuggestionsOpen(false);
+      setActiveSuggestionIndex(-1);
+      return;
+    }
 
+    const requestId = suggestionsRequestIdRef.current + 1;
+    suggestionsRequestIdRef.current = requestId;
+
+    setSuggestionsLoading(true);
+
+    const timeout = window.setTimeout(async () => {
       try {
-        setBenefitLoading(true);
-        setBenefitError('');
-
-        const data = await apiFetch<CurrentMemberBenefitSummaryResponse>('/benefits/me', {
-          method: 'GET',
-        });
-
-        if (!mounted) return;
-
-        setBenefitSummary(data.summary);
-        setSelectedFundingType(
-          isBenefitFundingAvailable(data.summary) ? 'ORG_BENEFIT' : 'PERSONAL'
+        const data = await apiFetch<TherapistSuggestionsResponse>(
+          `/therapists/suggestions?${buildSuggestionsQuery(normalizedQuery)}`,
+          {
+            method: 'GET',
+          },
         );
-      } catch (err) {
-        if (!mounted) return;
 
-        setBenefitSummary(null);
-        setSelectedFundingType('PERSONAL');
+        if (suggestionsRequestIdRef.current !== requestId) {
+          return;
+        }
 
-        if (err instanceof ApiError) {
-          setBenefitError(getErrorMessage(err.code, err.message));
-        } else if (err instanceof Error) {
-          setBenefitError(err.message);
-        } else {
-          setBenefitError('Failed to load benefit funding status.');
+        setSuggestions(data.suggestions);
+        setSuggestionsOpen(document.activeElement === searchInputRef.current);
+        setActiveSuggestionIndex(data.suggestions.length > 0 ? 0 : -1);
+      } catch {
+        if (suggestionsRequestIdRef.current === requestId) {
+          setSuggestions([]);
+          setActiveSuggestionIndex(-1);
         }
       } finally {
-        if (mounted) {
-          setBenefitLoading(false);
+        if (suggestionsRequestIdRef.current === requestId) {
+          setSuggestionsLoading(false);
         }
       }
-    }
-
-    void loadBenefitSummary();
+    }, 250);
 
     return () => {
-      mounted = false;
+      window.clearTimeout(timeout);
     };
-  }, [currentContext, currentContext?.membershipId, canFindTherapists, isConsumerOrgMemberContext]);
-
-  useEffect(() => {
-    if (!canFindTherapists) {
-      return;
-    }
-
-    const normalizedQuery = searchQuery.trim();
-
-    if (normalizedQuery.length < MIN_SUGGESTION_QUERY_LENGTH) {
-      setSuggestions([]);
-      setSuggestionsOpen(false);
-      setActiveSuggestionIndex(-1);
-      setSuggestionsLoading(false);
-      return;
-    }
-
-    let mounted = true;
-    const timeoutId = window.setTimeout(() => {
-      setSuggestionsLoading(true);
-
-      apiFetch<TherapistSuggestionsResponse>(buildSuggestionUrl(normalizedQuery), {
-        method: 'GET',
-      })
-        .then((data) => {
-          if (!mounted) return;
-
-          setSuggestions(data.suggestions);
-          setSuggestionsOpen(true);
-          setActiveSuggestionIndex(data.suggestions.length > 0 ? 0 : -1);
-        })
-        .catch(() => {
-          if (!mounted) return;
-
-          setSuggestions([]);
-          setSuggestionsOpen(true);
-          setActiveSuggestionIndex(-1);
-        })
-        .finally(() => {
-          if (mounted) {
-            setSuggestionsLoading(false);
-          }
-        });
-    }, SUGGESTION_DEBOUNCE_MS);
-
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeoutId);
-    };
-  }, [searchQuery, canFindTherapists]);
-
-  useEffect(() => {
-    function handleDocumentPointerDown(event: PointerEvent) {
-      if (!searchContainerRef.current?.contains(event.target as Node)) {
-        setSuggestionsOpen(false);
-        setActiveSuggestionIndex(-1);
-      }
-    }
-
-    document.addEventListener('pointerdown', handleDocumentPointerDown);
-
-    return () => {
-      document.removeEventListener('pointerdown', handleDocumentPointerDown);
-    };
-  }, []);
-
-  const specialtyOptions = useMemo(() => getUniqueSpecialties(therapists), [therapists]);
-  const benefitFundingAvailable = isBenefitFundingAvailable(benefitSummary);
-  const showSuggestions = suggestionsOpen && searchQuery.trim().length >= MIN_SUGGESTION_QUERY_LENGTH;
-  const fundingDescription =
-    selectedFundingType === 'ORG_BENEFIT'
-      ? 'Your available organization benefit will be consumed only after this request is created.'
-      : 'This request will be created as a personal/self-pay booking. Payment collection will be handled by the payment rollout.';
-
-  async function runSearch(nextSearchQuery = searchQuery, nextSpecialty = specialty, nextDate = date) {
-    const data = await apiFetch<TherapistDiscoveryResponse>(
-      buildDiscoveryUrl(nextSearchQuery, nextSpecialty, nextDate),
-      {
-        method: 'GET',
-      }
-    );
-
-    setTherapists(data.therapists);
-    setSearchQuery(data.filters.q ?? nextSearchQuery);
-    setSpecialty(data.filters.specialty ?? nextSpecialty);
-  }
+  }, [filters.q]);
 
   function selectSuggestion(suggestion: TherapistSuggestion) {
-    setSearchQuery(suggestion.value);
+    updateFilters({ q: suggestion.value });
     setSuggestionsOpen(false);
     setActiveSuggestionIndex(-1);
+    searchInputRef.current?.focus();
   }
 
-  function handleSearchInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === 'Escape') {
-      setSuggestionsOpen(false);
-      setActiveSuggestionIndex(-1);
-      return;
-    }
-
-    if (!showSuggestions) {
+  function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (!suggestionsOpen || suggestions.length === 0) {
+      if (event.key === 'Escape') {
+        setSuggestionsOpen(false);
+      }
       return;
     }
 
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setActiveSuggestionIndex((current) => {
-        if (suggestions.length === 0) return -1;
-        return current >= suggestions.length - 1 ? 0 : current + 1;
-      });
+      setActiveSuggestionIndex((current) => (current + 1) % suggestions.length);
       return;
     }
 
     if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActiveSuggestionIndex((current) => {
-        if (suggestions.length === 0) return -1;
-        return current <= 0 ? suggestions.length - 1 : current - 1;
-      });
+      setActiveSuggestionIndex((current) =>
+        current <= 0 ? suggestions.length - 1 : current - 1,
+      );
       return;
     }
 
-    if (event.key === 'Enter' && activeSuggestionIndex >= 0) {
-      event.preventDefault();
-      const suggestion = suggestions[activeSuggestionIndex];
-
-      if (suggestion) {
-        selectSuggestion(suggestion);
+    if (event.key === 'Enter') {
+      if (activeSuggestionIndex >= 0) {
+        event.preventDefault();
+        selectSuggestion(suggestions[activeSuggestionIndex]);
       }
-    }
-  }
-
-  async function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (searching) {
       return;
     }
 
-    try {
-      setSearching(true);
-      setError('');
-      setSuccess('');
-      setSuggestionsOpen(false);
-
-      await runSearch();
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(getErrorMessage(err.code, err.message));
-      } else if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError('Failed to search therapists.');
-      }
-    } finally {
-      setSearching(false);
-    }
-  }
-
-  async function handleReset() {
-    if (searching) {
-      return;
-    }
-
-    const nextDate = getLocalDateInputValue();
-
-    try {
-      setSearching(true);
-      setError('');
-      setSuccess('');
-      setSearchQuery('');
-      setSpecialty('');
-      setDate(nextDate);
-      setSuggestions([]);
+    if (event.key === 'Escape') {
       setSuggestionsOpen(false);
       setActiveSuggestionIndex(-1);
-
-      await runSearch('', '', nextDate);
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(getErrorMessage(err.code, err.message));
-      } else if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError('Failed to reset therapist search.');
-      }
-    } finally {
-      setSearching(false);
     }
   }
 
-  async function handleRequestAppointment(slotId: string) {
-    if (bookingSlotId) {
-      return;
-    }
-
-    if (selectedFundingType === 'ORG_BENEFIT' && !benefitFundingAvailable) {
-      setError('Organization benefit funding is not available. Choose personal/self-pay to continue.');
-      return;
-    }
+  async function requestBooking(slot: AvailabilitySlot, fundingType: FundingType) {
+    if (bookingSlotId) return;
 
     try {
-      setBookingSlotId(slotId);
+      setBookingSlotId(slot.id);
       setError('');
       setSuccess('');
 
-      await apiFetch<AppointmentResponse>('/appointments/request', {
+      const data = await apiFetch<RequestBookingResponse>('/appointments', {
         method: 'POST',
         body: JSON.stringify({
-          availabilitySlotId: slotId,
-          bookingFundingType: selectedFundingType,
-        } satisfies AppointmentRequestPayload),
+          therapistId: slot.therapistId,
+          availabilitySlotId: slot.id,
+          startsAt: slot.startsAt,
+          endsAt: slot.endsAt,
+          sessionMode: slot.sessionMode,
+          bookingFundingType: fundingType,
+        }),
       });
+
+      setSuccess(
+        fundingType === 'ORG_BENEFIT'
+          ? `Booking request sent using organization benefit. Appointment ${data.appointment.id} is pending provider confirmation.`
+          : `Personal booking request sent. Appointment ${data.appointment.id} is pending provider confirmation.`,
+      );
 
       setTherapists((current) =>
         current
-          .map((therapist) => ({
-            ...therapist,
-            matchingAvailabilitySlots: therapist.matchingAvailabilitySlots.filter(
-              (slot) => slot.id !== slotId
-            ),
-          }))
-          .filter((therapist) => therapist.matchingAvailabilitySlots.length > 0)
-      );
+          .map((therapist) => {
+            const remainingSlots = therapist.matchingAvailabilitySlots.filter(
+              (candidate) => candidate.id !== slot.id,
+            );
 
-      if (selectedFundingType === 'ORG_BENEFIT' && benefitSummary) {
-        const nextSessionsRemaining = Math.max(benefitSummary.sessionsRemaining - 1, 0);
-
-        setBenefitSummary({
-          ...benefitSummary,
-          sessionsRemaining: nextSessionsRemaining,
-          isCurrentlyActive: benefitSummary.isCurrentlyActive && nextSessionsRemaining > 0,
-          enrollment: benefitSummary.enrollment
-            ? {
-                ...benefitSummary.enrollment,
-                sessionsUsed: benefitSummary.enrollment.sessionsUsed + 1,
-              }
-            : null,
-        });
-
-        if (nextSessionsRemaining === 0) {
-          setSelectedFundingType('PERSONAL');
-        }
-      }
-
-      setSuccess(
-        selectedFundingType === 'ORG_BENEFIT'
-          ? 'Appointment request sent using your organization benefit. It is now waiting for therapist confirmation.'
-          : 'Appointment request sent as a personal/self-pay booking. It is now waiting for therapist confirmation.'
+            return {
+              ...therapist,
+              matchingAvailabilitySlots: remainingSlots,
+              earliestAvailabilityAt: remainingSlots[0]?.startsAt ?? null,
+            };
+          })
+          .filter(
+            (therapist) =>
+              !filters.availabilityOnly ||
+              therapist.matchingAvailabilitySlots.length > 0 ||
+              therapist.earliestAvailabilityAt,
+          ),
       );
     } catch (err) {
       if (err instanceof ApiError) {
@@ -489,354 +392,549 @@ export default function TherapistDiscoveryPage() {
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
-        setError('Failed to request appointment.');
+        setError('Failed to request booking.');
       }
     } finally {
-      setBookingSlotId('');
+      setBookingSlotId(null);
     }
   }
 
-  if (currentContext && !canFindTherapists) {
+  function resetFilters() {
+    setFilters(DEFAULT_FILTERS);
+    setSuggestions([]);
+    setSuggestionsOpen(false);
+    setActiveSuggestionIndex(-1);
+  }
+
+  if (!canDiscoverTherapists) {
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold text-[#4A4036]">Find a therapist</h1>
-          <p className="mt-2 text-sm text-[#7B6F63]">
-            Therapist discovery and booking is available only to members.
+        <h1 className="text-2xl font-semibold text-[#4A4036]">Find Therapists</h1>
+
+        <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
+          <p className="text-sm text-[#7B6F63]">
+            Therapist discovery is available to service-recipient contexts.
           </p>
-        </div>
+        </section>
       </div>
     );
   }
 
+  const hasActiveFilters =
+    Boolean(normalizeText(filters.q)) ||
+    Boolean(normalizeText(filters.specialty)) ||
+    Boolean(normalizeText(filters.language)) ||
+    Boolean(filters.sessionMode) ||
+    Boolean(filters.providerType) ||
+    Boolean(normalizeText(filters.city)) ||
+    Boolean(filters.date) ||
+    Boolean(filters.timeOfDay) ||
+    filters.availabilityOnly ||
+    filters.sort !== DEFAULT_FILTERS.sort;
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-[#4A4036]">Find a therapist</h1>
+        <h1 className="text-2xl font-semibold text-[#4A4036]">Find Therapists</h1>
         <p className="mt-2 text-sm text-[#7B6F63]">
-          Search across clinic teams and solo providers, then request an appointment from an open slot.
+          Search provider organizations and solo therapists, filter by care needs, and request a
+          slot with organization benefit or personal/self-pay funding.
         </p>
       </div>
 
-      <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-        <form onSubmit={handleSearch} className="grid gap-4 xl:grid-cols-[1.25fr_1fr_0.85fr_auto]">
-          <div ref={searchContainerRef} className="relative">
-            <label htmlFor="therapist-search-query" className="text-sm text-[#6B5F53]">
-              Therapist, provider, specialty, or language
+      <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-5 shadow-sm">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="relative">
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-search">
+              Search by therapist, provider, specialty, language, or city
             </label>
             <input
-              id="therapist-search-query"
-              type="text"
-              value={searchQuery}
-              onChange={(event) => {
-                setSearchQuery(event.target.value);
-                setSuggestionsOpen(true);
-              }}
+              ref={searchInputRef}
+              id="therapist-search"
+              type="search"
+              value={filters.q}
+              onChange={(event) => updateFilters({ q: event.target.value })}
               onFocus={() => {
-                if (searchQuery.trim().length >= MIN_SUGGESTION_QUERY_LENGTH) {
+                if (suggestions.length > 0 || filters.q.trim()) {
                   setSuggestionsOpen(true);
                 }
               }}
-              onKeyDown={handleSearchInputKeyDown}
-              placeholder="Search by name, provider, specialty, language"
-              role="combobox"
-              aria-expanded={showSuggestions}
-              aria-controls={suggestionListId}
-              aria-autocomplete="list"
-              aria-activedescendant={
-                activeSuggestionIndex >= 0 && suggestions[activeSuggestionIndex]
-                  ? `therapist-suggestion-${suggestions[activeSuggestionIndex].id}`
-                  : undefined
-              }
-              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+              onBlur={() => {
+                window.setTimeout(() => setSuggestionsOpen(false), 150);
+              }}
+              onKeyDown={handleSearchKeyDown}
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+              placeholder="Try anxiety, Priya, Hindi, Bengaluru..."
+              autoComplete="off"
             />
 
-            {showSuggestions ? (
-              <div
-                id={suggestionListId}
-                role="listbox"
-                className="absolute z-20 mt-2 max-h-72 w-full overflow-auto rounded-2xl border border-[#E5DDD2] bg-white p-2 shadow-lg"
-              >
+            {suggestionsOpen && (
+              <div className="absolute z-20 mt-2 max-h-72 w-full overflow-y-auto rounded-xl border border-[#E5DDD2] bg-white shadow-lg">
                 {suggestionsLoading ? (
-                  <p className="px-3 py-2 text-sm text-[#7B6F63]">Loading suggestions...</p>
-                ) : suggestions.length === 0 ? (
-                  <p className="px-3 py-2 text-sm text-[#7B6F63]">No suggestions found.</p>
-                ) : (
+                  <div className="px-4 py-3 text-sm text-[#7B6F63]">Loading suggestions...</div>
+                ) : suggestions.length > 0 ? (
                   suggestions.map((suggestion, index) => (
                     <button
                       key={suggestion.id}
-                      id={`therapist-suggestion-${suggestion.id}`}
                       type="button"
-                      role="option"
-                      aria-selected={activeSuggestionIndex === index}
-                      onMouseEnter={() => setActiveSuggestionIndex(index)}
+                      onMouseDown={(event) => event.preventDefault()}
                       onClick={() => selectSuggestion(suggestion)}
-                      className={`w-full rounded-xl px-3 py-2 text-left transition ${
-                        activeSuggestionIndex === index ? 'bg-[#F6F1E8]' : 'hover:bg-[#F6F1E8]'
+                      className={`flex w-full items-center justify-between gap-4 px-4 py-3 text-left text-sm transition ${
+                        index === activeSuggestionIndex
+                          ? 'bg-[#F7EFE7] text-[#4A4036]'
+                          : 'text-[#6B5F53] hover:bg-[#F7EFE7]'
                       }`}
                     >
-                      <span className="block text-sm font-medium text-[#4A4036]">
-                        {suggestion.label}
+                      <span>
+                        <span className="font-medium">{suggestion.label}</span>
+                        {suggestion.providerName && (
+                          <span className="ml-2 text-xs text-[#8A7C70]">
+                            {suggestion.providerName}
+                          </span>
+                        )}
                       </span>
-                      <span className="block text-xs text-[#7B6F63]">
-                        {getSuggestionTypeLabel(suggestion.type)}
-                        {suggestion.providerName ? ` • ${suggestion.providerName}` : ''}
+                      <span className="rounded-full bg-[#F7EFE7] px-2 py-1 text-xs text-[#8A7C70]">
+                        {getSuggestionIcon(suggestion.type)}
                       </span>
                     </button>
                   ))
+                ) : (
+                  <div className="px-4 py-3 text-sm text-[#7B6F63]">
+                    No suggestions found. Press Enter to search.
+                  </div>
                 )}
               </div>
-            ) : null}
+            )}
           </div>
 
           <div>
-            <label htmlFor="therapist-specialty-filter" className="text-sm text-[#6B5F53]">
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-specialty-filter">
               Specialty
             </label>
             <input
               id="therapist-specialty-filter"
               type="text"
-              list="therapist-specialties"
-              value={specialty}
-              onChange={(event) => setSpecialty(event.target.value)}
-              placeholder="Any specialty"
-              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+              value={filters.specialty}
+              onChange={(event) => updateFilters({ specialty: event.target.value })}
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+              placeholder="e.g. Anxiety"
             />
-            <datalist id="therapist-specialties">
-              {specialtyOptions.map((option) => (
-                <option key={option} value={option} />
-              ))}
-            </datalist>
           </div>
 
           <div>
-            <label htmlFor="therapist-date-filter" className="text-sm text-[#6B5F53]">
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-language-filter">
+              Language
+            </label>
+            <input
+              id="therapist-language-filter"
+              type="text"
+              value={filters.language}
+              onChange={(event) => updateFilters({ language: event.target.value })}
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+              placeholder="e.g. Hindi"
+            />
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-session-mode-filter">
+              Session mode
+            </label>
+            <select
+              id="therapist-session-mode-filter"
+              value={filters.sessionMode}
+              onChange={(event) =>
+                updateFilters({ sessionMode: event.target.value as '' | SessionMode })
+              }
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+            >
+              {SESSION_MODE_OPTIONS.map((option) => (
+                <option key={option.value || 'any'} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-provider-type-filter">
+              Provider type
+            </label>
+            <select
+              id="therapist-provider-type-filter"
+              value={filters.providerType}
+              onChange={(event) =>
+                updateFilters({
+                  providerType: event.target.value as '' | TherapistProviderTypeFilter,
+                })
+              }
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+            >
+              {PROVIDER_TYPE_OPTIONS.map((option) => (
+                <option key={option.value || 'any'} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-city-filter">
+              City / location
+            </label>
+            <input
+              id="therapist-city-filter"
+              type="text"
+              value={filters.city}
+              onChange={(event) => updateFilters({ city: event.target.value })}
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+              placeholder="e.g. Bengaluru"
+            />
+          </div>
+
+          <div>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-sort">
+              Sort
+            </label>
+            <select
+              id="therapist-sort"
+              value={filters.sort}
+              onChange={(event) =>
+                updateFilters({ sort: event.target.value as TherapistDiscoverySort })
+              }
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+            >
+              {SORT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-date-filter">
               Date
             </label>
             <input
               id="therapist-date-filter"
               type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
+              value={filters.date}
+              onChange={(event) => updateFilters({ date: event.target.value })}
               className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
             />
           </div>
 
-          <div className="flex items-end gap-3">
-            <button
-              type="submit"
-              disabled={searching}
-              className="rounded-xl bg-[#8B6B55] px-4 py-2 font-semibold text-[#FFF8F1] transition hover:bg-[#7B5E4B] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] disabled:opacity-60"
+          <div>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-time-of-day-filter">
+              Time of day
+            </label>
+            <select
+              id="therapist-time-of-day-filter"
+              value={filters.timeOfDay}
+              onChange={(event) =>
+                updateFilters({
+                  timeOfDay: event.target.value as '' | TherapistDiscoveryTimeOfDay,
+                })
+              }
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
             >
-              {searching ? 'Searching...' : 'Search'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleReset()}
-              disabled={searching}
-              className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 font-semibold text-[#4A4036] transition hover:bg-[#F6F1E8] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] disabled:opacity-60"
-            >
-              Reset
-            </button>
+              {TIME_OF_DAY_OPTIONS.map((option) => (
+                <option key={option.value || 'any'} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
           </div>
-        </form>
+
+          <label className="mt-7 flex items-center gap-3 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm text-[#6B5F53]">
+            <input
+              type="checkbox"
+              checked={filters.availabilityOnly}
+              onChange={(event) =>
+                updateFilters({ availabilityOnly: event.target.checked })
+              }
+              className="h-4 w-4 rounded border-[#D6C3AE] text-[#8B6B55] focus:ring-[#D6C3AE]"
+            />
+            Show available therapists only
+          </label>
+
+          <div className="mt-7 flex items-center justify-end gap-3">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="rounded-xl border border-[#D8C8B8] px-4 py-2 text-sm font-medium text-[#6B5F53] transition hover:bg-[#F7EFE7]"
+              >
+                Reset filters
+              </button>
+            )}
+
+            <select
+              aria-label="Results per page"
+              value={filters.pageSize}
+              onChange={(event) =>
+                updateFilters({ pageSize: Number(event.target.value) }, true)
+              }
+              className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+            >
+              <option value={6}>6 / page</option>
+              <option value={12}>12 / page</option>
+              <option value={24}>24 / page</option>
+              <option value={50}>50 / page</option>
+            </select>
+          </div>
+        </div>
       </section>
 
-      {canFindTherapists ? (
-        <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-          <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-[#4A4036]">Choose booking funding</h2>
-              <p className="mt-1 text-sm text-[#7B6F63]">
-                Pick how this appointment request should be funded before choosing a slot.
-              </p>
-            </div>
-            {benefitLoading ? (
-              <span className="rounded-full bg-[#F6F1E8] px-3 py-1 text-xs font-medium text-[#7B6F63]">
-                Checking benefit...
-              </span>
-            ) : null}
-          </div>
-
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            <label
-              className={`rounded-2xl border p-4 transition ${
-                selectedFundingType === 'ORG_BENEFIT'
-                  ? 'border-[#8B6B55] bg-[#F6F1E8]'
-                  : 'border-[#E5DDD2] bg-white'
-              } ${!benefitFundingAvailable ? 'opacity-70' : 'cursor-pointer'}`}
-            >
-              <div className="flex items-start gap-3">
-                <input
-                  type="radio"
-                  name="bookingFundingType"
-                  value="ORG_BENEFIT"
-                  checked={selectedFundingType === 'ORG_BENEFIT'}
-                  onChange={() => setSelectedFundingType('ORG_BENEFIT')}
-                  disabled={!benefitFundingAvailable}
-                  className="mt-1"
-                />
-                <div>
-                  <p className="font-semibold text-[#4A4036]">Use organization benefit</p>
-                  <p className="mt-1 text-sm text-[#7B6F63]">
-                    {isConsumerOrgMemberContext
-                      ? getBenefitStatusMessage(benefitSummary)
-                      : 'Organization benefit funding is available only inside a consumer organization member context.'}
-                  </p>
-                </div>
-              </div>
-            </label>
-
-            <label
-              className={`cursor-pointer rounded-2xl border p-4 transition ${
-                selectedFundingType === 'PERSONAL'
-                  ? 'border-[#8B6B55] bg-[#F6F1E8]'
-                  : 'border-[#E5DDD2] bg-white'
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                <input
-                  type="radio"
-                  name="bookingFundingType"
-                  value="PERSONAL"
-                  checked={selectedFundingType === 'PERSONAL'}
-                  onChange={() => setSelectedFundingType('PERSONAL')}
-                  className="mt-1"
-                />
-                <div>
-                  <p className="font-semibold text-[#4A4036]">Book personally / self-pay</p>
-                  <p className="mt-1 text-sm text-[#7B6F63]">
-                    Always available for service-recipient accounts, including when organization quota is missing or exhausted.
-                  </p>
-                </div>
-              </div>
-            </label>
-          </div>
-
-          {benefitError ? (
-            <p className="mt-3 text-sm text-[#9B4B4B]">
-              {benefitError} Personal/self-pay booking is still available.
-            </p>
-          ) : null}
-
-          <p className="mt-3 text-sm text-[#6B5F53]">{fundingDescription}</p>
-        </section>
-      ) : null}
-
-      {error ? (
-        <section className="rounded-2xl border border-[#E8CFCF] bg-[#FBECEC] px-4 py-3 text-sm text-[#9B4B4B] shadow-sm">
+      {error && (
+        <div className="rounded-lg border border-[#E8CFCF] bg-[#FBECEC] px-4 py-3 text-sm text-[#9B4B4B]">
           {error}
-        </section>
-      ) : null}
+        </div>
+      )}
 
-      {success ? (
-        <section className="rounded-2xl border border-[#D8E4D1] bg-[#F3F8EF] px-4 py-3 text-sm text-[#4E6B46] shadow-sm">
+      {success && (
+        <div className="rounded-lg border border-[#D8E4D1] bg-[#F3F8EF] px-4 py-3 text-sm text-[#4E6B46]">
           {success}
-        </section>
-      ) : null}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-4 text-sm text-[#7B6F63]">
+        <p>
+          {pagination
+            ? `${pagination.total} therapist${pagination.total === 1 ? '' : 's'} found`
+            : 'Loading therapists...'}
+        </p>
+        {pagination && (
+          <p>
+            Page {pagination.page} of {pagination.totalPages}
+          </p>
+        )}
+      </div>
 
       {loading ? (
         <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-          <p className="text-sm text-[#7B6F63]">Loading available therapists...</p>
+          <p className="text-sm text-[#7B6F63]">Loading therapists...</p>
         </section>
       ) : therapists.length === 0 ? (
-        <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
+        <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
           <h2 className="text-lg font-semibold text-[#4A4036]">No therapists found</h2>
           <p className="mt-2 text-sm text-[#7B6F63]">
-            Try another search term, specialty, or date to find matching availability.
+            Try changing the specialty, language, city, availability, or session-mode filters.
           </p>
         </section>
       ) : (
-        <div className="grid gap-4">
-          {therapists.map((therapist) => (
-            <article
-              key={therapist.id}
-              className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm"
-            >
-              <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                <div className="space-y-3">
+        <div className="grid gap-5">
+          {therapists.map((therapist) => {
+            const visibleSlots = therapist.matchingAvailabilitySlots.slice(0, 3);
+
+            return (
+              <article
+                key={therapist.id}
+                className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm"
+              >
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                   <div>
-                    <h2 className="text-xl font-semibold text-[#4A4036]">
-                      {therapist.fullName}
-                    </h2>
-                    <p className="mt-1 text-sm text-[#7B6F63]">
-                      {therapist.organizationName} • {therapist.organizationType} • {therapist.sessionMode.replace('_', ' ')}
-                    </p>
-                  </div>
-
-                  {therapist.bio ? (
-                    <p className="text-sm leading-6 text-[#6B5F53]">{therapist.bio}</p>
-                  ) : null}
-
-                  <div className="flex flex-wrap gap-2">
-                    {therapist.specialties.map((item) => (
-                      <span
-                        key={item}
-                        className="rounded-full bg-[#F6F1E8] px-3 py-1 text-xs font-medium text-[#6B5F53]"
-                      >
-                        {item}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-xl font-semibold text-[#4A4036]">
+                        {therapist.fullName}
+                      </h2>
+                      <span className="rounded-full bg-[#F7EFE7] px-3 py-1 text-xs font-medium text-[#7B6F63]">
+                        {formatSessionMode(therapist.sessionMode)}
                       </span>
-                    ))}
+                      <span className="rounded-full bg-[#F7EFE7] px-3 py-1 text-xs font-medium text-[#7B6F63]">
+                        {formatProviderType(therapist)}
+                      </span>
+                    </div>
+
+                    <p className="mt-1 text-sm font-medium text-[#6B5F53]">
+                      {therapist.organizationName}
+                    </p>
+
+                    {(therapist.city || therapist.location) && (
+                      <p className="mt-1 text-sm text-[#7B6F63]">
+                        {[therapist.location, therapist.city].filter(Boolean).join(', ')}
+                      </p>
+                    )}
+
+                    {therapist.bio && (
+                      <p className="mt-3 max-w-3xl text-sm leading-6 text-[#6B5F53]">
+                        {therapist.bio}
+                      </p>
+                    )}
                   </div>
 
-                  {therapist.languages.length > 0 ? (
-                    <p className="text-sm text-[#7B6F63]">
-                      Languages: {therapist.languages.join(', ')}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="w-full max-w-xl rounded-2xl border border-[#EEE4D8] bg-white p-4">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <h3 className="text-base font-semibold text-[#4A4036]">
-                      Available slots
-                    </h3>
-                    <span className="text-sm text-[#7B6F63]">
-                      {therapist.matchingAvailabilitySlots.length} slot(s)
-                    </span>
-                  </div>
-
-                  {therapist.matchingAvailabilitySlots.length === 0 ? (
-                    <p className="text-sm text-[#7B6F63]">
-                      No open availability for the selected date.
-                    </p>
-                  ) : (
-                    <div className="space-y-3">
-                      {therapist.matchingAvailabilitySlots.map((slot) => (
-                        <div
-                          key={slot.id}
-                          className="flex flex-col gap-3 rounded-xl border border-[#E5DDD2] px-4 py-3 md:flex-row md:items-center md:justify-between"
-                        >
-                          <div>
-                            <p className="font-medium text-[#4A4036]">
-                              {formatLocalDateTime(slot.startsAt)} - {formatLocalDateTime(slot.endsAt)}
-                            </p>
-                            <p className="mt-1 text-sm text-[#7B6F63]">
-                              {slot.sessionMode.replace('_', ' ')}
-                            </p>
-                            <p className="mt-1 text-xs font-medium text-[#8B6B55]">
-                              Funding: {selectedFundingType === 'ORG_BENEFIT' ? 'Organization benefit' : 'Personal/self-pay'}
-                            </p>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleRequestAppointment(slot.id)}
-                            disabled={bookingSlotId === slot.id}
-                            className="rounded-xl bg-[#4A4036] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3E352D] disabled:cursor-not-allowed disabled:opacity-70"
-                          >
-                            {bookingSlotId === slot.id ? 'Requesting...' : 'Request appointment'}
-                          </button>
-                        </div>
-                      ))}
+                  {therapist.earliestAvailabilityAt && (
+                    <div className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-3 text-sm text-[#6B5F53]">
+                      <p className="text-xs uppercase tracking-wide text-[#8A7C70]">
+                        Earliest availability
+                      </p>
+                      <p className="mt-1 font-medium text-[#4A4036]">
+                        {new Date(therapist.earliestAvailabilityAt).toLocaleString(undefined, {
+                          weekday: 'short',
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </p>
                     </div>
                   )}
                 </div>
-              </div>
-            </article>
-          ))}
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {therapist.specialties.map((specialty) => (
+                    <span
+                      key={specialty}
+                      className="rounded-full bg-[#F3ECE4] px-3 py-1 text-xs text-[#6B5F53]"
+                    >
+                      {specialty}
+                    </span>
+                  ))}
+                  {therapist.languages.map((language) => (
+                    <span
+                      key={language}
+                      className="rounded-full bg-[#EEF3EA] px-3 py-1 text-xs text-[#5F6B53]"
+                    >
+                      {language}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="mt-5 border-t border-[#E5DDD2] pt-5">
+                  <h3 className="text-sm font-semibold text-[#4A4036]">
+                    Available slots
+                  </h3>
+
+                  {visibleSlots.length === 0 ? (
+                    <p className="mt-2 text-sm text-[#7B6F63]">
+                      No matching slots are currently available for these filters.
+                    </p>
+                  ) : (
+                    <div className="mt-3 grid gap-3">
+                      {visibleSlots.map((slot) => {
+                        const fundingType =
+                          selectedFundingTypeBySlotId[slot.id] ?? 'PERSONAL';
+
+                        return (
+                          <div
+                            key={slot.id}
+                            className="flex flex-col gap-3 rounded-xl border border-[#E5DDD2] bg-white p-4 lg:flex-row lg:items-center lg:justify-between"
+                          >
+                            <div>
+                              <p className="font-medium text-[#4A4036]">
+                                {formatSlotTime(slot)}
+                              </p>
+                              <p className="mt-1 text-xs text-[#7B6F63]">
+                                {formatSessionMode(slot.sessionMode)}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                              <select
+                                aria-label="Booking funding type"
+                                value={fundingType}
+                                onChange={(event) =>
+                                  setSelectedFundingTypeBySlotId((current) => ({
+                                    ...current,
+                                    [slot.id]: event.target.value as FundingType,
+                                  }))
+                                }
+                                className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+                              >
+                                <option value="PERSONAL">Personal / self-pay</option>
+                                <option value="ORG_BENEFIT">Use org benefit</option>
+                              </select>
+
+                              <button
+                                type="button"
+                                disabled={bookingSlotId === slot.id}
+                                onClick={() => requestBooking(slot, fundingType)}
+                                className="rounded-xl bg-[#8B6B55] px-4 py-2 text-sm font-semibold text-[#FFF8F1] transition hover:bg-[#7B5E4B] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] disabled:opacity-60"
+                              >
+                                {bookingSlotId === slot.id ? 'Requesting...' : 'Request slot'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {therapist.matchingAvailabilitySlots.length > visibleSlots.length && (
+                        <p className="text-xs text-[#8A7C70]">
+                          {therapist.matchingAvailabilitySlots.length - visibleSlots.length} more
+                          matching slot
+                          {therapist.matchingAvailabilitySlots.length - visibleSlots.length === 1
+                            ? ''
+                            : 's'}{' '}
+                          available. Narrow by date or time of day to choose faster.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
+      )}
+
+      {pagination && pagination.totalPages > 1 && (
+        <nav
+          aria-label="Therapist discovery pagination"
+          className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-4 shadow-sm sm:flex-row"
+        >
+          <button
+            type="button"
+            disabled={!pagination.hasPreviousPage}
+            onClick={() => updateFilters({ page: pagination.page - 1 }, false)}
+            className="w-full rounded-xl border border-[#D8C8B8] px-4 py-2 text-sm font-medium text-[#6B5F53] transition hover:bg-[#F7EFE7] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+          >
+            Previous
+          </button>
+
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {Array.from({ length: pagination.totalPages }, (_, index) => index + 1)
+              .filter((page) => {
+                if (pagination.totalPages <= 7) return true;
+                if (page === 1 || page === pagination.totalPages) return true;
+                return Math.abs(page - pagination.page) <= 1;
+              })
+              .map((page, index, pages) => {
+                const previous = pages[index - 1];
+                const showGap = previous && page - previous > 1;
+
+                return (
+                  <span key={page} className="flex items-center gap-2">
+                    {showGap && <span className="text-sm text-[#8A7C70]">...</span>}
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ page }, false)}
+                      className={`rounded-xl px-3 py-2 text-sm font-medium transition ${
+                        page === pagination.page
+                          ? 'bg-[#8B6B55] text-[#FFF8F1]'
+                          : 'border border-[#D8C8B8] text-[#6B5F53] hover:bg-[#F7EFE7]'
+                      }`}
+                      aria-current={page === pagination.page ? 'page' : undefined}
+                    >
+                      {page}
+                    </button>
+                  </span>
+                );
+              })}
+          </div>
+
+          <button
+            type="button"
+            disabled={!pagination.hasNextPage}
+            onClick={() => updateFilters({ page: pagination.page + 1 }, false)}
+            className="w-full rounded-xl border border-[#D8C8B8] px-4 py-2 text-sm font-medium text-[#6B5F53] transition hover:bg-[#F7EFE7] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+          >
+            Next
+          </button>
+        </nav>
       )}
     </div>
   );

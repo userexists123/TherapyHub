@@ -33,6 +33,11 @@ function parseCommaSeparatedList(value: string) {
   );
 }
 
+function nullableTrimmedText(value: string) {
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
 export default function TherapistProfilePage() {
   const { activeContext, orgContext } = useAuth();
   const currentContext = activeContext ?? orgContext;
@@ -50,6 +55,8 @@ export default function TherapistProfilePage() {
   const [specialties, setSpecialties] = useState('');
   const [languages, setLanguages] = useState('');
   const [sessionMode, setSessionMode] = useState<SessionMode>('hybrid');
+  const [city, setCity] = useState('');
+  const [location, setLocation] = useState('');
 
   function hydrateForm(profile: TherapistProfile) {
     setFullName(profile.fullName ?? '');
@@ -57,6 +64,8 @@ export default function TherapistProfilePage() {
     setSpecialties(stringifyList(profile.specialties ?? []));
     setLanguages(stringifyList(profile.languages ?? []));
     setSessionMode(profile.sessionMode);
+    setCity(profile.city ?? '');
+    setLocation(profile.location ?? '');
   }
 
   useEffect(() => {
@@ -128,10 +137,12 @@ export default function TherapistProfilePage() {
 
     const payload: TherapistProfilePayload = {
       fullName: fullName.trim(),
-      bio: bio.trim() ? bio.trim() : null,
+      bio: nullableTrimmedText(bio),
       specialties: parseCommaSeparatedList(specialties),
       languages: parseCommaSeparatedList(languages),
       sessionMode,
+      city: nullableTrimmedText(city),
+      location: nullableTrimmedText(location),
     };
 
     if (!payload.fullName) {
@@ -218,8 +229,11 @@ export default function TherapistProfilePage() {
 
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
-            <label className="text-sm text-[#6B5F53]">Full name</label>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-full-name">
+              Full name
+            </label>
             <input
+              id="therapist-full-name"
               type="text"
               required
               maxLength={150}
@@ -231,8 +245,11 @@ export default function TherapistProfilePage() {
           </div>
 
           <div>
-            <label className="text-sm text-[#6B5F53]">Bio</label>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-bio">
+              Bio
+            </label>
             <textarea
+              id="therapist-bio"
               rows={5}
               maxLength={2000}
               value={bio}
@@ -243,8 +260,11 @@ export default function TherapistProfilePage() {
           </div>
 
           <div>
-            <label className="text-sm text-[#6B5F53]">Specialties</label>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-specialties">
+              Specialties
+            </label>
             <input
+              id="therapist-specialties"
               type="text"
               value={specialties}
               onChange={(e) => setSpecialties(e.target.value)}
@@ -255,8 +275,11 @@ export default function TherapistProfilePage() {
           </div>
 
           <div>
-            <label className="text-sm text-[#6B5F53]">Languages</label>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-languages">
+              Languages
+            </label>
             <input
+              id="therapist-languages"
               type="text"
               value={languages}
               onChange={(e) => setLanguages(e.target.value)}
@@ -266,9 +289,50 @@ export default function TherapistProfilePage() {
             <p className="mt-1 text-xs text-[#8A7C70]">Enter comma-separated values.</p>
           </div>
 
+          <div className="grid gap-5 md:grid-cols-2">
+            <div>
+              <label className="text-sm text-[#6B5F53]" htmlFor="therapist-city">
+                City
+              </label>
+              <input
+                id="therapist-city"
+                type="text"
+                maxLength={120}
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+                placeholder="e.g. Bengaluru"
+              />
+              <p className="mt-1 text-xs text-[#8A7C70]">
+                Used for city/location discovery filters.
+              </p>
+            </div>
+
+            <div>
+              <label className="text-sm text-[#6B5F53]" htmlFor="therapist-location">
+                Location
+              </label>
+              <input
+                id="therapist-location"
+                type="text"
+                maxLength={120}
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] placeholder-[#B9AEA3] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+                placeholder="e.g. Indiranagar, Bengaluru or Online"
+              />
+              <p className="mt-1 text-xs text-[#8A7C70]">
+                Add area, clinic locality, or online coverage details.
+              </p>
+            </div>
+          </div>
+
           <div>
-            <label className="text-sm text-[#6B5F53]">Session mode</label>
+            <label className="text-sm text-[#6B5F53]" htmlFor="therapist-session-mode">
+              Session mode
+            </label>
             <select
+              id="therapist-session-mode"
               value={sessionMode}
               onChange={(e) => setSessionMode(e.target.value as SessionMode)}
               className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
