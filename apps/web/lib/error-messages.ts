@@ -95,9 +95,9 @@ export const ERROR_MESSAGE_MAP = {
   APPOINTMENT_STATUS_INVALID: 'This appointment cannot be updated from its current status.',
   APPOINTMENT_RESCHEDULE_INVALID: 'This appointment cannot be rescheduled from its current state.',
 
-  BENEFIT_ENROLLMENT_REQUIRED: 'You need an active company benefit before you can book this session.',
-  BENEFIT_ENROLLMENT_INACTIVE: 'Your current company benefit is inactive or outside its valid dates.',
-  BENEFIT_ENROLLMENT_EXHAUSTED: 'Your company benefit has no sessions remaining.',
+  BENEFIT_ENROLLMENT_REQUIRED: 'Organization benefit funding is unavailable. Choose personal/self-pay or contact your organization admin.',
+  BENEFIT_ENROLLMENT_INACTIVE: 'Your organization benefit is inactive or outside its valid dates. Choose personal/self-pay to continue.',
+  BENEFIT_ENROLLMENT_EXHAUSTED: 'Your organization benefit has no sessions remaining. Choose personal/self-pay to continue.',
   BENEFIT_PROGRAM_NOT_FOUND: 'That benefit program could not be found.',
   BENEFIT_PROGRAM_INACTIVE: 'That benefit program is not active.',
 

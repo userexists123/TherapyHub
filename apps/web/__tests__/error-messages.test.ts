@@ -49,7 +49,16 @@ describe('error messages', () => {
       'This appointment cannot be updated from its current status.'
     );
     expect(getErrorMessage('BENEFIT_ENROLLMENT_EXHAUSTED')).toBe(
-      'Your company benefit has no sessions remaining.'
+      'Your organization benefit has no sessions remaining. Choose personal/self-pay to continue.'
+    );
+    expect(getErrorMessage('BENEFIT_ENROLLMENT_INACTIVE')).toBe(
+      'Your organization benefit is inactive or outside its valid dates. Choose personal/self-pay to continue.'
+    );
+    expect(getErrorMessage('BENEFIT_ENROLLMENT_REQUIRED')).toBe(
+      'Organization benefit funding is unavailable. Choose personal/self-pay or contact your organization admin.'
+    );
+    expect(getErrorMessage('BOOKING_FUNDING_TYPE_INVALID')).toBe(
+      'Choose either organization benefit or personal booking funding.'
     );
     expect(getErrorMessage('PAYMENT_REQUIRED')).toBe(
       'Please complete payment to confirm this booking.'
@@ -72,7 +81,11 @@ describe('error messages', () => {
     expect(ERROR_MESSAGE_MAP.PAYMENT_REQUIRED).toBe(
       'Please complete payment to confirm this booking.'
     );
+    expect(ERROR_MESSAGE_MAP.BENEFIT_ENROLLMENT_EXHAUSTED).toBe(
+      'Your organization benefit has no sessions remaining. Choose personal/self-pay to continue.'
+    );
     expect(isKnownErrorCode('PAYMENT_REQUIRED')).toBe(true);
+    expect(isKnownErrorCode('BENEFIT_ENROLLMENT_EXHAUSTED')).toBe(true);
     expect(isKnownErrorCode('UNKNOWN_CODE')).toBe(false);
   });
 });
