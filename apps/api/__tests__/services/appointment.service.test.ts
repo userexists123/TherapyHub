@@ -107,6 +107,8 @@ const therapist = {
   specialties: [],
   languages: [],
   sessionMode: 'virtual' as const,
+  city: null,
+  location: null,
   isActive: true,
   createdAt: new Date(),
   updatedAt: new Date(),

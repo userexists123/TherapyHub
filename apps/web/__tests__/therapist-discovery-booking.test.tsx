@@ -1,482 +1,568 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import TherapistDiscoveryPage from '@/app/(protected)/therapists/page';
-import { apiFetch } from '@/lib/api';
-import { useAuth } from '@/context/AuthContext';
+import React from 'react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import TherapistsPage from '../app/(protected)/therapists/page';
+import { apiFetch, ApiError } from '../lib/api';
 
-jest.mock('@/lib/api', () => {
-  class ApiError extends Error {
+jest.mock('../lib/api', () => ({
+  apiFetch: jest.fn(),
+  ApiError: class ApiError extends Error {
     status: number;
     code?: string;
+    data: unknown;
 
-    constructor(status: number, message: string, data = {}, code?: string) {
+    constructor(status: number, message: string, data: unknown = {}, code?: string) {
       super(message);
       this.status = status;
       this.code = code;
+      this.data = data;
     }
-  }
-
-  return {
-    apiFetch: jest.fn(),
-    ApiError,
-  };
-});
-
-jest.mock('@/context/AuthContext', () => ({
-  useAuth: jest.fn(),
+  },
 }));
 
-const activeBenefitSummary = {
-  enrollment: {
-    id: 'enrollment_1',
-    orgId: 'company_org_1',
-    programId: 'program_1',
-    memberMembershipId: 'member_membership_1',
-    sessionsAllowed: 6,
-    sessionsUsed: 2,
-    validFrom: '2026-01-01T00:00:00.000Z',
-    validUntil: '2026-12-31T23:59:59.000Z',
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    programName: 'Employee Care',
-    programDescription: null,
-    memberUserId: 'user_1',
-    memberEmail: 'member@example.com',
-    memberFullName: 'Member User',
-  },
-  sessionsRemaining: 4,
-  isCurrentlyActive: true,
-};
+jest.mock('../context/AuthContext', () => ({
+  useAuth: jest.fn(() => ({
+    activeContext: {
+      orgId: 'consumer-org-1',
+      membershipId: 'consumer-membership-1',
+      kind: 'consumer_org',
+      category: 'company',
+      roles: ['Member'],
+    },
+    orgContext: null,
+  })),
+}));
 
-const exhaustedBenefitSummary = {
-  ...activeBenefitSummary,
-  enrollment: {
-    ...activeBenefitSummary.enrollment,
-    sessionsAllowed: 2,
-    sessionsUsed: 2,
-  },
-  sessionsRemaining: 0,
-  isCurrentlyActive: true,
-};
+jest.mock('../lib/context-capabilities', () => ({
+  getContextCapabilities: jest.fn(() => ({
+    findTherapists: true,
+  })),
+}));
 
-const discoverableTherapist = {
-  id: 'therapist_1',
-  orgId: 'provider_org_1',
-  membershipId: 'provider_membership_1',
-  fullName: 'Avery Stone',
-  bio: 'Focused care for busy professionals.',
-  specialties: ['stress management', 'sleep'],
-  languages: ['English'],
+jest.mock('../lib/error-messages', () => ({
+  getErrorMessage: jest.fn((code?: string, fallback = 'Something went wrong.') => {
+    if (code === 'BENEFIT_QUOTA_EXHAUSTED') {
+      return 'Your organization benefit quota is exhausted. You can still book personally.';
+    }
+
+    return fallback;
+  }),
+}));
+
+const mockedApiFetch = jest.mocked(apiFetch);
+
+const morningSlot = {
+  id: 'slot-morning',
+  orgId: 'provider-org-1',
+  therapistId: 'therapist-1',
+  startsAt: '2026-06-20T04:30:00.000Z',
+  endsAt: '2026-06-20T05:30:00.000Z',
   sessionMode: 'virtual',
-  isActive: true,
-  createdAt: '2026-05-01T00:00:00.000Z',
-  updatedAt: '2026-05-01T00:00:00.000Z',
-  organizationName: 'Provider Network',
-  organizationType: 'clinic',
-  matchingAvailabilitySlots: [
+  createdAt: '2026-06-13T00:00:00.000Z',
+  updatedAt: '2026-06-13T00:00:00.000Z',
+};
+
+const eveningSlot = {
+  id: 'slot-evening',
+  orgId: 'provider-org-2',
+  therapistId: 'therapist-2',
+  startsAt: '2026-06-20T13:30:00.000Z',
+  endsAt: '2026-06-20T14:30:00.000Z',
+  sessionMode: 'hybrid',
+  createdAt: '2026-06-13T00:00:00.000Z',
+  updatedAt: '2026-06-13T00:00:00.000Z',
+};
+
+const therapistDiscoveryResponse = {
+  ok: true,
+  therapists: [
     {
-      id: 'slot_1',
-      orgId: 'provider_org_1',
-      therapistId: 'therapist_1',
-      startsAt: '2026-05-02T09:00:00.000Z',
-      endsAt: '2026-05-02T10:00:00.000Z',
+      id: 'therapist-1',
+      orgId: 'provider-org-1',
+      membershipId: 'provider-membership-1',
+      fullName: 'Dr. Anaya Rao',
+      bio: 'Supports anxiety, workplace stress, and burnout.',
+      specialties: ['Anxiety', 'Stress'],
+      languages: ['English', 'Hindi'],
       sessionMode: 'virtual',
-      createdAt: '2026-05-01T00:00:00.000Z',
-      updatedAt: '2026-05-01T00:00:00.000Z',
+      city: 'Bengaluru',
+      location: 'Indiranagar, Bengaluru',
+      isActive: true,
+      createdAt: '2026-06-13T00:00:00.000Z',
+      updatedAt: '2026-06-13T00:00:00.000Z',
+      organizationName: 'Calm Clinic',
+      organizationType: 'clinic',
+      organizationKind: 'provider_org',
+      matchingAvailabilitySlots: [morningSlot],
+      earliestAvailabilityAt: morningSlot.startsAt,
+    },
+    {
+      id: 'therapist-2',
+      orgId: 'provider-org-2',
+      membershipId: 'provider-membership-2',
+      fullName: 'Dr. Zoya Menon',
+      bio: 'Relationship and family therapy.',
+      specialties: ['Relationships'],
+      languages: ['English', 'Malayalam'],
+      sessionMode: 'hybrid',
+      city: 'Kochi',
+      location: 'Marine Drive, Kochi',
+      isActive: true,
+      createdAt: '2026-06-13T00:00:00.000Z',
+      updatedAt: '2026-06-13T00:00:00.000Z',
+      organizationName: 'Zoya Therapy',
+      organizationType: 'solo',
+      organizationKind: 'solo_provider',
+      matchingAvailabilitySlots: [eveningSlot],
+      earliestAvailabilityAt: eveningSlot.startsAt,
     },
   ],
+  pagination: {
+    page: 1,
+    pageSize: 12,
+    total: 2,
+    totalPages: 1,
+    hasNextPage: false,
+    hasPreviousPage: false,
+  },
+  sort: 'relevance',
+  filters: {
+    q: null,
+    specialty: null,
+    language: null,
+    sessionMode: null,
+    providerType: null,
+    city: null,
+    date: null,
+    timeOfDay: null,
+    availabilityOnly: false,
+  },
 };
 
-function mockConsumerMemberContext() {
-  jest.mocked(useAuth).mockReturnValue({
-    user: {
-      id: 'user_1',
-      email: 'member@example.com',
-      isPlatformAdmin: false,
-    },
-    activeContext: {
-      orgId: 'company_org_1',
-      membershipId: 'member_membership_1',
-      kind: 'consumer_org',
-      category: 'company',
-      roles: ['Member'],
-    },
-    orgContext: {
-      orgId: 'company_org_1',
-      membershipId: 'member_membership_1',
-      kind: 'consumer_org',
-      category: 'company',
-      roles: ['Member'],
-      role: 'Member',
-    },
-    contexts: [],
-    contextsLoading: false,
-    loading: false,
-    isAuthenticated: true,
-    onboardingRequired: false,
-    login: jest.fn(),
-    register: jest.fn(),
-    completeOnboarding: jest.fn(),
-    logout: jest.fn(),
-    refreshAuth: jest.fn(),
-    refreshContexts: jest.fn(),
-    switchContext: jest.fn(),
-    clearAuth: jest.fn(),
-  });
-}
+const paginatedDiscoveryResponse = {
+  ...therapistDiscoveryResponse,
+  therapists: [therapistDiscoveryResponse.therapists[0]],
+  pagination: {
+    page: 1,
+    pageSize: 6,
+    total: 7,
+    totalPages: 2,
+    hasNextPage: true,
+    hasPreviousPage: false,
+  },
+};
 
-function getFundingRadio(value: 'ORG_BENEFIT' | 'PERSONAL') {
-  return screen.getByDisplayValue(value) as HTMLInputElement;
-}
+const secondPageDiscoveryResponse = {
+  ...therapistDiscoveryResponse,
+  therapists: [therapistDiscoveryResponse.therapists[1]],
+  pagination: {
+    page: 2,
+    pageSize: 6,
+    total: 7,
+    totalPages: 2,
+    hasNextPage: false,
+    hasPreviousPage: true,
+  },
+};
 
-describe('TherapistDiscoveryPage booking smoke flow', () => {
-  beforeEach(() => {
-    jest.mocked(apiFetch).mockReset();
-    mockConsumerMemberContext();
-  });
-
-  it('loads search results and lets a member explicitly request an appointment using org benefit funding', async () => {
-    jest.mocked(apiFetch).mockImplementation((path: string) => {
-      if (path.startsWith('/therapists')) {
-        return Promise.resolve({
-          ok: true,
-          therapists: [discoverableTherapist],
-          filters: { specialty: null, date: '2026-05-02' },
-        });
-      }
-
-      if (path === '/benefits/me') {
-        return Promise.resolve({ ok: true, summary: activeBenefitSummary });
-      }
-
-      if (path === '/appointments/request') {
-        return Promise.resolve({
-          ok: true,
-          appointment: {
-            id: 'appointment_1',
-            availabilitySlotId: 'slot_1',
-            bookingFundingType: 'ORG_BENEFIT',
+function arrangeDefaultApi() {
+  mockedApiFetch.mockImplementation(async (url: string, options?: RequestInit) => {
+    if (url.startsWith('/therapists/suggestions')) {
+      return {
+        ok: true,
+        suggestions: [
+          {
+            id: 'therapist:dr-anaya-rao:0',
+            type: 'therapist',
+            label: 'Dr. Anaya Rao',
+            value: 'Dr. Anaya Rao',
+            providerName: 'Calm Clinic',
           },
-        });
+          {
+            id: 'specialty:anxiety:1',
+            type: 'specialty',
+            label: 'Anxiety',
+            value: 'Anxiety',
+          },
+        ],
+      };
+    }
+
+    if (url.startsWith('/therapists')) {
+      return therapistDiscoveryResponse;
+    }
+
+    if (url === '/appointments' && options?.method === 'POST') {
+      return {
+        ok: true,
+        appointment: {
+          id: 'appointment-1',
+        },
+      };
+    }
+
+    throw new Error(`Unhandled request: ${url}`);
+  });
+}
+
+describe('TherapistsPage discovery and booking', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useRealTimers();
+
+    const { getContextCapabilities } = jest.requireMock('../lib/context-capabilities');
+
+    getContextCapabilities.mockReturnValue({
+      findTherapists: true,
+    });
+
+    arrangeDefaultApi();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('renders advanced filters and loads therapist discovery results', async () => {
+    render(<TherapistsPage />);
+
+    expect(screen.getByRole('heading', { name: 'Find Therapists' })).toBeInTheDocument();
+
+    expect(
+      screen.getByLabelText('Search by therapist, provider, specialty, language, or city'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Specialty')).toBeInTheDocument();
+    expect(screen.getByLabelText('Language')).toBeInTheDocument();
+    expect(screen.getByLabelText('Session mode')).toBeInTheDocument();
+    expect(screen.getByLabelText('Provider type')).toBeInTheDocument();
+    expect(screen.getByLabelText('City / location')).toBeInTheDocument();
+    expect(screen.getByLabelText('Date')).toBeInTheDocument();
+    expect(screen.getByLabelText('Time of day')).toBeInTheDocument();
+    expect(screen.getByLabelText('Results per page')).toBeInTheDocument();
+
+    expect(await screen.findByText('Dr. Anaya Rao')).toBeInTheDocument();
+    expect(screen.getByText('Calm Clinic')).toBeInTheDocument();
+    expect(screen.getByText('Dr. Zoya Menon')).toBeInTheDocument();
+    expect(screen.getByText('Zoya Therapy')).toBeInTheDocument();
+
+    expect(mockedApiFetch).toHaveBeenCalledWith(
+      expect.stringContaining('/therapists?sort=relevance&page=1&pageSize=12'),
+      { method: 'GET' },
+    );
+  });
+
+  it('builds cache-friendly query strings for specialty, language, session mode, provider type, city, date, time of day, availability, and sort', async () => {
+    render(<TherapistsPage />);
+
+    await screen.findByText('Dr. Anaya Rao');
+
+    fireEvent.change(screen.getByLabelText('Specialty'), {
+      target: { value: 'Anxiety' },
+    });
+
+    fireEvent.change(screen.getByLabelText('Language'), {
+      target: { value: 'Hindi' },
+    });
+
+    fireEvent.change(screen.getByLabelText('Session mode'), {
+      target: { value: 'virtual' },
+    });
+
+    fireEvent.change(screen.getByLabelText('Provider type'), {
+      target: { value: 'provider_org' },
+    });
+
+    fireEvent.change(screen.getByLabelText('City / location'), {
+      target: { value: 'Bengaluru' },
+    });
+
+    fireEvent.change(screen.getByLabelText('Date'), {
+      target: { value: '2026-06-20' },
+    });
+
+    fireEvent.change(screen.getByLabelText('Time of day'), {
+      target: { value: 'morning' },
+    });
+
+    fireEvent.click(screen.getByLabelText('Show available therapists only'));
+
+    fireEvent.change(screen.getByLabelText('Sort'), {
+      target: { value: 'earliest_availability' },
+    });
+
+    await waitFor(() => {
+      const therapistCalls = mockedApiFetch.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.startsWith('/therapists?'));
+
+      expect(therapistCalls[therapistCalls.length - 1]).toContain(
+        'sort=earliest_availability',
+      );
+    });
+
+    const therapistCalls = mockedApiFetch.mock.calls
+      .map(([url]) => String(url))
+      .filter((url) => url.startsWith('/therapists?'));
+
+    const latestUrl = therapistCalls[therapistCalls.length - 1];
+
+    expect(latestUrl).toContain('specialty=Anxiety');
+    expect(latestUrl).toContain('language=Hindi');
+    expect(latestUrl).toContain('sessionMode=virtual');
+    expect(latestUrl).toContain('providerType=provider_org');
+    expect(latestUrl).toContain('city=Bengaluru');
+    expect(latestUrl).toContain('date=2026-06-20');
+    expect(latestUrl).toContain('timeZoneOffsetMinutes=');
+    expect(latestUrl).toContain('timeOfDay=morning');
+    expect(latestUrl).toContain('availabilityOnly=true');
+    expect(latestUrl).toContain('sort=earliest_availability');
+    expect(latestUrl).toContain('page=1');
+    expect(latestUrl).toContain('pageSize=12');
+  });
+
+  it('loads debounced search suggestions request for typed discovery queries', async () => {
+    jest.useFakeTimers();
+
+    render(<TherapistsPage />);
+
+    await screen.findByText('Dr. Anaya Rao');
+
+    const searchInput = screen.getByLabelText(
+      'Search by therapist, provider, specialty, language, or city',
+    );
+
+    fireEvent.focus(searchInput);
+    fireEvent.change(searchInput, {
+      target: { value: 'ana' },
+    });
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+
+    await waitFor(() => {
+      expect(mockedApiFetch).toHaveBeenCalledWith('/therapists/suggestions?q=ana', {
+        method: 'GET',
+      });
+    });
+
+    expect(searchInput).toHaveValue('ana');
+  });
+
+  it('supports pagination and requests the next page without resetting filters', async () => {
+    mockedApiFetch.mockImplementation(async (url: string) => {
+      if (url.includes('page=2') && url.includes('pageSize=6')) {
+        return secondPageDiscoveryResponse;
       }
 
-      return Promise.reject(new Error(`Unexpected request: ${path}`));
+      if (url.includes('page=1') && url.includes('pageSize=6')) {
+        return paginatedDiscoveryResponse;
+      }
+
+      if (url.startsWith('/therapists?')) {
+        return therapistDiscoveryResponse;
+      }
+
+      return {
+        ok: true,
+        suggestions: [],
+      };
     });
 
-    render(<TherapistDiscoveryPage />);
+    render(<TherapistsPage />);
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument();
+    await screen.findByText('Dr. Anaya Rao');
+
+    fireEvent.change(screen.getByLabelText('Results per page'), {
+      target: { value: '6' },
     });
 
-    expect(screen.getByRole('heading', { name: /choose booking funding/i })).toBeInTheDocument();
-    expect(screen.getByText(/4 organization benefit session\(s\) remaining/i)).toBeInTheDocument();
-    expect(getFundingRadio('ORG_BENEFIT')).toBeChecked();
+    await screen.findByText('Page 1 of 2');
 
-    const resultCard = screen.getByRole('heading', { name: /avery stone/i }).closest('article');
-    expect(resultCard).not.toBeNull();
-    expect(within(resultCard as HTMLElement).getByText(/stress management/i)).toBeInTheDocument();
-    expect(within(resultCard as HTMLElement).getByText(/1 slot\(s\)/i)).toBeInTheDocument();
-    expect(
-      within(resultCard as HTMLElement).getByText(/funding:\s*organization benefit/i)
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /request appointment/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
 
     await waitFor(() => {
-      expect(apiFetch).toHaveBeenCalledWith('/appointments/request', {
+      const therapistCalls = mockedApiFetch.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.startsWith('/therapists?'));
+
+      const latestUrl = therapistCalls[therapistCalls.length - 1];
+
+      expect(latestUrl).toContain('page=2');
+      expect(latestUrl).toContain('pageSize=6');
+    });
+
+    expect(await screen.findByText('Dr. Zoya Menon')).toBeInTheDocument();
+  });
+
+  it('requests a personal booking and removes the booked slot from the visible result', async () => {
+    render(<TherapistsPage />);
+
+    await screen.findByText('Dr. Anaya Rao');
+
+    const anayaCard = screen.getByText('Dr. Anaya Rao').closest('article');
+
+    expect(anayaCard).not.toBeNull();
+
+    const card = within(anayaCard as HTMLElement);
+    const requestButton = card.getByRole('button', { name: 'Request slot' });
+
+    fireEvent.click(requestButton);
+
+    await waitFor(() => {
+      expect(mockedApiFetch).toHaveBeenCalledWith('/appointments', {
         method: 'POST',
         body: JSON.stringify({
-          availabilitySlotId: 'slot_1',
+          therapistId: 'therapist-1',
+          availabilitySlotId: 'slot-morning',
+          startsAt: morningSlot.startsAt,
+          endsAt: morningSlot.endsAt,
+          sessionMode: morningSlot.sessionMode,
+          bookingFundingType: 'PERSONAL',
+        }),
+      });
+    });
+
+    expect(
+      await screen.findByText(
+        'Personal booking request sent. Appointment appointment-1 is pending provider confirmation.',
+      ),
+    ).toBeInTheDocument();
+
+    expect(
+      card.getByText('No matching slots are currently available for these filters.'),
+    ).toBeInTheDocument();
+  });
+
+  it('lets the user explicitly choose organization benefit funding for a booking request', async () => {
+    render(<TherapistsPage />);
+
+    await screen.findByText('Dr. Anaya Rao');
+
+    const anayaCard = screen.getByText('Dr. Anaya Rao').closest('article');
+
+    expect(anayaCard).not.toBeNull();
+
+    const card = within(anayaCard as HTMLElement);
+
+    fireEvent.change(card.getByLabelText('Booking funding type'), {
+      target: { value: 'ORG_BENEFIT' },
+    });
+
+    fireEvent.click(card.getByRole('button', { name: 'Request slot' }));
+
+    await waitFor(() => {
+      expect(mockedApiFetch).toHaveBeenCalledWith('/appointments', {
+        method: 'POST',
+        body: JSON.stringify({
+          therapistId: 'therapist-1',
+          availabilitySlotId: 'slot-morning',
+          startsAt: morningSlot.startsAt,
+          endsAt: morningSlot.endsAt,
+          sessionMode: morningSlot.sessionMode,
           bookingFundingType: 'ORG_BENEFIT',
         }),
       });
     });
 
     expect(
-      screen.getByText(/appointment request sent using your organization benefit/i)
+      await screen.findByText(
+        'Booking request sent using organization benefit. Appointment appointment-1 is pending provider confirmation.',
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/no therapists found/i)).toBeInTheDocument();
   });
 
-  it('defaults to personal booking and shows clear exhausted quota messaging when benefit quota is unavailable', async () => {
-    jest.mocked(apiFetch).mockImplementation((path: string) => {
-      if (path.startsWith('/therapists')) {
-        return Promise.resolve({
-          ok: true,
-          therapists: [discoverableTherapist],
-          filters: { specialty: null, date: '2026-05-02' },
-        });
+  it('shows exhausted quota messaging while still allowing personal booking afterward', async () => {
+    mockedApiFetch.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url.startsWith('/therapists')) {
+        return therapistDiscoveryResponse;
       }
 
-      if (path === '/benefits/me') {
-        return Promise.resolve({ ok: true, summary: exhaustedBenefitSummary });
-      }
+      if (url === '/appointments' && options?.method === 'POST') {
+        const body = JSON.parse(String(options.body ?? '{}')) as {
+          bookingFundingType?: string;
+        };
 
-      if (path === '/appointments/request') {
-        return Promise.resolve({
+        if (body.bookingFundingType === 'ORG_BENEFIT') {
+          throw new ApiError(
+            409,
+            'Benefit quota exhausted.',
+            {},
+            'BENEFIT_QUOTA_EXHAUSTED',
+          );
+        }
+
+        return {
           ok: true,
           appointment: {
-            id: 'appointment_1',
-            availabilitySlotId: 'slot_1',
-            bookingFundingType: 'PERSONAL',
+            id: 'appointment-personal-1',
           },
-        });
+        };
       }
 
-      return Promise.reject(new Error(`Unexpected request: ${path}`));
+      return {
+        ok: true,
+        suggestions: [],
+      };
     });
 
-    render(<TherapistDiscoveryPage />);
+    render(<TherapistsPage />);
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument();
+    await screen.findByText('Dr. Anaya Rao');
+
+    const anayaCard = screen.getByText('Dr. Anaya Rao').closest('article');
+
+    expect(anayaCard).not.toBeNull();
+
+    const card = within(anayaCard as HTMLElement);
+    const fundingSelect = card.getByLabelText('Booking funding type');
+
+    fireEvent.change(fundingSelect, {
+      target: { value: 'ORG_BENEFIT' },
     });
 
-    expect(screen.getByText(/organization benefit quota is exhausted/i)).toBeInTheDocument();
-    expect(getFundingRadio('ORG_BENEFIT')).toBeDisabled();
-    expect(getFundingRadio('PERSONAL')).toBeChecked();
-    expect(screen.getByText(/funding:\s*personal\/self-pay/i)).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: /request appointment/i }));
-
-    await waitFor(() => {
-      expect(apiFetch).toHaveBeenCalledWith('/appointments/request', {
-        method: 'POST',
-        body: JSON.stringify({
-          availabilitySlotId: 'slot_1',
-          bookingFundingType: 'PERSONAL',
-        }),
-      });
-    });
+    fireEvent.click(card.getByRole('button', { name: 'Request slot' }));
 
     expect(
-      screen.getByText(/appointment request sent as a personal\/self-pay booking/i)
+      await screen.findByText(
+        'Your organization benefit quota is exhausted. You can still book personally.',
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.change(fundingSelect, {
+      target: { value: 'PERSONAL' },
+    });
+
+    fireEvent.click(card.getByRole('button', { name: 'Request slot' }));
+
+    expect(
+      await screen.findByText(
+        'Personal booking request sent. Appointment appointment-personal-1 is pending provider confirmation.',
+      ),
     ).toBeInTheDocument();
   });
 
-  it('lets a member switch from org benefit funding to personal funding before booking', async () => {
-    jest.mocked(apiFetch).mockImplementation((path: string) => {
-      if (path.startsWith('/therapists')) {
-        return Promise.resolve({
-          ok: true,
-          therapists: [discoverableTherapist],
-          filters: { specialty: null, date: '2026-05-02' },
-        });
-      }
+  it('shows a permission-safe empty state when the current context cannot discover therapists', () => {
+    const { getContextCapabilities } = jest.requireMock('../lib/context-capabilities');
 
-      if (path === '/benefits/me') {
-        return Promise.resolve({ ok: true, summary: activeBenefitSummary });
-      }
-
-      if (path === '/appointments/request') {
-        return Promise.resolve({
-          ok: true,
-          appointment: {
-            id: 'appointment_1',
-            availabilitySlotId: 'slot_1',
-            bookingFundingType: 'PERSONAL',
-          },
-        });
-      }
-
-      return Promise.reject(new Error(`Unexpected request: ${path}`));
+    getContextCapabilities.mockReturnValue({
+      findTherapists: false,
     });
 
-    render(<TherapistDiscoveryPage />);
+    render(<TherapistsPage />);
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument();
-    });
+    expect(
+      screen.getByText('Therapist discovery is available to service-recipient contexts.'),
+    ).toBeInTheDocument();
 
-    await userEvent.click(getFundingRadio('PERSONAL'));
-    expect(screen.getByText(/funding:\s*personal\/self-pay/i)).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: /request appointment/i }));
-
-    await waitFor(() => {
-      expect(apiFetch).toHaveBeenCalledWith('/appointments/request', {
-        method: 'POST',
-        body: JSON.stringify({
-          availabilitySlotId: 'slot_1',
-          bookingFundingType: 'PERSONAL',
-        }),
-      });
-    });
-  });
-
-  it('searches by specialty and date using the member filters', async () => {
-    jest.mocked(apiFetch).mockImplementation((path: string) => {
-      if (path === '/benefits/me') {
-        return Promise.resolve({ ok: true, summary: activeBenefitSummary });
-      }
-
-      if (path.startsWith('/therapists?specialty=sleep')) {
-        return Promise.resolve({
-          ok: true,
-          therapists: [],
-          filters: { specialty: 'sleep', date: '2026-05-05' },
-        });
-      }
-
-      if (path.startsWith('/therapists')) {
-        return Promise.resolve({
-          ok: true,
-          therapists: [discoverableTherapist],
-          filters: { specialty: null, date: '2026-05-02' },
-        });
-      }
-
-      return Promise.reject(new Error(`Unexpected request: ${path}`));
-    });
-
-    const { container } = render(<TherapistDiscoveryPage />);
-
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument();
-    });
-
-    const specialtyInput = screen.getByLabelText(/^specialty$/i) as HTMLInputElement;
-    const dateInput = container.querySelector<HTMLInputElement>('input[type="date"]');
-
-    expect(specialtyInput).not.toBeNull();
-    expect(dateInput).not.toBeNull();
-
-    fireEvent.change(specialtyInput as HTMLInputElement, {
-      target: { value: 'sleep' },
-    });
-    fireEvent.change(dateInput as HTMLInputElement, {
-      target: { value: '2026-05-05' },
-    });
-
-    await userEvent.click(screen.getByRole('button', { name: /^search$/i }));
-
-    await waitFor(() => {
-      expect(apiFetch).toHaveBeenLastCalledWith(
-        expect.stringContaining('/therapists?specialty=sleep&date=2026-05-05'),
-        { method: 'GET' }
-      );
-    });
-
-    expect(screen.getByText(/no therapists found/i)).toBeInTheDocument();
-  });
-
-  it('loads debounced safe suggestions and lets keyboard selection drive therapist name search', async () => {
-    jest.mocked(apiFetch).mockImplementation((path: string) => {
-      if (path.startsWith('/therapists/suggestions?q=ave')) {
-        return Promise.resolve({
-          ok: true,
-          suggestions: [
-            {
-              id: 'therapist:avery-stone:0',
-              type: 'therapist',
-              label: 'Avery Stone',
-              value: 'Avery Stone',
-              providerName: 'Provider Network',
-            },
-          ],
-        });
-      }
-
-      if (path.startsWith('/therapists?q=Avery+Stone')) {
-        return Promise.resolve({
-          ok: true,
-          therapists: [discoverableTherapist],
-          filters: { q: 'Avery Stone', specialty: null, date: '2026-05-02' },
-        });
-      }
-
-      if (path === '/benefits/me') {
-        return Promise.resolve({ ok: true, summary: activeBenefitSummary });
-      }
-
-      if (path.startsWith('/therapists')) {
-        return Promise.resolve({
-          ok: true,
-          therapists: [discoverableTherapist],
-          filters: { q: null, specialty: null, date: '2026-05-02' },
-        });
-      }
-
-      return Promise.reject(new Error(`Unexpected request: ${path}`));
-    });
-
-    render(<TherapistDiscoveryPage />);
-
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument();
-    });
-
-    const searchInput = screen.getByRole('combobox', {
-      name: /therapist, provider, specialty, or language/i,
-    });
-
-    await userEvent.clear(searchInput);
-    await userEvent.type(searchInput, 'ave');
-
-    await waitFor(() => {
-      expect(apiFetch).toHaveBeenCalledWith('/therapists/suggestions?q=ave', {
-        method: 'GET',
-      });
-    });
-
-    expect(await screen.findByRole('option', { name: /avery stone/i })).toBeInTheDocument();
-
-    await userEvent.keyboard('{Enter}');
-    expect(searchInput).toHaveValue('Avery Stone');
-
-    await userEvent.click(screen.getByRole('button', { name: /^search$/i }));
-
-    await waitFor(() => {
-      expect(apiFetch).toHaveBeenCalledWith(
-        expect.stringContaining('/therapists?q=Avery+Stone'),
-        { method: 'GET' }
-      );
-    });
-  });
-
-  it('blocks discovery and booking for non-member roles', () => {
-    jest.mocked(useAuth).mockReturnValue({
-      user: {
-        id: 'user_2',
-        email: 'therapist@example.com',
-        isPlatformAdmin: false,
-      },
-      activeContext: {
-        orgId: 'provider_org_1',
-        membershipId: 'therapist_membership_1',
-        kind: 'provider_org',
-        category: 'clinic',
-        roles: ['Therapist'],
-      },
-      orgContext: {
-        orgId: 'provider_org_1',
-        membershipId: 'therapist_membership_1',
-        kind: 'provider_org',
-        category: 'clinic',
-        roles: ['Therapist'],
-        role: 'Therapist',
-      },
-      contexts: [],
-      contextsLoading: false,
-      loading: false,
-      isAuthenticated: true,
-      onboardingRequired: false,
-      login: jest.fn(),
-      register: jest.fn(),
-      completeOnboarding: jest.fn(),
-      logout: jest.fn(),
-      refreshAuth: jest.fn(),
-      refreshContexts: jest.fn(),
-      switchContext: jest.fn(),
-      clearAuth: jest.fn(),
-    });
-
-    render(<TherapistDiscoveryPage />);
-
-    expect(screen.getByText(/available only to members/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^search$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: /choose booking funding/i })).not.toBeInTheDocument();
+    expect(mockedApiFetch).not.toHaveBeenCalled();
   });
 });

@@ -15,9 +15,14 @@ import {
   getTherapistSearchSuggestions,
   updateCurrentTherapistProfile,
   type TherapistDiscoveryFilters,
+  type TherapistDiscoverySort,
+  type TherapistDiscoveryTimeOfDay,
   type TherapistProfileInput,
 } from '../services/therapist.service';
-import type { TherapistProfilePatch } from '../models/therapist.model';
+import type {
+  TherapistProfilePatch,
+  TherapistProviderTypeFilter,
+} from '../models/therapist.model';
 import {
   getUtcDayRangeForLocalDate,
   parseTimezoneOffsetMinutes,
@@ -28,8 +33,29 @@ const BIO_MAX = 2000;
 const LIST_ITEM_MAX = 60;
 const LIST_MAX_ITEMS = 20;
 const SEARCH_QUERY_MAX = 80;
-const SPECIALTY_QUERY_MAX = 60;
+const FILTER_VALUE_MAX = 80;
+const LOCATION_MAX = 120;
 const SUGGESTION_LIMIT = 8;
+const DEFAULT_PAGE = 1;
+const DEFAULT_PAGE_SIZE = 12;
+const MAX_PAGE_SIZE = 50;
+
+const DISCOVERY_SORTS: TherapistDiscoverySort[] = [
+  'relevance',
+  'earliest_availability',
+  'name',
+];
+
+const DISCOVERY_TIME_OF_DAY_VALUES: TherapistDiscoveryTimeOfDay[] = [
+  'morning',
+  'afternoon',
+  'evening',
+];
+
+const PROVIDER_TYPE_VALUES: TherapistProviderTypeFilter[] = [
+  'provider_org',
+  'solo_provider',
+];
 
 function normalizeText(value: string) {
   return value.trim().replace(/\s+/g, ' ');
@@ -129,6 +155,32 @@ function validateSessionModeValue(value: unknown, required: boolean) {
   return value as SessionMode;
 }
 
+function validateNullableLocationText(value: unknown, fieldLabel: 'CITY' | 'LOCATION') {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (value === null) {
+    return null;
+  }
+
+  if (typeof value !== 'string') {
+    throw new Error(`${fieldLabel}_INVALID`);
+  }
+
+  const normalized = normalizeText(value);
+
+  if (!normalized) {
+    return null;
+  }
+
+  if (normalized.length > LOCATION_MAX) {
+    throw new Error(`${fieldLabel}_TOO_LONG`);
+  }
+
+  return normalized;
+}
+
 function parseCreateInput(body: unknown): TherapistProfileInput {
   const payload = (body ?? {}) as Record<string, unknown>;
 
@@ -138,6 +190,8 @@ function parseCreateInput(body: unknown): TherapistProfileInput {
     specialties: validateStringArray(payload.specialties ?? [], 'SPECIALTIES'),
     languages: validateStringArray(payload.languages ?? [], 'LANGUAGES'),
     sessionMode: validateSessionModeValue(payload.sessionMode, true)!,
+    city: validateNullableLocationText(payload.city, 'CITY') ?? null,
+    location: validateNullableLocationText(payload.location, 'LOCATION') ?? null,
   };
 }
 
@@ -165,6 +219,14 @@ function parseUpdateInput(body: unknown): TherapistProfilePatch {
     patch.sessionMode = validateSessionModeValue(payload.sessionMode, false);
   }
 
+  if ('city' in payload) {
+    patch.city = validateNullableLocationText(payload.city, 'CITY') ?? null;
+  }
+
+  if ('location' in payload) {
+    patch.location = validateNullableLocationText(payload.location, 'LOCATION') ?? null;
+  }
+
   if (Object.keys(patch).length === 0) {
     throw new Error('EMPTY_PATCH');
   }
@@ -172,35 +234,205 @@ function parseUpdateInput(body: unknown): TherapistProfilePatch {
   return patch;
 }
 
-function parseDiscoveryFilters(query: Request['query']): TherapistDiscoveryFilters {
-  const searchRaw = query.q;
-  const specialtyRaw = query.specialty;
-  const dateRaw = query.date;
-
-  if (Array.isArray(searchRaw) || Array.isArray(specialtyRaw) || Array.isArray(dateRaw)) {
-    throw new Error('DISCOVERY_FILTER_INVALID');
+function assertSingleQueryValue(value: unknown, errorCode: string) {
+  if (Array.isArray(value)) {
+    throw new Error(errorCode);
   }
 
-  const filters: TherapistDiscoveryFilters = {};
+  return value;
+}
 
-  if (typeof searchRaw === 'string' && searchRaw.trim()) {
-    const search = normalizeText(searchRaw);
+function parseOptionalTextQueryValue(
+  query: Request['query'],
+  key: string,
+  maxLength: number,
+  errorCode: string,
+) {
+  const raw = assertSingleQueryValue(query[key], 'DISCOVERY_FILTER_INVALID');
 
-    if (search.length > SEARCH_QUERY_MAX) {
-      throw new Error('DISCOVERY_QUERY_TOO_LONG');
-    }
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return undefined;
+  }
 
+  const value = normalizeText(raw);
+
+  if (value.length > maxLength) {
+    throw new Error(errorCode);
+  }
+
+  return value;
+}
+
+function parseOptionalBooleanQueryValue(query: Request['query'], key: string) {
+  const raw = assertSingleQueryValue(query[key], 'DISCOVERY_FILTER_INVALID');
+
+  if (raw == null || raw === '') {
+    return undefined;
+  }
+
+  if (raw === 'true' || raw === '1') {
+    return true;
+  }
+
+  if (raw === 'false' || raw === '0') {
+    return false;
+  }
+
+  throw new Error('DISCOVERY_BOOLEAN_INVALID');
+}
+
+function parseOptionalPositiveIntegerQueryValue(
+  query: Request['query'],
+  key: string,
+  fallback: number,
+  max: number,
+) {
+  const raw = assertSingleQueryValue(query[key], 'DISCOVERY_FILTER_INVALID');
+
+  if (raw == null || raw === '') {
+    return fallback;
+  }
+
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
+    throw new Error('DISCOVERY_PAGINATION_INVALID');
+  }
+
+  const parsed = Number(raw);
+
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error('DISCOVERY_PAGINATION_INVALID');
+  }
+
+  return Math.min(parsed, max);
+}
+
+function parseOptionalSortQueryValue(query: Request['query']) {
+  const raw = assertSingleQueryValue(query.sort, 'DISCOVERY_FILTER_INVALID');
+
+  if (raw == null || raw === '') {
+    return undefined;
+  }
+
+  if (typeof raw !== 'string') {
+    throw new Error('DISCOVERY_SORT_INVALID');
+  }
+
+  if (!DISCOVERY_SORTS.includes(raw as TherapistDiscoverySort)) {
+    throw new Error('DISCOVERY_SORT_INVALID');
+  }
+
+  return raw as TherapistDiscoverySort;
+}
+
+function parseOptionalTimeOfDayQueryValue(query: Request['query']) {
+  const raw = assertSingleQueryValue(query.timeOfDay, 'DISCOVERY_FILTER_INVALID');
+
+  if (raw == null || raw === '') {
+    return undefined;
+  }
+
+  if (typeof raw !== 'string') {
+    throw new Error('DISCOVERY_TIME_OF_DAY_INVALID');
+  }
+
+  if (!DISCOVERY_TIME_OF_DAY_VALUES.includes(raw as TherapistDiscoveryTimeOfDay)) {
+    throw new Error('DISCOVERY_TIME_OF_DAY_INVALID');
+  }
+
+  return raw as TherapistDiscoveryTimeOfDay;
+}
+
+function parseOptionalProviderTypeQueryValue(query: Request['query']) {
+  const raw = assertSingleQueryValue(query.providerType, 'DISCOVERY_FILTER_INVALID');
+
+  if (raw == null || raw === '') {
+    return undefined;
+  }
+
+  if (typeof raw !== 'string') {
+    throw new Error('DISCOVERY_PROVIDER_TYPE_INVALID');
+  }
+
+  if (!PROVIDER_TYPE_VALUES.includes(raw as TherapistProviderTypeFilter)) {
+    throw new Error('DISCOVERY_PROVIDER_TYPE_INVALID');
+  }
+
+  return raw as TherapistProviderTypeFilter;
+}
+
+function parseOptionalSessionModeQueryValue(query: Request['query']) {
+  const raw = assertSingleQueryValue(query.sessionMode, 'DISCOVERY_FILTER_INVALID');
+
+  if (raw == null || raw === '') {
+    return undefined;
+  }
+
+  if (!isSessionMode(raw)) {
+    throw new Error('SESSION_MODE_INVALID');
+  }
+
+  return raw;
+}
+
+function parseDiscoveryFilters(query: Request['query']): TherapistDiscoveryFilters {
+  const dateRaw = assertSingleQueryValue(query.date, 'DISCOVERY_FILTER_INVALID');
+  const filters: TherapistDiscoveryFilters = {
+    page: parseOptionalPositiveIntegerQueryValue(query, 'page', DEFAULT_PAGE, Number.MAX_SAFE_INTEGER),
+    pageSize: parseOptionalPositiveIntegerQueryValue(
+      query,
+      'pageSize',
+      DEFAULT_PAGE_SIZE,
+      MAX_PAGE_SIZE,
+    ),
+    sort: parseOptionalSortQueryValue(query),
+    timeOfDay: parseOptionalTimeOfDayQueryValue(query),
+    availabilityOnly: parseOptionalBooleanQueryValue(query, 'availabilityOnly'),
+    providerType: parseOptionalProviderTypeQueryValue(query),
+    sessionMode: parseOptionalSessionModeQueryValue(query),
+  };
+
+  const search = parseOptionalTextQueryValue(
+    query,
+    'q',
+    SEARCH_QUERY_MAX,
+    'DISCOVERY_QUERY_TOO_LONG',
+  );
+
+  if (search) {
     filters.query = search;
   }
 
-  if (typeof specialtyRaw === 'string' && specialtyRaw.trim()) {
-    const specialty = normalizeText(specialtyRaw);
+  const specialty = parseOptionalTextQueryValue(
+    query,
+    'specialty',
+    FILTER_VALUE_MAX,
+    'DISCOVERY_SPECIALTY_TOO_LONG',
+  );
 
-    if (specialty.length > SPECIALTY_QUERY_MAX) {
-      throw new Error('DISCOVERY_SPECIALTY_TOO_LONG');
-    }
-
+  if (specialty) {
     filters.specialty = specialty;
+  }
+
+  const language = parseOptionalTextQueryValue(
+    query,
+    'language',
+    FILTER_VALUE_MAX,
+    'DISCOVERY_LANGUAGE_TOO_LONG',
+  );
+
+  if (language) {
+    filters.language = language;
+  }
+
+  const city = parseOptionalTextQueryValue(
+    query,
+    'city',
+    FILTER_VALUE_MAX,
+    'DISCOVERY_CITY_TOO_LONG',
+  );
+
+  if (city) {
+    filters.city = city;
   }
 
   if (dateRaw != null && dateRaw !== '') {
@@ -208,11 +440,10 @@ function parseDiscoveryFilters(query: Request['query']): TherapistDiscoveryFilte
       throw new Error('DISCOVERY_DATE_INVALID');
     }
 
-    const timezoneOffsetRaw = query.timeZoneOffsetMinutes;
-
-    if (Array.isArray(timezoneOffsetRaw)) {
-      throw new Error('DISCOVERY_FILTER_INVALID');
-    }
+    const timezoneOffsetRaw = assertSingleQueryValue(
+      query.timeZoneOffsetMinutes,
+      'DISCOVERY_FILTER_INVALID',
+    );
 
     const timezoneOffsetMinutes =
       timezoneOffsetRaw == null || timezoneOffsetRaw === ''
@@ -258,7 +489,7 @@ function toValidationResponse(res: Response, error: Error) {
       return badRequest(
         res,
         `Full name must be ${FULL_NAME_MAX} characters or fewer.`,
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'BIO_INVALID':
       return badRequest(res, 'Bio must be a string or null.', 'VALIDATION_ERROR');
@@ -266,43 +497,43 @@ function toValidationResponse(res: Response, error: Error) {
       return badRequest(
         res,
         `Bio must be ${BIO_MAX} characters or fewer.`,
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'SPECIALTIES_INVALID':
       return badRequest(
         res,
         'Specialties must be an array of strings.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'SPECIALTIES_TOO_MANY':
       return badRequest(
         res,
         `Specialties can contain at most ${LIST_MAX_ITEMS} items.`,
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'SPECIALTIES_ITEM_TOO_LONG':
       return badRequest(
         res,
         `Each specialty must be ${LIST_ITEM_MAX} characters or fewer.`,
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'LANGUAGES_INVALID':
       return badRequest(
         res,
         'Languages must be an array of strings.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'LANGUAGES_TOO_MANY':
       return badRequest(
         res,
         `Languages can contain at most ${LIST_MAX_ITEMS} items.`,
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'LANGUAGES_ITEM_TOO_LONG':
       return badRequest(
         res,
         `Each language must be ${LIST_ITEM_MAX} characters or fewer.`,
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'SESSION_MODE_REQUIRED':
       return badRequest(res, 'Session mode is required.', 'VALIDATION_ERROR');
@@ -310,55 +541,113 @@ function toValidationResponse(res: Response, error: Error) {
       return badRequest(
         res,
         'Session mode must be one of in_person, virtual, or hybrid.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
+      );
+    case 'CITY_INVALID':
+      return badRequest(res, 'City must be a string or null.', 'VALIDATION_ERROR');
+    case 'CITY_TOO_LONG':
+      return badRequest(
+        res,
+        `City must be ${LOCATION_MAX} characters or fewer.`,
+        'VALIDATION_ERROR',
+      );
+    case 'LOCATION_INVALID':
+      return badRequest(res, 'Location must be a string or null.', 'VALIDATION_ERROR');
+    case 'LOCATION_TOO_LONG':
+      return badRequest(
+        res,
+        `Location must be ${LOCATION_MAX} characters or fewer.`,
+        'VALIDATION_ERROR',
       );
     case 'EMPTY_PATCH':
       return badRequest(
         res,
         'At least one therapist profile field must be provided.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'DISCOVERY_FILTER_INVALID':
       return badRequest(
         res,
         'Discovery filters must be provided as single query values.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'DISCOVERY_DATE_INVALID':
       return badRequest(
         res,
         'date must be a valid YYYY-MM-DD value.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'TIMEZONE_OFFSET_INVALID':
       return badRequest(
         res,
         'timeZoneOffsetMinutes must be a valid integer minute offset.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'DISCOVERY_QUERY_TOO_LONG':
       return badRequest(
         res,
         `q must be ${SEARCH_QUERY_MAX} characters or fewer.`,
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'DISCOVERY_SPECIALTY_TOO_LONG':
       return badRequest(
         res,
-        `specialty must be ${SPECIALTY_QUERY_MAX} characters or fewer.`,
-        'VALIDATION_ERROR'
+        `specialty must be ${FILTER_VALUE_MAX} characters or fewer.`,
+        'VALIDATION_ERROR',
+      );
+    case 'DISCOVERY_LANGUAGE_TOO_LONG':
+      return badRequest(
+        res,
+        `language must be ${FILTER_VALUE_MAX} characters or fewer.`,
+        'VALIDATION_ERROR',
+      );
+    case 'DISCOVERY_CITY_TOO_LONG':
+      return badRequest(
+        res,
+        `city must be ${FILTER_VALUE_MAX} characters or fewer.`,
+        'VALIDATION_ERROR',
+      );
+    case 'DISCOVERY_BOOLEAN_INVALID':
+      return badRequest(
+        res,
+        'Boolean discovery filters must be true, false, 1, or 0.',
+        'VALIDATION_ERROR',
+      );
+    case 'DISCOVERY_PAGINATION_INVALID':
+      return badRequest(
+        res,
+        'page and pageSize must be positive integers.',
+        'VALIDATION_ERROR',
+      );
+    case 'DISCOVERY_SORT_INVALID':
+      return badRequest(
+        res,
+        'sort must be one of relevance, earliest_availability, or name.',
+        'VALIDATION_ERROR',
+      );
+    case 'DISCOVERY_TIME_OF_DAY_INVALID':
+      return badRequest(
+        res,
+        'timeOfDay must be one of morning, afternoon, or evening.',
+        'VALIDATION_ERROR',
+      );
+    case 'DISCOVERY_PROVIDER_TYPE_INVALID':
+      return badRequest(
+        res,
+        'providerType must be one of provider_org or solo_provider.',
+        'VALIDATION_ERROR',
       );
     case 'SUGGESTION_QUERY_INVALID':
       return badRequest(
         res,
         'Suggestion query must be provided as a single query value.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'SUGGESTION_QUERY_TOO_LONG':
       return badRequest(
         res,
         `q must be ${SEARCH_QUERY_MAX} characters or fewer.`,
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     default:
       return null;
@@ -398,15 +687,23 @@ export async function listDiscoverableTherapistsHandler(req: Request, res: Respo
     const ctx = getActiveOrgContext(req);
     const filters = parseDiscoveryFilters(req.query);
 
-    const therapists = await discoverTherapists(ctx.orgId, filters);
+    const discovery = await discoverTherapists(ctx.orgId, filters);
 
     return res.json({
       ok: true,
-      therapists,
+      therapists: discovery.therapists,
+      pagination: discovery.pagination,
+      sort: discovery.sort,
       filters: {
         q: filters.query ?? null,
         specialty: filters.specialty ?? null,
+        language: filters.language ?? null,
+        sessionMode: filters.sessionMode ?? null,
+        providerType: filters.providerType ?? null,
+        city: filters.city ?? null,
         date: typeof req.query.date === 'string' ? req.query.date : null,
+        timeOfDay: filters.timeOfDay ?? null,
+        availabilityOnly: filters.availabilityOnly ?? false,
       },
     });
   } catch (err) {
@@ -421,7 +718,7 @@ export async function listDiscoverableTherapistsHandler(req: Request, res: Respo
           res,
           [],
           'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
+          'ORG_CONTEXT_REQUIRED',
         );
       }
     }
@@ -461,7 +758,7 @@ export async function listTherapistSuggestionsHandler(req: Request, res: Respons
           res,
           [],
           'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
+          'ORG_CONTEXT_REQUIRED',
         );
       }
     }
@@ -481,7 +778,7 @@ export async function getCurrentTherapistProfileHandler(req: Request, res: Respo
       return notFound(
         res,
         'Therapist profile not found for this account.',
-        'THERAPIST_PROFILE_NOT_FOUND'
+        'THERAPIST_PROFILE_NOT_FOUND',
       );
     }
 
@@ -495,7 +792,7 @@ export async function getCurrentTherapistProfileHandler(req: Request, res: Respo
         res,
         [],
         'No active organization context.',
-        'ORG_CONTEXT_REQUIRED'
+        'ORG_CONTEXT_REQUIRED',
       );
     }
 
@@ -512,7 +809,7 @@ export async function createCurrentTherapistProfileHandler(req: Request, res: Re
     const therapist = await createCurrentTherapistProfile(
       ctx.orgId,
       ctx.membershipId,
-      input
+      input,
     );
 
     return res.status(201).json({
@@ -531,7 +828,7 @@ export async function createCurrentTherapistProfileHandler(req: Request, res: Re
           res,
           [],
           'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
+          'ORG_CONTEXT_REQUIRED',
         );
       }
 
@@ -539,7 +836,7 @@ export async function createCurrentTherapistProfileHandler(req: Request, res: Re
         return conflict(
           res,
           'A therapist profile already exists for this account.',
-          'THERAPIST_PROFILE_ALREADY_EXISTS'
+          'THERAPIST_PROFILE_ALREADY_EXISTS',
         );
       }
     }
@@ -557,7 +854,7 @@ export async function updateCurrentTherapistProfileHandler(req: Request, res: Re
     const therapist = await updateCurrentTherapistProfile(
       ctx.orgId,
       ctx.membershipId,
-      patch
+      patch,
     );
 
     return res.json({
@@ -576,7 +873,7 @@ export async function updateCurrentTherapistProfileHandler(req: Request, res: Re
           res,
           [],
           'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
+          'ORG_CONTEXT_REQUIRED',
         );
       }
 
@@ -584,7 +881,7 @@ export async function updateCurrentTherapistProfileHandler(req: Request, res: Re
         return notFound(
           res,
           'Therapist profile not found for this account.',
-          'THERAPIST_PROFILE_NOT_FOUND'
+          'THERAPIST_PROFILE_NOT_FOUND',
         );
       }
     }
