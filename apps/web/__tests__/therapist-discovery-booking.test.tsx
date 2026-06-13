@@ -337,7 +337,7 @@ describe('TherapistDiscoveryPage booking smoke flow', () => {
       expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument();
     });
 
-    const specialtyInput = container.querySelector<HTMLInputElement>('input[type="text"]');
+    const specialtyInput = screen.getByLabelText(/^specialty$/i) as HTMLInputElement;
     const dateInput = container.querySelector<HTMLInputElement>('input[type="date"]');
 
     expect(specialtyInput).not.toBeNull();
@@ -360,6 +360,80 @@ describe('TherapistDiscoveryPage booking smoke flow', () => {
     });
 
     expect(screen.getByText(/no therapists found/i)).toBeInTheDocument();
+  });
+
+  it('loads debounced safe suggestions and lets keyboard selection drive therapist name search', async () => {
+    jest.mocked(apiFetch).mockImplementation((path: string) => {
+      if (path.startsWith('/therapists/suggestions?q=ave')) {
+        return Promise.resolve({
+          ok: true,
+          suggestions: [
+            {
+              id: 'therapist:avery-stone:0',
+              type: 'therapist',
+              label: 'Avery Stone',
+              value: 'Avery Stone',
+              providerName: 'Provider Network',
+            },
+          ],
+        });
+      }
+
+      if (path.startsWith('/therapists?q=Avery+Stone')) {
+        return Promise.resolve({
+          ok: true,
+          therapists: [discoverableTherapist],
+          filters: { q: 'Avery Stone', specialty: null, date: '2026-05-02' },
+        });
+      }
+
+      if (path === '/benefits/me') {
+        return Promise.resolve({ ok: true, summary: activeBenefitSummary });
+      }
+
+      if (path.startsWith('/therapists')) {
+        return Promise.resolve({
+          ok: true,
+          therapists: [discoverableTherapist],
+          filters: { q: null, specialty: null, date: '2026-05-02' },
+        });
+      }
+
+      return Promise.reject(new Error(`Unexpected request: ${path}`));
+    });
+
+    render(<TherapistDiscoveryPage />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /avery stone/i })).toBeInTheDocument();
+    });
+
+    const searchInput = screen.getByRole('combobox', {
+      name: /therapist, provider, specialty, or language/i,
+    });
+
+    await userEvent.clear(searchInput);
+    await userEvent.type(searchInput, 'ave');
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/therapists/suggestions?q=ave', {
+        method: 'GET',
+      });
+    });
+
+    expect(await screen.findByRole('option', { name: /avery stone/i })).toBeInTheDocument();
+
+    await userEvent.keyboard('{Enter}');
+    expect(searchInput).toHaveValue('Avery Stone');
+
+    await userEvent.click(screen.getByRole('button', { name: /^search$/i }));
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/therapists?q=Avery+Stone'),
+        { method: 'GET' }
+      );
+    });
   });
 
   it('blocks discovery and booking for non-member roles', () => {

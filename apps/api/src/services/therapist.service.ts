@@ -3,10 +3,12 @@ import {
   createTherapist,
   getTherapistByMembershipId,
   listDiscoverableTherapistsAcrossProviderOrgs,
+  listTherapistSuggestions,
   updateTherapist,
   type DiscoverableTherapistRecord,
   type Therapist,
   type TherapistProfilePatch,
+  type TherapistSuggestionRecord,
 } from '../models/therapist.model';
 import {
   createAvailabilitySlot,
@@ -43,6 +45,7 @@ export type AvailabilitySlotRangeInput = {
 };
 
 export type TherapistDiscoveryFilters = {
+  query?: string;
   specialty?: string;
   startsAt?: Date;
   endsAt?: Date;
@@ -67,6 +70,7 @@ function dateCachePart(value?: Date) {
 
 function createTherapistDiscoveryCacheKey(filters: TherapistDiscoveryFilters) {
   return createCacheKey(THERAPIST_DISCOVERY_CACHE_PREFIX, [
+    filters.query ? normalizeSearchValue(filters.query) : null,
     filters.specialty ? normalizeSearchValue(filters.specialty) : null,
     dateCachePart(filters.startsAt),
     dateCachePart(filters.endsAt),
@@ -362,17 +366,10 @@ export async function discoverTherapists(
     return cachedTherapists;
   }
 
-  let therapists = await listDiscoverableTherapistsAcrossProviderOrgs();
-
-  if (filters.specialty) {
-    const normalizedSpecialty = normalizeSearchValue(filters.specialty);
-
-    therapists = therapists.filter((therapist) =>
-      therapist.specialties.some(
-        (specialty) => normalizeSearchValue(specialty) === normalizedSpecialty
-      )
-    );
-  }
+  const therapists = await listDiscoverableTherapistsAcrossProviderOrgs({
+    query: filters.query,
+    specialty: filters.specialty,
+  });
 
   if (!filters.startsAt || !filters.endsAt) {
     const result = therapists.map((therapist) => ({
@@ -441,4 +438,11 @@ export async function discoverTherapists(
   await setJsonCache(cacheKey, result, THERAPIST_DISCOVERY_CACHE_TTL_SECONDS);
 
   return result;
+}
+
+export async function getTherapistSearchSuggestions(
+  query: string,
+  limit = 8
+): Promise<TherapistSuggestionRecord[]> {
+  return listTherapistSuggestions(query, limit);
 }
