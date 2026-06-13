@@ -15,6 +15,7 @@ export interface Appointment {
   therapistId: string;
   availabilitySlotId: string;
   memberMembershipId: string;
+  recipientMembershipId: string;
   benefitEnrollmentId: string | null;
   bookingFundingType: BookingFundingType;
   sponsorOrgId: string | null;
@@ -32,6 +33,7 @@ export interface Appointment {
 }
 
 export interface AppointmentPatch {
+  recipientMembershipId?: string;
   benefitEnrollmentId?: string | null;
   bookingFundingType?: BookingFundingType;
   sponsorOrgId?: string | null;
@@ -48,6 +50,7 @@ export type CreateAppointmentInput = {
   therapistId: string;
   availabilitySlotId: string;
   memberMembershipId: string;
+  recipientMembershipId: string;
   benefitEnrollmentId: string | null;
   bookingFundingType: BookingFundingType;
   sponsorOrgId: string | null;
@@ -113,15 +116,16 @@ function createAppointmentDashboardBaseQuery(db: Knex | Knex.Transaction) {
     .join(
       'OrgMembership as memberMembership',
       'memberMembership.id',
-      'appointment.memberMembershipId'
+      'appointment.recipientMembershipId'
     )
-    .join('User as memberUser', 'memberUser.id', 'memberMembership.userId')
+    .join('User as memberUser', 'memberUser.id', 'appointment.recipientUserId')
     .select(
       'appointment.id',
       'appointment.orgId',
       'appointment.therapistId',
       'appointment.availabilitySlotId',
       'appointment.memberMembershipId',
+      'appointment.recipientMembershipId',
       'appointment.benefitEnrollmentId',
       'appointment.bookingFundingType',
       'appointment.sponsorOrgId',
@@ -180,7 +184,7 @@ export async function getAppointmentByIdForMemberMembership(
 
   return (
     (await db<Appointment>('Appointment')
-      .where({ id: appointmentId, memberMembershipId })
+      .where({ id: appointmentId, recipientMembershipId: memberMembershipId })
       .first()) ?? null
   );
 }
@@ -209,7 +213,7 @@ export async function getAppointmentDashboardItemByIdForMemberMembership(
 
   return (
     (await createAppointmentDashboardBaseQuery(db)
-      .where('appointment.memberMembershipId', memberMembershipId)
+      .where('appointment.recipientMembershipId', memberMembershipId)
       .andWhere('appointment.id', appointmentId)
       .first()) ?? null
   );
@@ -238,7 +242,7 @@ export async function listAppointmentDashboardItemsForMemberMembership(
   const db = getExecutor(trx);
 
   return createAppointmentDashboardBaseQuery(db)
-    .where('appointment.memberMembershipId', memberMembershipId)
+    .where('appointment.recipientMembershipId', memberMembershipId)
     .orderBy('appointment.startsAt', 'asc');
 }
 
@@ -276,19 +280,19 @@ export async function listProviderClientsForBookedAppointments(
     .join(
       'OrgMembership as memberMembership',
       'memberMembership.id',
-      'appointment.memberMembershipId'
+      'appointment.recipientMembershipId'
     )
-    .join('User as memberUser', 'memberUser.id', 'memberMembership.userId')
+    .join('User as memberUser', 'memberUser.id', 'appointment.recipientUserId')
     .where('appointment.orgId', orgId)
     .groupBy(
-      'appointment.memberMembershipId',
-      'memberMembership.userId',
+      'appointment.recipientMembershipId',
+      'appointment.recipientUserId',
       'memberUser.fullName',
       'memberUser.email'
     )
     .select(
-      'appointment.memberMembershipId as memberMembershipId',
-      'memberMembership.userId as memberUserId',
+      'appointment.recipientMembershipId as memberMembershipId',
+      'appointment.recipientUserId as memberUserId',
       'memberUser.fullName as memberName',
       'memberUser.email as memberEmail'
     )
@@ -330,12 +334,7 @@ export async function getConsumerOrgAppointmentAggregateStats(
   const now = new Date();
 
   const row = await db('Appointment as appointment')
-    .join(
-      'OrgMembership as memberMembership',
-      'memberMembership.id',
-      'appointment.memberMembershipId'
-    )
-    .where('memberMembership.orgId', consumerOrgId)
+    .where('appointment.sponsorOrgId', consumerOrgId)
     .first({
       totalAppointments: db.raw('count(appointment.id)'),
       pendingAppointments: db.raw(
@@ -360,7 +359,7 @@ export async function getConsumerOrgAppointmentAggregateStats(
         "sum(case when appointment.\"bookingFundingType\" = 'ORG_BENEFIT' then 1 else 0 end)"
       ),
       uniqueMembersWithBookings: db.raw(
-        'count(distinct appointment."memberMembershipId")'
+        'count(distinct appointment."recipientMembershipId")'
       ),
       upcomingAppointments: db.raw(
         `sum(
@@ -416,7 +415,7 @@ export async function updateAppointmentForMemberMembership(
   const db = getExecutor(trx);
 
   await db<Appointment>('Appointment')
-    .where({ id: appointmentId, memberMembershipId })
+    .where({ id: appointmentId, recipientMembershipId: memberMembershipId })
     .update({
       ...patch,
       updatedAt: new Date(),
