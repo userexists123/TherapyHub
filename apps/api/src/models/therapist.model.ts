@@ -23,6 +23,23 @@ export interface DiscoverableTherapistRecord extends Therapist {
   organizationType: OrganizationType;
 }
 
+export type TherapistSuggestionKind = 'therapist' | 'provider' | 'specialty' | 'language';
+
+export interface TherapistSuggestionRecord {
+  id: string;
+  type: TherapistSuggestionKind;
+  label: string;
+  value: string;
+  providerName?: string;
+}
+
+export interface DiscoverableTherapistSearchFilters {
+  query?: string;
+  specialty?: string;
+  language?: string;
+  limit?: number;
+}
+
 export interface TherapistProfilePatch {
   fullName?: string;
   bio?: string | null;
@@ -41,6 +58,18 @@ type DiscoverableTherapistRow = TherapistRow & {
   organizationName: string;
   organizationType: OrganizationType;
 };
+
+type SuggestionCandidate = {
+  type: TherapistSuggestionKind;
+  label: string;
+  value: string;
+  providerName?: string;
+};
+
+const PROVIDER_ORG_TYPES: OrganizationType[] = ['clinic', 'solo'];
+const DEFAULT_DISCOVERY_LIMIT = 100;
+const DEFAULT_SUGGESTION_LIMIT = 8;
+const MAX_SUGGESTION_POOL = 50;
 
 function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
@@ -95,6 +124,107 @@ function toDiscoverableTherapist(row: DiscoverableTherapistRow): DiscoverableThe
   };
 }
 
+function normalizeSearchValue(value: string) {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function escapeLike(value: string) {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function addJsonbArrayTextSearch(
+  builder: Knex.QueryBuilder,
+  tableAlias: string,
+  columnName: 'specialties' | 'languages',
+  normalizedQuery: string
+) {
+  builder.orWhereRaw(
+    `EXISTS (
+      SELECT 1
+      FROM jsonb_array_elements_text(??.??) AS item(value)
+      WHERE lower(item.value) LIKE ? ESCAPE '\\'
+    )`,
+    [tableAlias, columnName, `%${escapeLike(normalizedQuery)}%`]
+  );
+}
+
+function applySearchFilters(
+  query: Knex.QueryBuilder,
+  filters: DiscoverableTherapistSearchFilters = {}
+) {
+  const normalizedQuery = filters.query ? normalizeSearchValue(filters.query) : '';
+  const normalizedSpecialty = filters.specialty ? normalizeSearchValue(filters.specialty) : '';
+  const normalizedLanguage = filters.language ? normalizeSearchValue(filters.language) : '';
+
+  if (normalizedQuery) {
+    query.andWhere((builder) => {
+      builder
+        .whereRaw(`lower(therapist."fullName") LIKE ? ESCAPE '\\'`, [
+          `%${escapeLike(normalizedQuery)}%`,
+        ])
+        .orWhereRaw(`lower(organization."name") LIKE ? ESCAPE '\\'`, [
+          `%${escapeLike(normalizedQuery)}%`,
+        ]);
+
+      addJsonbArrayTextSearch(builder, 'therapist', 'specialties', normalizedQuery);
+      addJsonbArrayTextSearch(builder, 'therapist', 'languages', normalizedQuery);
+    });
+  }
+
+  if (normalizedSpecialty) {
+    query.andWhereRaw(
+      `EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(therapist."specialties") AS specialty(value)
+        WHERE lower(specialty.value) = ?
+      )`,
+      [normalizedSpecialty]
+    );
+  }
+
+  if (normalizedLanguage) {
+    query.andWhereRaw(
+      `EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(therapist."languages") AS language(value)
+        WHERE lower(language.value) = ?
+      )`,
+      [normalizedLanguage]
+    );
+  }
+}
+
+function createDiscoverableTherapistBaseQuery(db: Knex | Knex.Transaction) {
+  return db('Therapist as therapist')
+    .join('Organization as organization', 'organization.id', 'therapist.orgId')
+    .where('therapist.isActive', true)
+    .whereIn('organization.type', PROVIDER_ORG_TYPES)
+    .select(
+      'therapist.id',
+      'therapist.orgId',
+      'therapist.membershipId',
+      'therapist.fullName',
+      'therapist.bio',
+      'therapist.specialties',
+      'therapist.languages',
+      'therapist.sessionMode',
+      'therapist.isActive',
+      'therapist.createdAt',
+      'therapist.updatedAt',
+      'organization.name as organizationName',
+      'organization.type as organizationType'
+    );
+}
+
+function scoreSuggestion(candidate: SuggestionCandidate, normalizedQuery: string) {
+  const normalizedLabel = normalizeSearchValue(candidate.label);
+
+  if (normalizedLabel === normalizedQuery) return 0;
+  if (normalizedLabel.startsWith(normalizedQuery)) return 1;
+  if (normalizedLabel.includes(normalizedQuery)) return 2;
+  return 3;
+}
+
 export async function createTherapist(
   therapist: Therapist,
   trx?: Knex.Transaction
@@ -143,33 +273,113 @@ export async function listTherapistsByOrg(
 }
 
 export async function listDiscoverableTherapistsAcrossProviderOrgs(
+  filters: DiscoverableTherapistSearchFilters = {},
   trx?: Knex.Transaction
 ): Promise<DiscoverableTherapistRecord[]> {
   const db = getExecutor(trx);
+  const query = createDiscoverableTherapistBaseQuery(db);
 
-  const rows = await db('Therapist as therapist')
-    .join('Organization as organization', 'organization.id', 'therapist.orgId')
-    .where('therapist.isActive', true)
-    .select(
-      'therapist.id',
-      'therapist.orgId',
-      'therapist.membershipId',
-      'therapist.fullName',
-      'therapist.bio',
-      'therapist.specialties',
-      'therapist.languages',
-      'therapist.sessionMode',
-      'therapist.isActive',
-      'therapist.createdAt',
-      'therapist.updatedAt',
-      'organization.name as organizationName',
-      'organization.type as organizationType'
-    )
-    .orderBy('therapist.fullName', 'asc');
+  applySearchFilters(query, filters);
+
+  const rows = await query
+    .orderBy('therapist.fullName', 'asc')
+    .limit(filters.limit ?? DEFAULT_DISCOVERY_LIMIT);
 
   return (rows as DiscoverableTherapistRow[])
     .map(toDiscoverableTherapist)
     .filter((therapist) => isProviderOrganizationType(therapist.organizationType));
+}
+
+export async function listTherapistSuggestions(
+  query: string,
+  limit = DEFAULT_SUGGESTION_LIMIT,
+  trx?: Knex.Transaction
+): Promise<TherapistSuggestionRecord[]> {
+  const normalizedQuery = normalizeSearchValue(query);
+
+  if (!normalizedQuery) {
+    return [];
+  }
+
+  const therapistRows = await listDiscoverableTherapistsAcrossProviderOrgs(
+    {
+      query: normalizedQuery,
+      limit: MAX_SUGGESTION_POOL,
+    },
+    trx
+  );
+
+  const candidates: SuggestionCandidate[] = [];
+
+  for (const therapist of therapistRows) {
+    candidates.push({
+      type: 'therapist',
+      label: therapist.fullName,
+      value: therapist.fullName,
+      providerName: therapist.organizationName,
+    });
+
+    candidates.push({
+      type: 'provider',
+      label: therapist.organizationName,
+      value: therapist.organizationName,
+    });
+
+    for (const specialty of therapist.specialties) {
+      candidates.push({
+        type: 'specialty',
+        label: specialty,
+        value: specialty,
+      });
+    }
+
+    for (const language of therapist.languages) {
+      candidates.push({
+        type: 'language',
+        label: language,
+        value: language,
+      });
+    }
+  }
+
+  const unique = new Map<string, SuggestionCandidate>();
+
+  for (const candidate of candidates) {
+    const normalizedLabel = normalizeSearchValue(candidate.label);
+
+    if (!normalizedLabel.includes(normalizedQuery)) {
+      continue;
+    }
+
+    const key = `${candidate.type}:${normalizedLabel}`;
+
+    if (!unique.has(key)) {
+      unique.set(key, candidate);
+    }
+  }
+
+  return Array.from(unique.values())
+    .sort((left, right) => {
+      const scoreDelta =
+        scoreSuggestion(left, normalizedQuery) - scoreSuggestion(right, normalizedQuery);
+
+      if (scoreDelta !== 0) {
+        return scoreDelta;
+      }
+
+      const typeDelta = left.type.localeCompare(right.type);
+
+      if (typeDelta !== 0) {
+        return typeDelta;
+      }
+
+      return left.label.localeCompare(right.label);
+    })
+    .slice(0, limit)
+    .map((candidate, index) => ({
+      id: `${candidate.type}:${normalizeSearchValue(candidate.label)}:${index}`,
+      ...candidate,
+    }));
 }
 
 export async function updateTherapist(

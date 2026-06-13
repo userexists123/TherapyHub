@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { getContextCapabilities } from '@/lib/context-capabilities';
@@ -13,6 +13,8 @@ import {
 import type {
   DiscoverableTherapist,
   TherapistDiscoveryResponse,
+  TherapistSuggestion,
+  TherapistSuggestionsResponse,
 } from '@/types/therapist-discovery';
 import type {
   AppointmentRequestPayload,
@@ -24,8 +26,15 @@ import type {
   CurrentMemberBenefitSummaryResponse,
 } from '@/types/benefits';
 
-function buildDiscoveryUrl(specialty: string, date: string) {
+const MIN_SUGGESTION_QUERY_LENGTH = 2;
+const SUGGESTION_DEBOUNCE_MS = 250;
+
+function buildDiscoveryUrl(searchQuery: string, specialty: string, date: string) {
   const params = new URLSearchParams();
+
+  if (searchQuery.trim()) {
+    params.set('q', searchQuery.trim());
+  }
 
   if (specialty.trim()) {
     params.set('specialty', specialty.trim());
@@ -40,6 +49,11 @@ function buildDiscoveryUrl(specialty: string, date: string) {
   return queryString ? `/therapists?${queryString}` : '/therapists';
 }
 
+function buildSuggestionUrl(searchQuery: string) {
+  const params = new URLSearchParams({ q: searchQuery.trim() });
+  return `/therapists/suggestions?${params.toString()}`;
+}
+
 function getUniqueSpecialties(therapists: DiscoverableTherapist[]) {
   const seen: Record<string, true> = {};
 
@@ -50,6 +64,21 @@ function getUniqueSpecialties(therapists: DiscoverableTherapist[]) {
   }
 
   return Object.keys(seen).sort((a, b) => a.localeCompare(b));
+}
+
+function getSuggestionTypeLabel(type: TherapistSuggestion['type']) {
+  switch (type) {
+    case 'therapist':
+      return 'Therapist';
+    case 'provider':
+      return 'Provider';
+    case 'specialty':
+      return 'Specialty';
+    case 'language':
+      return 'Language';
+    default:
+      return 'Suggestion';
+  }
 }
 
 function isBenefitFundingAvailable(summary: CurrentMemberBenefitSummary | null) {
@@ -77,6 +106,7 @@ export default function TherapistDiscoveryPage() {
   const currentContext = activeContext ?? orgContext;
   const canFindTherapists = getContextCapabilities(currentContext).findTherapists;
   const isConsumerOrgMemberContext = currentContext?.kind === 'consumer_org';
+  const suggestionListId = 'therapist-search-suggestions';
 
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -84,12 +114,18 @@ export default function TherapistDiscoveryPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [therapists, setTherapists] = useState<DiscoverableTherapist[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [specialty, setSpecialty] = useState('');
   const [date, setDate] = useState(getLocalDateInputValue());
+  const [suggestions, setSuggestions] = useState<TherapistSuggestion[]>([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [benefitSummary, setBenefitSummary] = useState<CurrentMemberBenefitSummary | null>(null);
   const [benefitLoading, setBenefitLoading] = useState(false);
   const [benefitError, setBenefitError] = useState('');
   const [selectedFundingType, setSelectedFundingType] = useState<BookingFundingType>('PERSONAL');
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -111,7 +147,7 @@ export default function TherapistDiscoveryPage() {
 
         const initialDate = getLocalDateInputValue();
         const data = await apiFetch<TherapistDiscoveryResponse>(
-          buildDiscoveryUrl('', initialDate),
+          buildDiscoveryUrl('', '', initialDate),
           {
             method: 'GET',
           }
@@ -121,6 +157,7 @@ export default function TherapistDiscoveryPage() {
 
         setTherapists(data.therapists);
         setDate(data.filters.date ?? initialDate);
+        setSearchQuery(data.filters.q ?? '');
         setSpecialty(data.filters.specialty ?? '');
       } catch (err) {
         if (!mounted) return;
@@ -198,12 +235,135 @@ export default function TherapistDiscoveryPage() {
     };
   }, [currentContext, currentContext?.membershipId, canFindTherapists, isConsumerOrgMemberContext]);
 
+  useEffect(() => {
+    if (!canFindTherapists) {
+      return;
+    }
+
+    const normalizedQuery = searchQuery.trim();
+
+    if (normalizedQuery.length < MIN_SUGGESTION_QUERY_LENGTH) {
+      setSuggestions([]);
+      setSuggestionsOpen(false);
+      setActiveSuggestionIndex(-1);
+      setSuggestionsLoading(false);
+      return;
+    }
+
+    let mounted = true;
+    const timeoutId = window.setTimeout(() => {
+      setSuggestionsLoading(true);
+
+      apiFetch<TherapistSuggestionsResponse>(buildSuggestionUrl(normalizedQuery), {
+        method: 'GET',
+      })
+        .then((data) => {
+          if (!mounted) return;
+
+          setSuggestions(data.suggestions);
+          setSuggestionsOpen(true);
+          setActiveSuggestionIndex(data.suggestions.length > 0 ? 0 : -1);
+        })
+        .catch(() => {
+          if (!mounted) return;
+
+          setSuggestions([]);
+          setSuggestionsOpen(true);
+          setActiveSuggestionIndex(-1);
+        })
+        .finally(() => {
+          if (mounted) {
+            setSuggestionsLoading(false);
+          }
+        });
+    }, SUGGESTION_DEBOUNCE_MS);
+
+    return () => {
+      mounted = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [searchQuery, canFindTherapists]);
+
+  useEffect(() => {
+    function handleDocumentPointerDown(event: PointerEvent) {
+      if (!searchContainerRef.current?.contains(event.target as Node)) {
+        setSuggestionsOpen(false);
+        setActiveSuggestionIndex(-1);
+      }
+    }
+
+    document.addEventListener('pointerdown', handleDocumentPointerDown);
+
+    return () => {
+      document.removeEventListener('pointerdown', handleDocumentPointerDown);
+    };
+  }, []);
+
   const specialtyOptions = useMemo(() => getUniqueSpecialties(therapists), [therapists]);
   const benefitFundingAvailable = isBenefitFundingAvailable(benefitSummary);
+  const showSuggestions = suggestionsOpen && searchQuery.trim().length >= MIN_SUGGESTION_QUERY_LENGTH;
   const fundingDescription =
     selectedFundingType === 'ORG_BENEFIT'
       ? 'Your available organization benefit will be consumed only after this request is created.'
       : 'This request will be created as a personal/self-pay booking. Payment collection will be handled by the payment rollout.';
+
+  async function runSearch(nextSearchQuery = searchQuery, nextSpecialty = specialty, nextDate = date) {
+    const data = await apiFetch<TherapistDiscoveryResponse>(
+      buildDiscoveryUrl(nextSearchQuery, nextSpecialty, nextDate),
+      {
+        method: 'GET',
+      }
+    );
+
+    setTherapists(data.therapists);
+    setSearchQuery(data.filters.q ?? nextSearchQuery);
+    setSpecialty(data.filters.specialty ?? nextSpecialty);
+  }
+
+  function selectSuggestion(suggestion: TherapistSuggestion) {
+    setSearchQuery(suggestion.value);
+    setSuggestionsOpen(false);
+    setActiveSuggestionIndex(-1);
+  }
+
+  function handleSearchInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape') {
+      setSuggestionsOpen(false);
+      setActiveSuggestionIndex(-1);
+      return;
+    }
+
+    if (!showSuggestions) {
+      return;
+    }
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setActiveSuggestionIndex((current) => {
+        if (suggestions.length === 0) return -1;
+        return current >= suggestions.length - 1 ? 0 : current + 1;
+      });
+      return;
+    }
+
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setActiveSuggestionIndex((current) => {
+        if (suggestions.length === 0) return -1;
+        return current <= 0 ? suggestions.length - 1 : current - 1;
+      });
+      return;
+    }
+
+    if (event.key === 'Enter' && activeSuggestionIndex >= 0) {
+      event.preventDefault();
+      const suggestion = suggestions[activeSuggestionIndex];
+
+      if (suggestion) {
+        selectSuggestion(suggestion);
+      }
+    }
+  }
 
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -216,15 +376,9 @@ export default function TherapistDiscoveryPage() {
       setSearching(true);
       setError('');
       setSuccess('');
+      setSuggestionsOpen(false);
 
-      const data = await apiFetch<TherapistDiscoveryResponse>(
-        buildDiscoveryUrl(specialty, date),
-        {
-          method: 'GET',
-        }
-      );
-
-      setTherapists(data.therapists);
+      await runSearch();
     } catch (err) {
       if (err instanceof ApiError) {
         setError(getErrorMessage(err.code, err.message));
@@ -249,17 +403,14 @@ export default function TherapistDiscoveryPage() {
       setSearching(true);
       setError('');
       setSuccess('');
+      setSearchQuery('');
       setSpecialty('');
       setDate(nextDate);
+      setSuggestions([]);
+      setSuggestionsOpen(false);
+      setActiveSuggestionIndex(-1);
 
-      const data = await apiFetch<TherapistDiscoveryResponse>(
-        buildDiscoveryUrl('', nextDate),
-        {
-          method: 'GET',
-        }
-      );
-
-      setTherapists(data.therapists);
+      await runSearch('', '', nextDate);
     } catch (err) {
       if (err instanceof ApiError) {
         setError(getErrorMessage(err.code, err.message));
@@ -304,10 +455,7 @@ export default function TherapistDiscoveryPage() {
               (slot) => slot.id !== slotId
             ),
           }))
-          .filter(
-            (therapist) =>
-              therapist.matchingAvailabilitySlots.length > 0 || !canFindTherapists
-          )
+          .filter((therapist) => therapist.matchingAvailabilitySlots.length > 0)
       );
 
       if (selectedFundingType === 'ORG_BENEFIT' && benefitSummary) {
@@ -371,10 +519,82 @@ export default function TherapistDiscoveryPage() {
       </div>
 
       <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-        <form onSubmit={handleSearch} className="grid gap-4 lg:grid-cols-[1.1fr_1fr_auto]">
-          <div>
-            <label className="text-sm text-[#6B5F53]">Specialty</label>
+        <form onSubmit={handleSearch} className="grid gap-4 xl:grid-cols-[1.25fr_1fr_0.85fr_auto]">
+          <div ref={searchContainerRef} className="relative">
+            <label htmlFor="therapist-search-query" className="text-sm text-[#6B5F53]">
+              Therapist, provider, specialty, or language
+            </label>
             <input
+              id="therapist-search-query"
+              type="text"
+              value={searchQuery}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                setSuggestionsOpen(true);
+              }}
+              onFocus={() => {
+                if (searchQuery.trim().length >= MIN_SUGGESTION_QUERY_LENGTH) {
+                  setSuggestionsOpen(true);
+                }
+              }}
+              onKeyDown={handleSearchInputKeyDown}
+              placeholder="Search by name, provider, specialty, language"
+              role="combobox"
+              aria-expanded={showSuggestions}
+              aria-controls={suggestionListId}
+              aria-autocomplete="list"
+              aria-activedescendant={
+                activeSuggestionIndex >= 0 && suggestions[activeSuggestionIndex]
+                  ? `therapist-suggestion-${suggestions[activeSuggestionIndex].id}`
+                  : undefined
+              }
+              className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+            />
+
+            {showSuggestions ? (
+              <div
+                id={suggestionListId}
+                role="listbox"
+                className="absolute z-20 mt-2 max-h-72 w-full overflow-auto rounded-2xl border border-[#E5DDD2] bg-white p-2 shadow-lg"
+              >
+                {suggestionsLoading ? (
+                  <p className="px-3 py-2 text-sm text-[#7B6F63]">Loading suggestions...</p>
+                ) : suggestions.length === 0 ? (
+                  <p className="px-3 py-2 text-sm text-[#7B6F63]">No suggestions found.</p>
+                ) : (
+                  suggestions.map((suggestion, index) => (
+                    <button
+                      key={suggestion.id}
+                      id={`therapist-suggestion-${suggestion.id}`}
+                      type="button"
+                      role="option"
+                      aria-selected={activeSuggestionIndex === index}
+                      onMouseEnter={() => setActiveSuggestionIndex(index)}
+                      onClick={() => selectSuggestion(suggestion)}
+                      className={`w-full rounded-xl px-3 py-2 text-left transition ${
+                        activeSuggestionIndex === index ? 'bg-[#F6F1E8]' : 'hover:bg-[#F6F1E8]'
+                      }`}
+                    >
+                      <span className="block text-sm font-medium text-[#4A4036]">
+                        {suggestion.label}
+                      </span>
+                      <span className="block text-xs text-[#7B6F63]">
+                        {getSuggestionTypeLabel(suggestion.type)}
+                        {suggestion.providerName ? ` • ${suggestion.providerName}` : ''}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
+          </div>
+
+          <div>
+            <label htmlFor="therapist-specialty-filter" className="text-sm text-[#6B5F53]">
+              Specialty
+            </label>
+            <input
+              id="therapist-specialty-filter"
               type="text"
               list="therapist-specialties"
               value={specialty}
@@ -390,8 +610,11 @@ export default function TherapistDiscoveryPage() {
           </div>
 
           <div>
-            <label className="text-sm text-[#6B5F53]">Date</label>
+            <label htmlFor="therapist-date-filter" className="text-sm text-[#6B5F53]">
+              Date
+            </label>
             <input
+              id="therapist-date-filter"
               type="date"
               value={date}
               onChange={(event) => setDate(event.target.value)}
@@ -521,7 +744,7 @@ export default function TherapistDiscoveryPage() {
         <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
           <h2 className="text-lg font-semibold text-[#4A4036]">No therapists found</h2>
           <p className="mt-2 text-sm text-[#7B6F63]">
-            Try another specialty or date to find matching availability.
+            Try another search term, specialty, or date to find matching availability.
           </p>
         </section>
       ) : (

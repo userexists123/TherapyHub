@@ -10,6 +10,7 @@ import {
   createCurrentTherapistProfileHandler,
   getCurrentTherapistProfileHandler,
   listDiscoverableTherapistsHandler,
+  listTherapistSuggestionsHandler,
   updateCurrentTherapistProfileHandler,
 } from '../controllers/therapist.controller';
 import {
@@ -20,6 +21,14 @@ import {
 } from '../controllers/availability.controller';
 
 export const therapistRouter = Router();
+
+therapistRouter.get(
+  '/suggestions',
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  listTherapistSuggestionsHandler
+);
 
 therapistRouter.get(
   '/',

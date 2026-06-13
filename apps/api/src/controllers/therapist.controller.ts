@@ -12,6 +12,7 @@ import {
   createCurrentTherapistProfile,
   discoverTherapists,
   getCurrentTherapistProfile,
+  getTherapistSearchSuggestions,
   updateCurrentTherapistProfile,
   type TherapistDiscoveryFilters,
   type TherapistProfileInput,
@@ -26,7 +27,9 @@ const FULL_NAME_MAX = 150;
 const BIO_MAX = 2000;
 const LIST_ITEM_MAX = 60;
 const LIST_MAX_ITEMS = 20;
+const SEARCH_QUERY_MAX = 80;
 const SPECIALTY_QUERY_MAX = 60;
+const SUGGESTION_LIMIT = 8;
 
 function normalizeText(value: string) {
   return value.trim().replace(/\s+/g, ' ');
@@ -170,14 +173,25 @@ function parseUpdateInput(body: unknown): TherapistProfilePatch {
 }
 
 function parseDiscoveryFilters(query: Request['query']): TherapistDiscoveryFilters {
+  const searchRaw = query.q;
   const specialtyRaw = query.specialty;
   const dateRaw = query.date;
 
-  if (Array.isArray(specialtyRaw) || Array.isArray(dateRaw)) {
+  if (Array.isArray(searchRaw) || Array.isArray(specialtyRaw) || Array.isArray(dateRaw)) {
     throw new Error('DISCOVERY_FILTER_INVALID');
   }
 
   const filters: TherapistDiscoveryFilters = {};
+
+  if (typeof searchRaw === 'string' && searchRaw.trim()) {
+    const search = normalizeText(searchRaw);
+
+    if (search.length > SEARCH_QUERY_MAX) {
+      throw new Error('DISCOVERY_QUERY_TOO_LONG');
+    }
+
+    filters.query = search;
+  }
 
   if (typeof specialtyRaw === 'string' && specialtyRaw.trim()) {
     const specialty = normalizeText(specialtyRaw);
@@ -212,6 +226,26 @@ function parseDiscoveryFilters(query: Request['query']): TherapistDiscoveryFilte
   }
 
   return filters;
+}
+
+function parseSuggestionQuery(query: Request['query']) {
+  const searchRaw = query.q;
+
+  if (Array.isArray(searchRaw)) {
+    throw new Error('SUGGESTION_QUERY_INVALID');
+  }
+
+  if (typeof searchRaw !== 'string' || !searchRaw.trim()) {
+    return '';
+  }
+
+  const search = normalizeText(searchRaw);
+
+  if (search.length > SEARCH_QUERY_MAX) {
+    throw new Error('SUGGESTION_QUERY_TOO_LONG');
+  }
+
+  return search;
 }
 
 function toValidationResponse(res: Response, error: Error) {
@@ -302,10 +336,28 @@ function toValidationResponse(res: Response, error: Error) {
         'timeZoneOffsetMinutes must be a valid integer minute offset.',
         'VALIDATION_ERROR'
       );
+    case 'DISCOVERY_QUERY_TOO_LONG':
+      return badRequest(
+        res,
+        `q must be ${SEARCH_QUERY_MAX} characters or fewer.`,
+        'VALIDATION_ERROR'
+      );
     case 'DISCOVERY_SPECIALTY_TOO_LONG':
       return badRequest(
         res,
         `specialty must be ${SPECIALTY_QUERY_MAX} characters or fewer.`,
+        'VALIDATION_ERROR'
+      );
+    case 'SUGGESTION_QUERY_INVALID':
+      return badRequest(
+        res,
+        'Suggestion query must be provided as a single query value.',
+        'VALIDATION_ERROR'
+      );
+    case 'SUGGESTION_QUERY_TOO_LONG':
+      return badRequest(
+        res,
+        `q must be ${SEARCH_QUERY_MAX} characters or fewer.`,
         'VALIDATION_ERROR'
       );
     default:
@@ -352,6 +404,7 @@ export async function listDiscoverableTherapistsHandler(req: Request, res: Respo
       ok: true,
       therapists,
       filters: {
+        q: filters.query ?? null,
         specialty: filters.specialty ?? null,
         date: typeof req.query.date === 'string' ? req.query.date : null,
       },
@@ -374,6 +427,46 @@ export async function listDiscoverableTherapistsHandler(req: Request, res: Respo
     }
 
     logDetailedError('LIST DISCOVERABLE THERAPISTS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listTherapistSuggestionsHandler(req: Request, res: Response) {
+  try {
+    getActiveOrgContext(req);
+    const query = parseSuggestionQuery(req.query);
+
+    if (!query) {
+      return res.json({
+        ok: true,
+        suggestions: [],
+      });
+    }
+
+    const suggestions = await getTherapistSearchSuggestions(query, SUGGESTION_LIMIT);
+
+    return res.json({
+      ok: true,
+      suggestions,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const validationResponse = toValidationResponse(res, err);
+      if (validationResponse) {
+        return validationResponse;
+      }
+
+      if (err.message === 'ACTIVE_ORG_CONTEXT_REQUIRED') {
+        return forbidden(
+          res,
+          [],
+          'No active organization context.',
+          'ORG_CONTEXT_REQUIRED'
+        );
+      }
+    }
+
+    logDetailedError('LIST THERAPIST SUGGESTIONS ERROR:', err);
     return internalServerError(res);
   }
 }
