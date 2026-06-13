@@ -18,12 +18,19 @@ export type AppointmentStatus =
   | 'completed'
   | 'no_show';
 
+export type RescheduleRequestStatus =
+  | 'requested'
+  | 'accepted'
+  | 'declined'
+  | 'cancelled';
+
 export type Appointment = {
   id: string;
   orgId: string;
   therapistId: string;
   availabilitySlotId: string;
   memberMembershipId: string;
+  recipientMembershipId: string;
   benefitEnrollmentId: string | null;
   bookingFundingType: BookingFundingType;
   sponsorOrgId: string | null;
@@ -45,6 +52,30 @@ export type Appointment = {
   providerOrgType?: string;
 };
 
+export type AppointmentRescheduleRequest = {
+  id: string;
+  orgId: string;
+  appointmentId: string;
+  oldAvailabilitySlotId: string;
+  requestedAvailabilitySlotId: string;
+  oldStartsAt: string;
+  oldEndsAt: string;
+  requestedStartsAt: string;
+  requestedEndsAt: string;
+  requestedSessionMode: SessionMode;
+  requestedByUserId: string;
+  requestedByMembershipId: string;
+  responderUserId: string | null;
+  responderMembershipId: string | null;
+  status: RescheduleRequestStatus;
+  responseReason: string | null;
+  acceptedAt: string | null;
+  declinedAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type AppointmentResponse = {
   ok: boolean;
   appointment: Appointment;
@@ -58,6 +89,24 @@ export type AppointmentListResponse = {
 export type AppointmentRequestPayload = {
   availabilitySlotId: string;
   bookingFundingType?: BookingFundingType;
+};
+
+export type AppointmentRescheduleRequestPayload = {
+  requestedAvailabilitySlotId: string;
+};
+
+export type AppointmentRescheduleDecisionPayload = {
+  reason?: string | null;
+};
+
+export type AppointmentRescheduleRequestResponse = {
+  ok: boolean;
+  rescheduleRequest: AppointmentRescheduleRequest;
+};
+
+export type AppointmentRescheduleRequestListResponse = {
+  ok: boolean;
+  rescheduleRequests: AppointmentRescheduleRequest[];
 };
 
 export type ProviderClientSummary = {

@@ -14,15 +14,25 @@ import {
   bookingRequestMemberLimiter,
 } from '../middleware/bookingRateLimits';
 import {
+  acceptCurrentMemberAppointmentRescheduleHandler,
+  acceptCurrentTherapistAppointmentRescheduleHandler,
   cancelCurrentMemberAppointmentHandler,
+  cancelCurrentMemberAppointmentRescheduleHandler,
+  cancelCurrentTherapistAppointmentRescheduleHandler,
   confirmCurrentTherapistAppointmentHandler,
+  declineCurrentMemberAppointmentRescheduleHandler,
   declineCurrentTherapistAppointmentHandler,
+  declineCurrentTherapistAppointmentRescheduleHandler,
+  listCurrentMemberAppointmentRescheduleRequestsHandler,
   listCurrentMemberAppointmentsHandler,
   listCurrentProviderOrgAppointmentsHandler,
   listCurrentProviderOrgClientsHandler,
+  listCurrentTherapistAppointmentRescheduleRequestsHandler,
   listCurrentTherapistAppointmentsHandler,
   listCurrentTherapistPendingRequestsHandler,
   requestAppointmentHandler,
+  requestCurrentMemberAppointmentRescheduleHandler,
+  requestCurrentTherapistAppointmentRescheduleHandler,
 } from '../controllers/appointment.controller';
 
 export const appointmentRouter = Router();
@@ -93,6 +103,97 @@ appointmentRouter.post(
   requireProviderTherapist,
   requireEmailVerified,
   declineCurrentTherapistAppointmentHandler
+);
+
+appointmentRouter.get(
+  '/:appointmentId/reschedule/requests',
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  listCurrentMemberAppointmentRescheduleRequestsHandler
+);
+
+appointmentRouter.get(
+  '/:appointmentId/reschedule/therapist/requests',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  listCurrentTherapistAppointmentRescheduleRequestsHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/reschedule/request',
+  bookingRequestIpLimiter,
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  requireEmailVerified,
+  bookingRequestMemberLimiter,
+  requestCurrentMemberAppointmentRescheduleHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/reschedule/therapist/request',
+  bookingRequestIpLimiter,
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  requestCurrentTherapistAppointmentRescheduleHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/reschedule/:requestId/accept',
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  requireEmailVerified,
+  acceptCurrentMemberAppointmentRescheduleHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/reschedule/:requestId/decline',
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  requireEmailVerified,
+  declineCurrentMemberAppointmentRescheduleHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/reschedule/:requestId/cancel',
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  requireEmailVerified,
+  cancelCurrentMemberAppointmentRescheduleHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/reschedule/:requestId/therapist/accept',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  acceptCurrentTherapistAppointmentRescheduleHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/reschedule/:requestId/therapist/decline',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  declineCurrentTherapistAppointmentRescheduleHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/reschedule/:requestId/therapist/cancel',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  cancelCurrentTherapistAppointmentRescheduleHandler
 );
 
 appointmentRouter.post(

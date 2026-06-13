@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
 
 jest.mock('crypto', () => ({
-  randomUUID: jest.fn(() => 'appointment_1'),
+  randomUUID: jest.fn(() => '00000000-0000-4000-8000-000000000001'),
 }));
 
 jest.mock('../../src/db/knex', () => ({
@@ -24,6 +24,26 @@ jest.mock('../../src/models/membership.model', () => ({
 jest.mock('../../src/models/appointment.model', () => ({
   createAppointment: jest.fn(),
   findSlotBlockingAppointmentByAvailabilitySlotId: jest.fn(),
+  findSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment: jest.fn(),
+  getAppointmentById: jest.fn(),
+  getAppointmentByIdForUpdate: jest.fn(),
+  getAppointmentByIdForMemberMembership: jest.fn(),
+  getAppointmentDashboardItemById: jest.fn(),
+  getAppointmentDashboardItemByIdForMemberMembership: jest.fn(),
+  listAppointmentDashboardItemsForMemberMembership: jest.fn(),
+  listAppointmentDashboardItemsForProviderOrg: jest.fn(),
+  listAppointmentDashboardItemsForTherapist: jest.fn(),
+  listProviderClientsForBookedAppointments: jest.fn(),
+  updateAppointment: jest.fn(),
+  updateAppointmentForMemberMembership: jest.fn(),
+}));
+
+jest.mock('../../src/models/appointmentRescheduleRequest.model', () => ({
+  createAppointmentRescheduleRequest: jest.fn(),
+  findOpenRescheduleRequestForAppointment: jest.fn(),
+  getAppointmentRescheduleRequestByIdForUpdate: jest.fn(),
+  listRescheduleRequestsForAppointment: jest.fn(),
+  updateAppointmentRescheduleRequest: jest.fn(),
 }));
 
 jest.mock('../../src/lib/redisLock', () => ({
@@ -47,29 +67,72 @@ jest.mock('../../src/services/auditLog.service', () => ({
   writeAuditLog: jest.fn(),
 }));
 
+import { randomUUID } from 'crypto';
 import { getDb } from '../../src/db/knex';
 import { getAvailabilitySlotByIdGlobalForUpdate } from '../../src/models/availabilitySlot.model';
-import { getTherapistById } from '../../src/models/therapist.model';
+import {
+  getTherapistById,
+  getTherapistByMembershipId,
+} from '../../src/models/therapist.model';
 import { getMembershipById } from '../../src/models/membership.model';
 import {
   createAppointment,
   findSlotBlockingAppointmentByAvailabilitySlotId,
+  findSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment,
+  getAppointmentById,
+  getAppointmentByIdForUpdate,
+  updateAppointment,
 } from '../../src/models/appointment.model';
+import {
+  createAppointmentRescheduleRequest,
+  findOpenRescheduleRequestForAppointment,
+  getAppointmentRescheduleRequestByIdForUpdate,
+  listRescheduleRequestsForAppointment,
+  updateAppointmentRescheduleRequest,
+} from '../../src/models/appointmentRescheduleRequest.model';
 import { acquireRedisLock, releaseRedisLock } from '../../src/lib/redisLock';
 import { consumeBenefitEnrollmentForBooking } from '../../src/services/benefit.service';
 import { invalidateTherapistDiscoveryCache } from '../../src/services/therapist.service';
 import { writeAuditLog } from '../../src/services/auditLog.service';
-import { requestAppointment } from '../../src/services/appointment.service';
+import {
+  acceptCurrentTherapistAppointmentReschedule,
+  listCurrentMemberAppointmentRescheduleRequests,
+  requestAppointment,
+  requestCurrentMemberAppointmentReschedule,
+  requestCurrentTherapistAppointmentReschedule,
+} from '../../src/services/appointment.service';
 
+const mockedRandomUUID = jest.mocked(randomUUID);
 const mockedGetDb = jest.mocked(getDb);
 const mockedGetAvailabilitySlotByIdGlobalForUpdate = jest.mocked(
   getAvailabilitySlotByIdGlobalForUpdate
 );
 const mockedGetTherapistById = jest.mocked(getTherapistById);
+const mockedGetTherapistByMembershipId = jest.mocked(getTherapistByMembershipId);
 const mockedGetMembershipById = jest.mocked(getMembershipById);
 const mockedCreateAppointment = jest.mocked(createAppointment);
 const mockedFindSlotBlockingAppointmentByAvailabilitySlotId = jest.mocked(
   findSlotBlockingAppointmentByAvailabilitySlotId
+);
+const mockedFindSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment =
+  jest.mocked(findSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment);
+const mockedGetAppointmentById = jest.mocked(getAppointmentById);
+const mockedGetAppointmentByIdForUpdate = jest.mocked(getAppointmentByIdForUpdate);
+const mockedUpdateAppointment = jest.mocked(updateAppointment);
+const mockedCreateAppointmentRescheduleRequest = jest.mocked(
+  createAppointmentRescheduleRequest
+);
+const mockedFindOpenRescheduleRequestForAppointment = jest.mocked(
+  findOpenRescheduleRequestForAppointment
+);
+const mockedGetAppointmentRescheduleRequestByIdForUpdate = jest.mocked(
+  getAppointmentRescheduleRequestByIdForUpdate
+);
+const mockedListRescheduleRequestsForAppointment = jest.mocked(
+  listRescheduleRequestsForAppointment
+);
+const mockedUpdateAppointmentRescheduleRequest = jest.mocked(
+  updateAppointmentRescheduleRequest
 );
 const mockedAcquireRedisLock = jest.mocked(acquireRedisLock);
 const mockedReleaseRedisLock = jest.mocked(releaseRedisLock);
@@ -81,11 +144,21 @@ const mockedInvalidateTherapistDiscoveryCache = jest.mocked(
 );
 const mockedWriteAuditLog = jest.mocked(writeAuditLog);
 
+function mockRandomUUID(value: string) {
+  mockedRandomUUID.mockReturnValue(value as ReturnType<typeof randomUUID>);
+}
+
 const trx = {} as Knex.Transaction;
-const lock = { key: 'lock:availability-slot:slot_1', token: 'token_1' };
+
+const lock = {
+  key: 'lock:availability-slot:slot_1',
+  token: 'token_1',
+};
 
 const futureStart = new Date(Date.now() + 60 * 60 * 1000);
 const futureEnd = new Date(Date.now() + 2 * 60 * 60 * 1000);
+const requestedStart = new Date(Date.now() + 3 * 60 * 60 * 1000);
+const requestedEnd = new Date(Date.now() + 4 * 60 * 60 * 1000);
 
 const slot = {
   id: 'slot_1',
@@ -93,6 +166,17 @@ const slot = {
   therapistId: 'therapist_1',
   startsAt: futureStart,
   endsAt: futureEnd,
+  sessionMode: 'virtual' as const,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
+const requestedSlot = {
+  id: 'slot_2',
+  orgId: 'provider_org_1',
+  therapistId: 'therapist_1',
+  startsAt: requestedStart,
+  endsAt: requestedEnd,
   sessionMode: 'virtual' as const,
   createdAt: new Date(),
   updatedAt: new Date(),
@@ -142,6 +226,53 @@ const consumedEnrollment = {
   memberFullName: 'Member One',
 };
 
+const appointment = {
+  id: 'appointment_1',
+  orgId: 'provider_org_1',
+  therapistId: 'therapist_1',
+  availabilitySlotId: 'slot_1',
+  memberMembershipId: 'member_membership_1',
+  recipientMembershipId: 'member_membership_1',
+  benefitEnrollmentId: 'enrollment_1',
+  bookingFundingType: 'ORG_BENEFIT' as const,
+  sponsorOrgId: 'member_org_1',
+  recipientUserId: 'member_user_1',
+  paymentStatus: 'NOT_REQUIRED' as const,
+  status: 'confirmed' as const,
+  startsAt: futureStart,
+  endsAt: futureEnd,
+  sessionMode: 'virtual' as const,
+  bookedAt: new Date(),
+  cancelledAt: null,
+  cancellationReason: null,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
+const openRescheduleRequest = {
+  id: 'reschedule_request_1',
+  orgId: 'provider_org_1',
+  appointmentId: 'appointment_1',
+  oldAvailabilitySlotId: 'slot_1',
+  requestedAvailabilitySlotId: 'slot_2',
+  oldStartsAt: futureStart,
+  oldEndsAt: futureEnd,
+  requestedStartsAt: requestedStart,
+  requestedEndsAt: requestedEnd,
+  requestedSessionMode: 'virtual' as const,
+  requestedByUserId: 'member_user_1',
+  requestedByMembershipId: 'member_membership_1',
+  responderUserId: null,
+  responderMembershipId: null,
+  status: 'requested' as const,
+  responseReason: null,
+  acceptedAt: null,
+  declinedAt: null,
+  cancelledAt: null,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
 function arrangeTransaction() {
   mockedGetDb.mockReturnValue({
     transaction: jest.fn(async (handler: (transaction: Knex.Transaction) => unknown) =>
@@ -154,6 +285,7 @@ describe('requestAppointment', () => {
   beforeEach(() => {
     jest.clearAllMocks();
 
+    mockRandomUUID('appointment_1');
     arrangeTransaction();
 
     mockedAcquireRedisLock.mockResolvedValue(lock);
@@ -171,17 +303,20 @@ describe('requestAppointment', () => {
   });
 
   it('books a slot inside a transaction, consumes quota, writes audit, invalidates cache, and releases the lock', async () => {
-    const appointment = await requestAppointment({
+    const createdAppointment = await requestAppointment({
       memberOrgId: 'member_org_1',
       memberMembershipId: 'member_membership_1',
       availabilitySlotId: 'slot_1',
       bookingFundingType: 'ORG_BENEFIT',
     });
 
-    expect(mockedAcquireRedisLock).toHaveBeenCalledWith('lock:availability-slot:slot_1', {
-      ttlMs: 10000,
-      waitMs: 2500,
-    });
+    expect(mockedAcquireRedisLock).toHaveBeenCalledWith(
+      'lock:availability-slot:slot_1',
+      {
+        ttlMs: 10000,
+        waitMs: 2500,
+      }
+    );
 
     expect(mockedGetAvailabilitySlotByIdGlobalForUpdate).toHaveBeenCalledWith(
       'slot_1',
@@ -245,7 +380,11 @@ describe('requestAppointment', () => {
 
     expect(mockedInvalidateTherapistDiscoveryCache).toHaveBeenCalledTimes(1);
     expect(mockedReleaseRedisLock).toHaveBeenCalledWith(lock);
-    expect(appointment).toEqual(expect.objectContaining({ id: 'appointment_1' }));
+    expect(createdAppointment).toEqual(
+      expect.objectContaining({
+        id: 'appointment_1',
+      })
+    );
   });
 
   it('blocks a slot that already has a blocking appointment and still releases the lock', async () => {
@@ -322,5 +461,326 @@ describe('requestAppointment', () => {
 
     expect(mockedGetDb).not.toHaveBeenCalled();
     expect(mockedReleaseRedisLock).not.toHaveBeenCalled();
+  });
+});
+
+describe('appointment reschedule requests', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+
+    mockRandomUUID('reschedule_request_1');
+    arrangeTransaction();
+
+    mockedAcquireRedisLock.mockResolvedValue({
+      key: 'lock:availability-slot:slot_2',
+      token: 'token_2',
+    });
+
+    mockedGetAppointmentByIdForUpdate.mockResolvedValue(appointment);
+    mockedGetAppointmentById.mockResolvedValue(appointment);
+    mockedGetAvailabilitySlotByIdGlobalForUpdate.mockResolvedValue(requestedSlot);
+    mockedFindSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment.mockResolvedValue(
+      null
+    );
+    mockedFindOpenRescheduleRequestForAppointment.mockResolvedValue(null);
+    mockedCreateAppointmentRescheduleRequest.mockImplementation(async (input) => ({
+      ...openRescheduleRequest,
+      ...input,
+      responderUserId: null,
+      responderMembershipId: null,
+      responseReason: null,
+      acceptedAt: null,
+      declinedAt: null,
+      cancelledAt: null,
+    }));
+    mockedGetTherapistByMembershipId.mockResolvedValue(therapist);
+  });
+
+  it('allows the appointment recipient to request a reschedule for another same-therapist slot', async () => {
+    const request = await requestCurrentMemberAppointmentReschedule({
+      orgId: 'provider_org_1',
+      userId: 'member_user_1',
+      membershipId: 'member_membership_1',
+      appointmentId: 'appointment_1',
+      requestedAvailabilitySlotId: 'slot_2',
+    });
+
+    expect(mockedAcquireRedisLock).toHaveBeenCalledWith(
+      'lock:availability-slot:slot_2',
+      {
+        ttlMs: 10000,
+        waitMs: 2500,
+      }
+    );
+
+    expect(mockedGetAppointmentByIdForUpdate).toHaveBeenCalledWith(
+      'provider_org_1',
+      'appointment_1',
+      trx
+    );
+
+    expect(mockedFindOpenRescheduleRequestForAppointment).toHaveBeenCalledWith(
+      'provider_org_1',
+      'appointment_1',
+      trx
+    );
+
+    expect(mockedGetAvailabilitySlotByIdGlobalForUpdate).toHaveBeenCalledWith(
+      'slot_2',
+      trx
+    );
+
+    expect(
+      mockedFindSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment
+    ).toHaveBeenCalledWith('provider_org_1', 'slot_2', 'appointment_1', trx);
+
+    expect(mockedCreateAppointmentRescheduleRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'reschedule_request_1',
+        orgId: 'provider_org_1',
+        appointmentId: 'appointment_1',
+        oldAvailabilitySlotId: 'slot_1',
+        requestedAvailabilitySlotId: 'slot_2',
+        oldStartsAt: futureStart,
+        oldEndsAt: futureEnd,
+        requestedStartsAt: requestedStart,
+        requestedEndsAt: requestedEnd,
+        requestedSessionMode: 'virtual',
+        requestedByUserId: 'member_user_1',
+        requestedByMembershipId: 'member_membership_1',
+        status: 'requested',
+      }),
+      trx
+    );
+
+    expect(mockedWriteAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orgId: 'provider_org_1',
+        action: 'appointment_reschedule.requested',
+        targetType: 'AppointmentRescheduleRequest',
+        targetId: 'reschedule_request_1',
+      }),
+      trx
+    );
+
+    expect(mockedReleaseRedisLock).toHaveBeenCalledWith({
+      key: 'lock:availability-slot:slot_2',
+      token: 'token_2',
+    });
+
+    expect(request).toEqual(
+      expect.objectContaining({
+        id: 'reschedule_request_1',
+        status: 'requested',
+      })
+    );
+  });
+
+  it('allows the assigned therapist to request a reschedule', async () => {
+    await requestCurrentTherapistAppointmentReschedule({
+      orgId: 'provider_org_1',
+      userId: 'therapist_user_1',
+      membershipId: 'therapist_membership_1',
+      appointmentId: 'appointment_1',
+      requestedAvailabilitySlotId: 'slot_2',
+    });
+
+    expect(mockedGetTherapistByMembershipId).toHaveBeenCalledWith(
+      'provider_org_1',
+      'therapist_membership_1',
+      trx
+    );
+
+    expect(mockedCreateAppointmentRescheduleRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestedByUserId: 'therapist_user_1',
+        requestedByMembershipId: 'therapist_membership_1',
+      }),
+      trx
+    );
+
+    expect(mockedWriteAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          requestedBy: 'therapist',
+        }),
+      }),
+      trx
+    );
+  });
+
+  it('blocks a reschedule request when another request is already open', async () => {
+    mockedFindOpenRescheduleRequestForAppointment.mockResolvedValue(
+      openRescheduleRequest
+    );
+
+    await expect(
+      requestCurrentMemberAppointmentReschedule({
+        orgId: 'provider_org_1',
+        userId: 'member_user_1',
+        membershipId: 'member_membership_1',
+        appointmentId: 'appointment_1',
+        requestedAvailabilitySlotId: 'slot_2',
+      })
+    ).rejects.toThrow('RESCHEDULE_REQUEST_ALREADY_OPEN');
+
+    expect(mockedCreateAppointmentRescheduleRequest).not.toHaveBeenCalled();
+    expect(mockedReleaseRedisLock).toHaveBeenCalled();
+  });
+
+  it('blocks requesting the same slot as the current appointment', async () => {
+    await expect(
+      requestCurrentMemberAppointmentReschedule({
+        orgId: 'provider_org_1',
+        userId: 'member_user_1',
+        membershipId: 'member_membership_1',
+        appointmentId: 'appointment_1',
+        requestedAvailabilitySlotId: 'slot_1',
+      })
+    ).rejects.toThrow('RESCHEDULE_SLOT_UNCHANGED');
+
+    expect(mockedCreateAppointmentRescheduleRequest).not.toHaveBeenCalled();
+  });
+
+  it('blocks requesting a slot for a different therapist', async () => {
+    mockedGetAvailabilitySlotByIdGlobalForUpdate.mockResolvedValue({
+      ...requestedSlot,
+      therapistId: 'different_therapist_1',
+    });
+
+    await expect(
+      requestCurrentMemberAppointmentReschedule({
+        orgId: 'provider_org_1',
+        userId: 'member_user_1',
+        membershipId: 'member_membership_1',
+        appointmentId: 'appointment_1',
+        requestedAvailabilitySlotId: 'slot_2',
+      })
+    ).rejects.toThrow('RESCHEDULE_SLOT_THERAPIST_MISMATCH');
+
+    expect(mockedCreateAppointmentRescheduleRequest).not.toHaveBeenCalled();
+  });
+
+  it('lists member reschedule requests only for the appointment recipient', async () => {
+    mockedListRescheduleRequestsForAppointment.mockResolvedValue([
+      openRescheduleRequest,
+    ]);
+
+    const requests = await listCurrentMemberAppointmentRescheduleRequests(
+      'provider_org_1',
+      'member_membership_1',
+      'appointment_1'
+    );
+
+    expect(mockedGetAppointmentById).toHaveBeenCalledWith(
+      'provider_org_1',
+      'appointment_1'
+    );
+    expect(mockedListRescheduleRequestsForAppointment).toHaveBeenCalledWith(
+      'provider_org_1',
+      'appointment_1'
+    );
+    expect(requests).toEqual([openRescheduleRequest]);
+  });
+
+  it('accepts a member-requested reschedule by the assigned therapist and moves the original appointment', async () => {
+    mockedGetAppointmentRescheduleRequestByIdForUpdate.mockResolvedValue(
+      openRescheduleRequest
+    );
+    mockedUpdateAppointment.mockResolvedValue({
+      ...appointment,
+      availabilitySlotId: 'slot_2',
+      startsAt: requestedStart,
+      endsAt: requestedEnd,
+    });
+    mockedUpdateAppointmentRescheduleRequest.mockResolvedValue({
+      ...openRescheduleRequest,
+      status: 'accepted',
+      responderUserId: 'therapist_user_1',
+      responderMembershipId: 'therapist_membership_1',
+      acceptedAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const accepted = await acceptCurrentTherapistAppointmentReschedule({
+      orgId: 'provider_org_1',
+      userId: 'therapist_user_1',
+      membershipId: 'therapist_membership_1',
+      appointmentId: 'appointment_1',
+      requestId: 'reschedule_request_1',
+      reason: 'Works for me',
+    });
+
+    expect(mockedGetAppointmentRescheduleRequestByIdForUpdate).toHaveBeenCalledWith(
+      'provider_org_1',
+      'reschedule_request_1',
+      trx
+    );
+
+    expect(mockedUpdateAppointment).toHaveBeenCalledWith(
+      'provider_org_1',
+      'appointment_1',
+      {
+        availabilitySlotId: 'slot_2',
+        startsAt: requestedStart,
+        endsAt: requestedEnd,
+        sessionMode: 'virtual',
+      },
+      trx
+    );
+
+    expect(mockedUpdateAppointmentRescheduleRequest).toHaveBeenCalledWith(
+      'provider_org_1',
+      'reschedule_request_1',
+      expect.objectContaining({
+        status: 'accepted',
+        responderUserId: 'therapist_user_1',
+        responderMembershipId: 'therapist_membership_1',
+        responseReason: 'Works for me',
+      }),
+      trx
+    );
+
+    expect(mockedWriteAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orgId: 'provider_org_1',
+        action: 'appointment_reschedule.accepted',
+        targetType: 'AppointmentRescheduleRequest',
+        targetId: 'reschedule_request_1',
+        metadata: expect.objectContaining({
+          appointmentId: 'appointment_1',
+          previousAvailabilitySlotId: 'slot_1',
+          requestedAvailabilitySlotId: 'slot_2',
+          benefitEnrollmentId: 'enrollment_1',
+          bookingFundingType: 'ORG_BENEFIT',
+        }),
+      }),
+      trx
+    );
+
+    expect(mockedInvalidateTherapistDiscoveryCache).toHaveBeenCalledTimes(1);
+    expect(accepted).toEqual(
+      expect.objectContaining({
+        status: 'accepted',
+      })
+    );
+  });
+
+  it('prevents the requester from accepting their own request', async () => {
+    mockedGetAppointmentRescheduleRequestByIdForUpdate.mockResolvedValue(
+      openRescheduleRequest
+    );
+
+    await expect(
+      acceptCurrentTherapistAppointmentReschedule({
+        orgId: 'provider_org_1',
+        userId: 'member_user_1',
+        membershipId: 'member_membership_1',
+        appointmentId: 'appointment_1',
+        requestId: 'reschedule_request_1',
+      })
+    ).rejects.toThrow('FORBIDDEN');
+
+    expect(mockedUpdateAppointment).not.toHaveBeenCalled();
   });
 });
