@@ -17,7 +17,12 @@ import type {
 import type {
   AppointmentRequestPayload,
   AppointmentResponse,
+  BookingFundingType,
 } from '@/types/appointment';
+import type {
+  CurrentMemberBenefitSummary,
+  CurrentMemberBenefitSummaryResponse,
+} from '@/types/benefits';
 
 function buildDiscoveryUrl(specialty: string, date: string) {
   const params = new URLSearchParams();
@@ -47,10 +52,31 @@ function getUniqueSpecialties(therapists: DiscoverableTherapist[]) {
   return Object.keys(seen).sort((a, b) => a.localeCompare(b));
 }
 
+function isBenefitFundingAvailable(summary: CurrentMemberBenefitSummary | null) {
+  return Boolean(summary?.enrollment && summary.isCurrentlyActive && summary.sessionsRemaining > 0);
+}
+
+function getBenefitStatusMessage(summary: CurrentMemberBenefitSummary | null) {
+  if (!summary?.enrollment) {
+    return 'No active organization benefit is assigned to this context yet. You can still book personally/self-pay.';
+  }
+
+  if (!summary.isCurrentlyActive) {
+    return 'Your organization benefit is inactive or outside its valid dates. You can still book personally/self-pay.';
+  }
+
+  if (summary.sessionsRemaining <= 0) {
+    return 'Your organization benefit quota is exhausted. You can still book personally/self-pay.';
+  }
+
+  return `${summary.sessionsRemaining} organization benefit session(s) remaining.`;
+}
+
 export default function TherapistDiscoveryPage() {
   const { activeContext, orgContext } = useAuth();
   const currentContext = activeContext ?? orgContext;
   const canFindTherapists = getContextCapabilities(currentContext).findTherapists;
+  const isConsumerOrgMemberContext = currentContext?.kind === 'consumer_org';
 
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -60,6 +86,10 @@ export default function TherapistDiscoveryPage() {
   const [therapists, setTherapists] = useState<DiscoverableTherapist[]>([]);
   const [specialty, setSpecialty] = useState('');
   const [date, setDate] = useState(getLocalDateInputValue());
+  const [benefitSummary, setBenefitSummary] = useState<CurrentMemberBenefitSummary | null>(null);
+  const [benefitLoading, setBenefitLoading] = useState(false);
+  const [benefitError, setBenefitError] = useState('');
+  const [selectedFundingType, setSelectedFundingType] = useState<BookingFundingType>('PERSONAL');
 
   useEffect(() => {
     let mounted = true;
@@ -116,7 +146,64 @@ export default function TherapistDiscoveryPage() {
     };
   }, [currentContext, canFindTherapists]);
 
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadBenefitSummary() {
+      if (!currentContext || !canFindTherapists || !isConsumerOrgMemberContext) {
+        setBenefitSummary(null);
+        setBenefitError('');
+        setSelectedFundingType('PERSONAL');
+        return;
+      }
+
+      try {
+        setBenefitLoading(true);
+        setBenefitError('');
+
+        const data = await apiFetch<CurrentMemberBenefitSummaryResponse>('/benefits/me', {
+          method: 'GET',
+        });
+
+        if (!mounted) return;
+
+        setBenefitSummary(data.summary);
+        setSelectedFundingType(
+          isBenefitFundingAvailable(data.summary) ? 'ORG_BENEFIT' : 'PERSONAL'
+        );
+      } catch (err) {
+        if (!mounted) return;
+
+        setBenefitSummary(null);
+        setSelectedFundingType('PERSONAL');
+
+        if (err instanceof ApiError) {
+          setBenefitError(getErrorMessage(err.code, err.message));
+        } else if (err instanceof Error) {
+          setBenefitError(err.message);
+        } else {
+          setBenefitError('Failed to load benefit funding status.');
+        }
+      } finally {
+        if (mounted) {
+          setBenefitLoading(false);
+        }
+      }
+    }
+
+    void loadBenefitSummary();
+
+    return () => {
+      mounted = false;
+    };
+  }, [currentContext, currentContext?.membershipId, canFindTherapists, isConsumerOrgMemberContext]);
+
   const specialtyOptions = useMemo(() => getUniqueSpecialties(therapists), [therapists]);
+  const benefitFundingAvailable = isBenefitFundingAvailable(benefitSummary);
+  const fundingDescription =
+    selectedFundingType === 'ORG_BENEFIT'
+      ? 'Your available organization benefit will be consumed only after this request is created.'
+      : 'This request will be created as a personal/self-pay booking. Payment collection will be handled by the payment rollout.';
 
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -191,6 +278,11 @@ export default function TherapistDiscoveryPage() {
       return;
     }
 
+    if (selectedFundingType === 'ORG_BENEFIT' && !benefitFundingAvailable) {
+      setError('Organization benefit funding is not available. Choose personal/self-pay to continue.');
+      return;
+    }
+
     try {
       setBookingSlotId(slotId);
       setError('');
@@ -200,6 +292,7 @@ export default function TherapistDiscoveryPage() {
         method: 'POST',
         body: JSON.stringify({
           availabilitySlotId: slotId,
+          bookingFundingType: selectedFundingType,
         } satisfies AppointmentRequestPayload),
       });
 
@@ -217,8 +310,30 @@ export default function TherapistDiscoveryPage() {
           )
       );
 
+      if (selectedFundingType === 'ORG_BENEFIT' && benefitSummary) {
+        const nextSessionsRemaining = Math.max(benefitSummary.sessionsRemaining - 1, 0);
+
+        setBenefitSummary({
+          ...benefitSummary,
+          sessionsRemaining: nextSessionsRemaining,
+          isCurrentlyActive: benefitSummary.isCurrentlyActive && nextSessionsRemaining > 0,
+          enrollment: benefitSummary.enrollment
+            ? {
+                ...benefitSummary.enrollment,
+                sessionsUsed: benefitSummary.enrollment.sessionsUsed + 1,
+              }
+            : null,
+        });
+
+        if (nextSessionsRemaining === 0) {
+          setSelectedFundingType('PERSONAL');
+        }
+      }
+
       setSuccess(
-        'Appointment request sent. It is now waiting for therapist confirmation.'
+        selectedFundingType === 'ORG_BENEFIT'
+          ? 'Appointment request sent using your organization benefit. It is now waiting for therapist confirmation.'
+          : 'Appointment request sent as a personal/self-pay booking. It is now waiting for therapist confirmation.'
       );
     } catch (err) {
       if (err instanceof ApiError) {
@@ -304,6 +419,87 @@ export default function TherapistDiscoveryPage() {
           </div>
         </form>
       </section>
+
+      {canFindTherapists ? (
+        <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
+          <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-[#4A4036]">Choose booking funding</h2>
+              <p className="mt-1 text-sm text-[#7B6F63]">
+                Pick how this appointment request should be funded before choosing a slot.
+              </p>
+            </div>
+            {benefitLoading ? (
+              <span className="rounded-full bg-[#F6F1E8] px-3 py-1 text-xs font-medium text-[#7B6F63]">
+                Checking benefit...
+              </span>
+            ) : null}
+          </div>
+
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            <label
+              className={`rounded-2xl border p-4 transition ${
+                selectedFundingType === 'ORG_BENEFIT'
+                  ? 'border-[#8B6B55] bg-[#F6F1E8]'
+                  : 'border-[#E5DDD2] bg-white'
+              } ${!benefitFundingAvailable ? 'opacity-70' : 'cursor-pointer'}`}
+            >
+              <div className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="bookingFundingType"
+                  value="ORG_BENEFIT"
+                  checked={selectedFundingType === 'ORG_BENEFIT'}
+                  onChange={() => setSelectedFundingType('ORG_BENEFIT')}
+                  disabled={!benefitFundingAvailable}
+                  className="mt-1"
+                />
+                <div>
+                  <p className="font-semibold text-[#4A4036]">Use organization benefit</p>
+                  <p className="mt-1 text-sm text-[#7B6F63]">
+                    {isConsumerOrgMemberContext
+                      ? getBenefitStatusMessage(benefitSummary)
+                      : 'Organization benefit funding is available only inside a consumer organization member context.'}
+                  </p>
+                </div>
+              </div>
+            </label>
+
+            <label
+              className={`cursor-pointer rounded-2xl border p-4 transition ${
+                selectedFundingType === 'PERSONAL'
+                  ? 'border-[#8B6B55] bg-[#F6F1E8]'
+                  : 'border-[#E5DDD2] bg-white'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="bookingFundingType"
+                  value="PERSONAL"
+                  checked={selectedFundingType === 'PERSONAL'}
+                  onChange={() => setSelectedFundingType('PERSONAL')}
+                  className="mt-1"
+                />
+                <div>
+                  <p className="font-semibold text-[#4A4036]">Book personally / self-pay</p>
+                  <p className="mt-1 text-sm text-[#7B6F63]">
+                    Always available for service-recipient accounts, including when organization quota is missing or exhausted.
+                  </p>
+                </div>
+              </div>
+            </label>
+          </div>
+
+          {benefitError ? (
+            <p className="mt-3 text-sm text-[#9B4B4B]">
+              {benefitError} Personal/self-pay booking is still available.
+            </p>
+          ) : null}
+
+          <p className="mt-3 text-sm text-[#6B5F53]">{fundingDescription}</p>
+        </section>
+      ) : null}
 
       {error ? (
         <section className="rounded-2xl border border-[#E8CFCF] bg-[#FBECEC] px-4 py-3 text-sm text-[#9B4B4B] shadow-sm">
@@ -395,6 +591,9 @@ export default function TherapistDiscoveryPage() {
                             </p>
                             <p className="mt-1 text-sm text-[#7B6F63]">
                               {slot.sessionMode.replace('_', ' ')}
+                            </p>
+                            <p className="mt-1 text-xs font-medium text-[#8B6B55]">
+                              Funding: {selectedFundingType === 'ORG_BENEFIT' ? 'Organization benefit' : 'Personal/self-pay'}
                             </p>
                           </div>
 
