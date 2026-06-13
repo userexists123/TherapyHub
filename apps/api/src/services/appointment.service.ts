@@ -156,6 +156,7 @@ export async function requestAppointment(input: RequestAppointmentInput): Promis
             therapistId: slot.therapistId,
             availabilitySlotId: slot.id,
             memberMembershipId,
+            recipientMembershipId: memberMembership.id,
             benefitEnrollmentId: consumedEnrollment?.id ?? null,
             bookingFundingType,
             sponsorOrgId:
@@ -190,6 +191,7 @@ export async function requestAppointment(input: RequestAppointmentInput): Promis
               therapistId: createdAppointment.therapistId,
               availabilitySlotId: createdAppointment.availabilitySlotId,
               memberMembershipId: createdAppointment.memberMembershipId,
+              recipientMembershipId: createdAppointment.recipientMembershipId,
               benefitEnrollmentId: createdAppointment.benefitEnrollmentId,
               bookingFundingType: createdAppointment.bookingFundingType,
               sponsorOrgId: createdAppointment.sponsorOrgId,
@@ -317,6 +319,7 @@ export async function confirmCurrentTherapistAppointment(
         metadata: {
           therapistId: appointment.therapistId,
           memberMembershipId: appointment.memberMembershipId,
+          recipientMembershipId: appointment.recipientMembershipId,
           availabilitySlotId: appointment.availabilitySlotId,
           previousStatus: appointment.status,
           status: updated.status,
@@ -396,6 +399,7 @@ export async function declineCurrentTherapistAppointment(
         metadata: {
           therapistId: appointment.therapistId,
           memberMembershipId: appointment.memberMembershipId,
+          recipientMembershipId: appointment.recipientMembershipId,
           availabilitySlotId: appointment.availabilitySlotId,
           benefitEnrollmentId: appointment.benefitEnrollmentId,
           previousStatus: appointment.status,
@@ -439,7 +443,7 @@ export async function cancelCurrentMemberAppointment(
       throw new Error('APPOINTMENT_NOT_FOUND');
     }
 
-    if (appointment.memberMembershipId !== memberMembershipId) {
+    if (appointment.recipientMembershipId !== memberMembershipId) {
       throw new Error('FORBIDDEN');
     }
 
@@ -480,6 +484,7 @@ export async function cancelCurrentMemberAppointment(
         metadata: {
           therapistId: appointment.therapistId,
           memberMembershipId: appointment.memberMembershipId,
+          recipientMembershipId: appointment.recipientMembershipId,
           availabilitySlotId: appointment.availabilitySlotId,
           benefitEnrollmentId: appointment.benefitEnrollmentId,
           previousStatus: appointment.status,
