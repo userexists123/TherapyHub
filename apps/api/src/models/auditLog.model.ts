@@ -16,6 +16,10 @@ export type AuditAction =
   | 'appointment.confirmed'
   | 'appointment.declined'
   | 'appointment.cancelled'
+  | 'appointment_reschedule.requested'
+  | 'appointment_reschedule.accepted'
+  | 'appointment_reschedule.declined'
+  | 'appointment_reschedule.cancelled'
   | 'benefit_program.created'
   | 'benefit_program.updated'
   | 'benefit_enrollment.assigned'
@@ -25,6 +29,7 @@ export type AuditTargetType =
   | 'OrgInvite'
   | 'AvailabilitySlot'
   | 'Appointment'
+  | 'AppointmentRescheduleRequest'
   | 'BenefitProgram'
   | 'EmployeeBenefitEnrollment';
 

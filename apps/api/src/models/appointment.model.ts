@@ -33,6 +33,10 @@ export interface Appointment {
 }
 
 export interface AppointmentPatch {
+  availabilitySlotId?: string;
+  startsAt?: Date;
+  endsAt?: Date;
+  sessionMode?: SessionMode;
   recipientMembershipId?: string;
   benefitEnrollmentId?: string | null;
   bookingFundingType?: BookingFundingType;
@@ -175,6 +179,19 @@ export async function getAppointmentById(
   );
 }
 
+export async function getAppointmentByIdForUpdate(
+  orgId: string,
+  appointmentId: string,
+  trx: Knex.Transaction
+): Promise<Appointment | null> {
+  return (
+    (await scopedToOrg<Appointment>(trx, 'Appointment', orgId)
+      .andWhere({ id: appointmentId })
+      .forUpdate()
+      .first()) ?? null
+  );
+}
+
 export async function getAppointmentByIdForMemberMembership(
   memberMembershipId: string,
   appointmentId: string,
@@ -229,6 +246,24 @@ export async function findSlotBlockingAppointmentByAvailabilitySlotId(
   return (
     (await scopedToOrg<Appointment>(db, 'Appointment', orgId)
       .andWhere({ availabilitySlotId })
+      .whereIn('status', SLOT_BLOCKING_APPOINTMENT_STATUSES)
+      .orderBy('createdAt', 'asc')
+      .first()) ?? null
+  );
+}
+
+export async function findSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment(
+  orgId: string,
+  availabilitySlotId: string,
+  excludedAppointmentId: string,
+  trx?: Knex.Transaction
+): Promise<Appointment | null> {
+  const db = getExecutor(trx);
+
+  return (
+    (await scopedToOrg<Appointment>(db, 'Appointment', orgId)
+      .andWhere({ availabilitySlotId })
+      .andWhereNot({ id: excludedAppointmentId })
       .whereIn('status', SLOT_BLOCKING_APPOINTMENT_STATUSES)
       .orderBy('createdAt', 'asc')
       .first()) ?? null

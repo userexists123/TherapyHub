@@ -42,6 +42,25 @@ export function isBookingFundingType(value: unknown): value is BookingFundingTyp
   );
 }
 
+export const RESCHEDULE_REQUEST_STATUSES = [
+  'requested',
+  'accepted',
+  'declined',
+  'cancelled',
+] as const;
+
+export type RescheduleRequestStatus =
+  (typeof RESCHEDULE_REQUEST_STATUSES)[number];
+
+export function isRescheduleRequestStatus(
+  value: unknown
+): value is RescheduleRequestStatus {
+  return (
+    typeof value === 'string' &&
+    RESCHEDULE_REQUEST_STATUSES.includes(value as RescheduleRequestStatus)
+  );
+}
+
 export const PAYMENT_STATUSES = [
   'NOT_REQUIRED',
   'PENDING',
