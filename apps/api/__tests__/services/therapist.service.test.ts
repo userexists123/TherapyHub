@@ -22,6 +22,7 @@ jest.mock('../../src/models/availabilitySlot.model', () => ({
 
 jest.mock('../../src/models/appointment.model', () => ({
   findSlotBlockingAppointmentByAvailabilitySlotId: jest.fn(),
+  findOverlappingBlockingAppointmentForTherapist: jest.fn(),
 }));
 
 jest.mock('../../src/lib/cache', () => ({
@@ -35,6 +36,11 @@ jest.mock('../../src/lib/cache', () => ({
 
 jest.mock('../../src/services/auditLog.service', () => ({
   writeAuditLog: jest.fn(),
+}));
+
+jest.mock('../../src/services/availabilityRule.service', () => ({
+  listGeneratedAvailabilityForTherapist: jest.fn(),
+  listGeneratedAvailabilityForTherapistsGlobal: jest.fn(),
 }));
 
 import {
@@ -53,9 +59,16 @@ import {
   listAvailabilitySlotsForTherapistsGlobal,
   updateAvailabilitySlot,
 } from '../../src/models/availabilitySlot.model';
-import { findSlotBlockingAppointmentByAvailabilitySlotId } from '../../src/models/appointment.model';
+import {
+  findSlotBlockingAppointmentByAvailabilitySlotId,
+  findOverlappingBlockingAppointmentForTherapist,
+} from '../../src/models/appointment.model';
 import { deleteCacheByPattern, getJsonCache, setJsonCache } from '../../src/lib/cache';
 import { writeAuditLog } from '../../src/services/auditLog.service';
+import {
+  listGeneratedAvailabilityForTherapist,
+  listGeneratedAvailabilityForTherapistsGlobal,
+} from '../../src/services/availabilityRule.service';
 import {
   createCurrentTherapistAvailabilitySlot,
   createCurrentTherapistProfile,
@@ -90,11 +103,21 @@ const mockedUpdateAvailabilitySlot = jest.mocked(updateAvailabilitySlot);
 const mockedFindSlotBlockingAppointmentByAvailabilitySlotId = jest.mocked(
   findSlotBlockingAppointmentByAvailabilitySlotId,
 );
+const mockedFindOverlappingBlockingAppointmentForTherapist = jest.mocked(
+  findOverlappingBlockingAppointmentForTherapist,
+);
 
 const mockedDeleteCacheByPattern = jest.mocked(deleteCacheByPattern);
 const mockedGetJsonCache = jest.mocked(getJsonCache);
 const mockedSetJsonCache = jest.mocked(setJsonCache);
 const mockedWriteAuditLog = jest.mocked(writeAuditLog);
+
+const mockedListGeneratedAvailabilityForTherapist = jest.mocked(
+  listGeneratedAvailabilityForTherapist,
+);
+const mockedListGeneratedAvailabilityForTherapistsGlobal = jest.mocked(
+  listGeneratedAvailabilityForTherapistsGlobal,
+);
 
 const now = new Date('2026-06-15T08:00:00.000Z');
 
@@ -180,6 +203,10 @@ describe('therapist.service', () => {
     mockedSetJsonCache.mockResolvedValue(undefined);
     mockedDeleteCacheByPattern.mockResolvedValue(undefined);
     mockedWriteAuditLog.mockResolvedValue(auditLogEntry);
+
+    mockedFindOverlappingBlockingAppointmentForTherapist.mockResolvedValue(null);
+    mockedListGeneratedAvailabilityForTherapist.mockResolvedValue([]);
+    mockedListGeneratedAvailabilityForTherapistsGlobal.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -318,12 +345,14 @@ describe('therapist.service', () => {
       expect(result).toEqual(cachedResult);
       expect(mockedListDiscoverableTherapistsAcrossProviderOrgs).not.toHaveBeenCalled();
       expect(mockedListAvailabilitySlotsForTherapistsGlobal).not.toHaveBeenCalled();
+      expect(mockedListGeneratedAvailabilityForTherapistsGlobal).not.toHaveBeenCalled();
       expect(mockedSetJsonCache).not.toHaveBeenCalled();
     });
 
     it('passes advanced text filters to therapist discovery model and caches the filtered result', async () => {
       mockedListDiscoverableTherapistsAcrossProviderOrgs.mockResolvedValue([therapistOne]);
       mockedListAvailabilitySlotsForTherapistsGlobal.mockResolvedValue([]);
+      mockedListGeneratedAvailabilityForTherapistsGlobal.mockResolvedValue([]);
 
       const result = await discoverTherapists('consumer-org-1', {
         query: 'Anaya',
@@ -374,6 +403,7 @@ describe('therapist.service', () => {
         morningSlot,
         eveningSlot,
       ]);
+      mockedListGeneratedAvailabilityForTherapistsGlobal.mockResolvedValue([]);
       mockedFindSlotBlockingAppointmentByAvailabilitySlotId.mockImplementation(
         async (_orgId, slotId) => {
           if (slotId === 'slot-evening') {
@@ -395,6 +425,14 @@ describe('therapist.service', () => {
       });
 
       expect(mockedListAvailabilitySlotsForTherapistsGlobal).toHaveBeenCalledWith(
+        ['therapist-1', 'therapist-2'],
+        {
+          startsAt: new Date('2026-06-20T00:00:00.000Z'),
+          endsAt: new Date('2026-06-21T00:00:00.000Z'),
+        },
+      );
+
+      expect(mockedListGeneratedAvailabilityForTherapistsGlobal).toHaveBeenCalledWith(
         ['therapist-1', 'therapist-2'],
         {
           startsAt: new Date('2026-06-20T00:00:00.000Z'),
@@ -435,6 +473,7 @@ describe('therapist.service', () => {
         eveningSlot,
         morningSlot,
       ]);
+      mockedListGeneratedAvailabilityForTherapistsGlobal.mockResolvedValue([]);
       mockedFindSlotBlockingAppointmentByAvailabilitySlotId.mockResolvedValue(null);
 
       const result = await discoverTherapists('consumer-org-1', {
@@ -462,6 +501,7 @@ describe('therapist.service', () => {
         therapistOne,
       ]);
       mockedListAvailabilitySlotsForTherapistsGlobal.mockResolvedValue([]);
+      mockedListGeneratedAvailabilityForTherapistsGlobal.mockResolvedValue([]);
 
       const result = await discoverTherapists('consumer-org-1', {
         sort: 'name',
@@ -503,6 +543,7 @@ describe('therapist.service', () => {
     it('caches current therapist availability reads by range', async () => {
       mockedGetTherapistByMembershipId.mockResolvedValue(therapistOne);
       mockedListAvailabilitySlotsForTherapist.mockResolvedValue([morningSlot]);
+      mockedListGeneratedAvailabilityForTherapist.mockResolvedValue([]);
 
       const slots = await listCurrentTherapistAvailabilitySlots(
         'provider-org-1',
@@ -523,6 +564,15 @@ describe('therapist.service', () => {
         },
       );
 
+      expect(mockedListGeneratedAvailabilityForTherapist).toHaveBeenCalledWith(
+        'provider-org-1',
+        'therapist-1',
+        {
+          startsAt: new Date('2026-06-20T00:00:00.000Z'),
+          endsAt: new Date('2026-06-21T00:00:00.000Z'),
+        },
+      );
+
       expect(mockedSetJsonCache).toHaveBeenCalledWith(
         expect.stringContaining('cache:therapist-availability:'),
         [morningSlot],
@@ -533,6 +583,8 @@ describe('therapist.service', () => {
     it('creates availability, writes audit, and invalidates availability plus discovery caches', async () => {
       mockedGetTherapistByMembershipId.mockResolvedValue(therapistOne);
       mockedFindOverlappingAvailabilitySlot.mockResolvedValue(null);
+      mockedFindOverlappingBlockingAppointmentForTherapist.mockResolvedValue(null);
+      mockedListGeneratedAvailabilityForTherapist.mockResolvedValue([]);
       mockedCreateAvailabilitySlot.mockImplementation(async (input) => input);
 
       const slot = await createCurrentTherapistAvailabilitySlot(
@@ -552,6 +604,13 @@ describe('therapist.service', () => {
           therapistId: 'therapist-1',
           sessionMode: 'virtual',
         }),
+      );
+
+      expect(mockedFindOverlappingBlockingAppointmentForTherapist).toHaveBeenCalledWith(
+        'provider-org-1',
+        'therapist-1',
+        new Date('2026-06-22T09:00:00.000Z'),
+        new Date('2026-06-22T10:00:00.000Z'),
       );
 
       expect(mockedWriteAuditLog).toHaveBeenCalledWith(
@@ -589,6 +648,8 @@ describe('therapist.service', () => {
       mockedGetTherapistByMembershipId.mockResolvedValue(therapistOne);
       mockedGetAvailabilitySlotById.mockResolvedValue(morningSlot);
       mockedFindOverlappingAvailabilitySlot.mockResolvedValue(null);
+      mockedFindOverlappingBlockingAppointmentForTherapist.mockResolvedValue(null);
+      mockedListGeneratedAvailabilityForTherapist.mockResolvedValue([]);
       mockedUpdateAvailabilitySlot.mockResolvedValue({
         ...morningSlot,
         startsAt: new Date('2026-06-20T06:00:00.000Z'),
@@ -607,6 +668,14 @@ describe('therapist.service', () => {
       );
 
       expect(updated.startsAt).toEqual(new Date('2026-06-20T06:00:00.000Z'));
+
+      expect(mockedFindOverlappingBlockingAppointmentForTherapist).toHaveBeenCalledWith(
+        'provider-org-1',
+        'therapist-1',
+        new Date('2026-06-20T06:00:00.000Z'),
+        new Date('2026-06-20T07:00:00.000Z'),
+      );
+
       expect(mockedWriteAuditLog).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'availability.updated',
