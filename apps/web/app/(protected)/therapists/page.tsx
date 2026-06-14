@@ -4,7 +4,18 @@ import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from
 import { useAuth } from '@/context/AuthContext';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getContextCapabilities } from '@/lib/context-capabilities';
+import {
+  addDaysToLocalDateInput,
+  formatLocalDateLabel,
+  formatLocalTime,
+  getBrowserTimeZone,
+  getBrowserTimeZoneOffsetMinutes,
+  getLocalDateInputForIso,
+  getLocalDateInputValue,
+  getLocalWeekRangeForDateInput,
+} from '@/lib/date-time';
 import { getErrorMessage } from '@/lib/error-messages';
+import type { BookingFundingType } from '@/types/appointment';
 import type { AvailabilitySlot } from '@/types/availability';
 import type { SessionMode } from '@/types/therapist';
 import type {
@@ -23,8 +34,6 @@ type RequestBookingResponse = {
     id: string;
   };
 };
-
-type FundingType = 'ORG_BENEFIT' | 'PERSONAL';
 
 type DiscoveryFilters = {
   q: string;
@@ -96,27 +105,6 @@ function formatProviderType(therapist: DiscoverableTherapist) {
   return therapist.organizationKind === 'solo_provider' ? 'Solo therapist' : 'Provider organization';
 }
 
-function formatSlotTime(slot: AvailabilitySlot) {
-  const startsAt = new Date(slot.startsAt);
-  const endsAt = new Date(slot.endsAt);
-
-  return `${startsAt.toLocaleDateString(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  })}, ${startsAt.toLocaleTimeString(undefined, {
-    hour: 'numeric',
-    minute: '2-digit',
-  })} - ${endsAt.toLocaleTimeString(undefined, {
-    hour: 'numeric',
-    minute: '2-digit',
-  })}`;
-}
-
-function getBrowserTimezoneOffsetMinutes() {
-  return String(new Date().getTimezoneOffset());
-}
-
 function buildDiscoveryQuery(filters: DiscoveryFilters) {
   const params = new URLSearchParams();
 
@@ -131,10 +119,12 @@ function buildDiscoveryQuery(filters: DiscoveryFilters) {
   if (filters.sessionMode) params.set('sessionMode', filters.sessionMode);
   if (filters.providerType) params.set('providerType', filters.providerType);
   if (trimmedCity) params.set('city', trimmedCity);
+
   if (filters.date) {
     params.set('date', filters.date);
-    params.set('timeZoneOffsetMinutes', getBrowserTimezoneOffsetMinutes());
+    params.set('timeZoneOffsetMinutes', String(getBrowserTimeZoneOffsetMinutes()));
   }
+
   if (filters.timeOfDay) params.set('timeOfDay', filters.timeOfDay);
   if (filters.availabilityOnly) params.set('availabilityOnly', 'true');
 
@@ -164,6 +154,61 @@ function getSuggestionIcon(type: TherapistSuggestion['type']) {
   return 'City';
 }
 
+function sortSlotsByStartTime(slots: AvailabilitySlot[]) {
+  return [...slots].sort((a, b) => {
+    const startCompare = a.startsAt.localeCompare(b.startsAt);
+
+    if (startCompare !== 0) {
+      return startCompare;
+    }
+
+    return a.endsAt.localeCompare(b.endsAt);
+  });
+}
+
+function getDayLabels(startDate: string, endDate: string) {
+  const labels: string[] = [];
+  let current = startDate;
+
+  while (current < endDate) {
+    labels.push(current);
+    current = addDaysToLocalDateInput(current, 1);
+  }
+
+  return labels;
+}
+
+function groupSlotsByLocalDate(slots: AvailabilitySlot[]) {
+  return sortSlotsByStartTime(slots).reduce<Record<string, AvailabilitySlot[]>>((acc, slot) => {
+    const key = getLocalDateInputForIso(slot.startsAt);
+    acc[key] = acc[key] ? [...acc[key], slot] : [slot];
+    return acc;
+  }, {});
+}
+
+function getDefaultBookingCalendarDate(therapist: DiscoverableTherapist, fallbackDate: string) {
+  if (therapist.earliestAvailabilityAt) {
+    return getLocalDateInputForIso(therapist.earliestAvailabilityAt);
+  }
+
+  const firstSlot = sortSlotsByStartTime(therapist.matchingAvailabilitySlots)[0];
+
+  if (firstSlot) {
+    return getLocalDateInputForIso(firstSlot.startsAt);
+  }
+
+  return fallbackDate;
+}
+
+function getCalendarWeekForDate(date: string) {
+  const week = getLocalWeekRangeForDateInput(date);
+
+  return {
+    ...week,
+    days: getDayLabels(week.startDate, week.endDate),
+  };
+}
+
 export default function TherapistsPage() {
   const { activeContext, orgContext } = useAuth();
   const currentContext = activeContext ?? orgContext;
@@ -177,7 +222,10 @@ export default function TherapistsPage() {
   const [loading, setLoading] = useState(true);
   const [bookingSlotId, setBookingSlotId] = useState<string | null>(null);
   const [selectedFundingTypeBySlotId, setSelectedFundingTypeBySlotId] = useState<
-    Record<string, FundingType>
+    Record<string, BookingFundingType>
+  >({});
+  const [bookingCalendarDateByTherapistId, setBookingCalendarDateByTherapistId] = useState<
+    Record<string, string>
   >({});
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -189,6 +237,8 @@ export default function TherapistsPage() {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const suggestionsRequestIdRef = useRef(0);
+
+  const todayDate = useMemo(() => getLocalDateInputValue(), []);
 
   const updateFilters = useCallback((patch: Partial<DiscoveryFilters>, resetPage = true) => {
     setFilters((current) => ({
@@ -224,6 +274,17 @@ export default function TherapistsPage() {
 
         setTherapists(data.therapists);
         setPagination(data.pagination);
+        setBookingCalendarDateByTherapistId((current) => {
+          const next = { ...current };
+
+          for (const therapist of data.therapists) {
+            if (!next[therapist.id]) {
+              next[therapist.id] = filters.date || getDefaultBookingCalendarDate(therapist, todayDate);
+            }
+          }
+
+          return next;
+        });
       } catch (err) {
         if (!mounted) return;
 
@@ -246,7 +307,7 @@ export default function TherapistsPage() {
     return () => {
       mounted = false;
     };
-  }, [canDiscoverTherapists, queryString]);
+  }, [canDiscoverTherapists, filters.date, queryString, todayDate]);
 
   useEffect(() => {
     const normalizedQuery = normalizeText(filters.q);
@@ -340,7 +401,28 @@ export default function TherapistsPage() {
     }
   }
 
-  async function requestBooking(slot: AvailabilitySlot, fundingType: FundingType) {
+  function updateTherapistCalendarDate(therapistId: string, date: string) {
+    setBookingCalendarDateByTherapistId((current) => ({
+      ...current,
+      [therapistId]: date,
+    }));
+  }
+
+  function moveTherapistCalendar(therapistId: string, direction: 'previous' | 'next') {
+    setBookingCalendarDateByTherapistId((current) => {
+      const currentDate = current[therapistId] || todayDate;
+
+      return {
+        ...current,
+        [therapistId]: addDaysToLocalDateInput(
+          currentDate,
+          direction === 'previous' ? -7 : 7,
+        ),
+      };
+    });
+  }
+
+  async function requestBooking(slot: AvailabilitySlot, fundingType: BookingFundingType) {
     if (bookingSlotId) return;
 
     try {
@@ -437,8 +519,12 @@ export default function TherapistsPage() {
       <div>
         <h1 className="text-2xl font-semibold text-[#4A4036]">Find Therapists</h1>
         <p className="mt-2 text-sm text-[#7B6F63]">
-          Search provider organizations and solo therapists, filter by care needs, and request a
-          slot with organization benefit or personal/self-pay funding.
+          Search provider organizations and solo therapists, view availability in a calendar-style
+          flow, and request a slot with organization benefit or personal/self-pay funding.
+        </p>
+        <p className="mt-1 text-xs text-[#8A7C70]">
+          Display timezone: {getBrowserTimeZone()}. Slots are stored in UTC and shown in your local
+          calendar time.
         </p>
       </div>
 
@@ -729,7 +815,16 @@ export default function TherapistsPage() {
       ) : (
         <div className="grid gap-5">
           {therapists.map((therapist) => {
-            const visibleSlots = therapist.matchingAvailabilitySlots.slice(0, 3);
+            const bookingCalendarDate =
+              bookingCalendarDateByTherapistId[therapist.id] ||
+              filters.date ||
+              getDefaultBookingCalendarDate(therapist, todayDate);
+            const calendarWeek = getCalendarWeekForDate(bookingCalendarDate);
+            const slotsByDate = groupSlotsByLocalDate(therapist.matchingAvailabilitySlots);
+            const totalSlotsInCalendarWeek = calendarWeek.days.reduce(
+              (count, day) => count + (slotsByDate[day]?.length ?? 0),
+              0,
+            );
 
             return (
               <article
@@ -773,13 +868,8 @@ export default function TherapistsPage() {
                         Earliest availability
                       </p>
                       <p className="mt-1 font-medium text-[#4A4036]">
-                        {new Date(therapist.earliestAvailabilityAt).toLocaleString(undefined, {
-                          weekday: 'short',
-                          month: 'short',
-                          day: 'numeric',
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })}
+                        {formatLocalDateLabel(therapist.earliestAvailabilityAt)} ·{' '}
+                        {formatLocalTime(therapist.earliestAvailabilityAt)}
                       </p>
                     </div>
                   )}
@@ -805,75 +895,163 @@ export default function TherapistsPage() {
                 </div>
 
                 <div className="mt-5 border-t border-[#E5DDD2] pt-5">
-                  <h3 className="text-sm font-semibold text-[#4A4036]">
-                    Available slots
-                  </h3>
-
-                  {visibleSlots.length === 0 ? (
-                    <p className="mt-2 text-sm text-[#7B6F63]">
-                      No matching slots are currently available for these filters.
-                    </p>
-                  ) : (
-                    <div className="mt-3 grid gap-3">
-                      {visibleSlots.map((slot) => {
-                        const fundingType =
-                          selectedFundingTypeBySlotId[slot.id] ?? 'PERSONAL';
-
-                        return (
-                          <div
-                            key={slot.id}
-                            className="flex flex-col gap-3 rounded-xl border border-[#E5DDD2] bg-white p-4 lg:flex-row lg:items-center lg:justify-between"
-                          >
-                            <div>
-                              <p className="font-medium text-[#4A4036]">
-                                {formatSlotTime(slot)}
-                              </p>
-                              <p className="mt-1 text-xs text-[#7B6F63]">
-                                {formatSessionMode(slot.sessionMode)}
-                              </p>
-                            </div>
-
-                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                              <select
-                                aria-label="Booking funding type"
-                                value={fundingType}
-                                onChange={(event) =>
-                                  setSelectedFundingTypeBySlotId((current) => ({
-                                    ...current,
-                                    [slot.id]: event.target.value as FundingType,
-                                  }))
-                                }
-                                className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
-                              >
-                                <option value="PERSONAL">Personal / self-pay</option>
-                                <option value="ORG_BENEFIT">Use org benefit</option>
-                              </select>
-
-                              <button
-                                type="button"
-                                disabled={bookingSlotId === slot.id}
-                                onClick={() => requestBooking(slot, fundingType)}
-                                className="rounded-xl bg-[#8B6B55] px-4 py-2 text-sm font-semibold text-[#FFF8F1] transition hover:bg-[#7B5E4B] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] disabled:opacity-60"
-                              >
-                                {bookingSlotId === slot.id ? 'Requesting...' : 'Request slot'}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      {therapist.matchingAvailabilitySlots.length > visibleSlots.length && (
-                        <p className="text-xs text-[#8A7C70]">
-                          {therapist.matchingAvailabilitySlots.length - visibleSlots.length} more
-                          matching slot
-                          {therapist.matchingAvailabilitySlots.length - visibleSlots.length === 1
-                            ? ''
-                            : 's'}{' '}
-                          available. Narrow by date or time of day to choose faster.
-                        </p>
-                      )}
+                  <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#4A4036]">
+                        Booking calendar
+                      </h3>
+                      <p className="mt-1 text-sm text-[#7B6F63]">
+                        Choose an available time, then pick whether this request should use a
+                        benefit or personal/self-pay funding.
+                      </p>
                     </div>
-                  )}
+
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                      <div>
+                        <label
+                          className="text-sm text-[#6B5F53]"
+                          htmlFor={`booking-calendar-date-${therapist.id}`}
+                        >
+                          Calendar date
+                        </label>
+                        <input
+                          id={`booking-calendar-date-${therapist.id}`}
+                          type="date"
+                          value={bookingCalendarDate}
+                          onChange={(event) =>
+                            updateTherapistCalendarDate(therapist.id, event.target.value)
+                          }
+                          className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] sm:w-auto"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => moveTherapistCalendar(therapist.id, 'previous')}
+                          className="rounded-xl border border-[#D8C8B8] px-3 py-2 text-sm font-medium text-[#6B5F53] transition hover:bg-[#F7EFE7]"
+                        >
+                          Previous week
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateTherapistCalendarDate(therapist.id, todayDate)}
+                          className="rounded-xl border border-[#D8C8B8] px-3 py-2 text-sm font-medium text-[#6B5F53] transition hover:bg-[#F7EFE7]"
+                        >
+                          Today
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveTherapistCalendar(therapist.id, 'next')}
+                          className="rounded-xl border border-[#D8C8B8] px-3 py-2 text-sm font-medium text-[#6B5F53] transition hover:bg-[#F7EFE7]"
+                        >
+                          Next week
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 rounded-xl border border-[#E5DDD2] bg-white p-4">
+                    <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-sm font-medium text-[#4A4036]">
+                        {formatLocalDateLabel(new Date(`${calendarWeek.startDate}T00:00:00`))} -{' '}
+                        {formatLocalDateLabel(
+                          new Date(
+                            `${addDaysToLocalDateInput(calendarWeek.endDate, -1)}T00:00:00`,
+                          ),
+                        )}
+                      </p>
+                      <p className="text-xs text-[#8A7C70]">
+                        {totalSlotsInCalendarWeek} slot
+                        {totalSlotsInCalendarWeek === 1 ? '' : 's'} this week
+                      </p>
+                    </div>
+
+                    {therapist.matchingAvailabilitySlots.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-[#D8C8B8] bg-[#FFFDF9] p-5">
+                        <p className="text-sm text-[#7B6F63]">
+                          No matching slots are currently available for these filters.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid gap-3 lg:grid-cols-7">
+                        {calendarWeek.days.map((day) => {
+                          const daySlots = slotsByDate[day] ?? [];
+
+                          return (
+                            <div
+                              key={day}
+                              className="min-h-36 rounded-xl border border-[#F0E8DF] bg-[#FFFDF9] p-3"
+                            >
+                              <div className="mb-3 border-b border-[#F0E8DF] pb-2">
+                                <p className="text-xs font-semibold text-[#4A4036]">
+                                  {formatLocalDateLabel(new Date(`${day}T00:00:00`))}
+                                </p>
+                              </div>
+
+                              {daySlots.length === 0 ? (
+                                <p className="text-xs text-[#8A7C70]">No slots.</p>
+                              ) : (
+                                <div className="space-y-3">
+                                  {daySlots.map((slot) => {
+                                    const fundingType =
+                                      selectedFundingTypeBySlotId[slot.id] ?? 'PERSONAL';
+
+                                    return (
+                                      <div
+                                        key={slot.id}
+                                        className="rounded-xl border border-[#E5DDD2] bg-white p-3"
+                                      >
+                                        <p className="text-sm font-semibold text-[#4A4036]">
+                                          {formatLocalTime(slot.startsAt)} -{' '}
+                                          {formatLocalTime(slot.endsAt)}
+                                        </p>
+                                        <p className="mt-1 text-xs text-[#7B6F63]">
+                                          {formatSessionMode(slot.sessionMode)}
+                                          {slot.isGenerated
+                                            ? ' · Recurring availability'
+                                            : ' · One-off availability'}
+                                        </p>
+
+                                        <div className="mt-3 space-y-2">
+                                          <select
+                                            aria-label="Booking funding type"
+                                            value={fundingType}
+                                            onChange={(event) =>
+                                              setSelectedFundingTypeBySlotId((current) => ({
+                                                ...current,
+                                                [slot.id]: event.target
+                                                  .value as BookingFundingType,
+                                              }))
+                                            }
+                                            className="w-full rounded-lg border border-[#E5DDD2] bg-white px-2 py-2 text-xs text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+                                          >
+                                            <option value="PERSONAL">Personal / self-pay</option>
+                                            <option value="ORG_BENEFIT">Use org benefit</option>
+                                          </select>
+
+                                          <button
+                                            type="button"
+                                            disabled={bookingSlotId === slot.id}
+                                            onClick={() => requestBooking(slot, fundingType)}
+                                            className="w-full rounded-lg bg-[#8B6B55] px-3 py-2 text-xs font-semibold text-[#FFF8F1] transition hover:bg-[#7B5E4B] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] disabled:opacity-60"
+                                          >
+                                            {bookingSlotId === slot.id
+                                              ? 'Requesting...'
+                                              : 'Request slot'}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </article>
             );

@@ -9,6 +9,9 @@ export type AvailabilitySlot = {
   sessionMode: SessionMode;
   createdAt: string;
   updatedAt: string;
+  isGenerated?: boolean;
+  availabilityRuleId?: string;
+  occurrenceDate?: string;
 };
 
 export type AvailabilitySlotResponse = {
