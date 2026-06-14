@@ -28,7 +28,10 @@ import {
   updateAppointmentRescheduleRequest,
   type AppointmentRescheduleRequest,
 } from '../models/appointmentRescheduleRequest.model';
-import { getAvailabilitySlotByIdGlobalForUpdate } from '../models/availabilitySlot.model';
+import {
+  getAvailabilitySlotByIdGlobalForUpdate,
+  type AvailabilitySlot,
+} from '../models/availabilitySlot.model';
 import {
   acquireRedisLock,
   createAvailabilitySlotLockKey,
@@ -46,6 +49,7 @@ import { getMembershipById } from '../models/membership.model';
 import type { BookingFundingType } from '../types/booking';
 import { invalidateTherapistDiscoveryCache } from './therapist.service';
 import { writeAuditLog } from './auditLog.service';
+import { materializeGeneratedAvailabilitySlot } from './availabilityRule.service';
 
 const MEMBER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed']);
 const RESCHEDULABLE_APPOINTMENT_STATUSES = new Set(['pending', 'confirmed']);
@@ -101,6 +105,31 @@ function isAppointmentRequester(
   return appointment.recipientMembershipId === membershipId;
 }
 
+async function resolveBookableAvailabilitySlotForUpdate(
+  availabilitySlotId: string,
+  trx: Knex.Transaction
+): Promise<AvailabilitySlot> {
+  const existingSlot = await getAvailabilitySlotByIdGlobalForUpdate(
+    availabilitySlotId,
+    trx
+  );
+
+  if (existingSlot) {
+    return existingSlot;
+  }
+
+  const materializedSlot = await materializeGeneratedAvailabilitySlot(
+    availabilitySlotId,
+    trx
+  );
+
+  if (!materializedSlot) {
+    throw new Error('APPOINTMENT_SLOT_NOT_FOUND');
+  }
+
+  return materializedSlot;
+}
+
 async function assertRequestedSlotCanReceiveReschedule(
   appointment: Appointment,
   requestedAvailabilitySlotId: string,
@@ -110,14 +139,10 @@ async function assertRequestedSlotCanReceiveReschedule(
     throw new Error('RESCHEDULE_SLOT_UNCHANGED');
   }
 
-  const requestedSlot = await getAvailabilitySlotByIdGlobalForUpdate(
+  const requestedSlot = await resolveBookableAvailabilitySlotForUpdate(
     requestedAvailabilitySlotId,
     trx
   );
-
-  if (!requestedSlot) {
-    throw new Error('APPOINTMENT_SLOT_NOT_FOUND');
-  }
 
   if (requestedSlot.endsAt <= new Date()) {
     throw new Error('APPOINTMENT_SLOT_NOT_BOOKABLE');
@@ -177,14 +202,10 @@ export async function requestAppointment(
 
   try {
     const appointment = await getDb().transaction(async (trx: Knex.Transaction) => {
-      const slot = await getAvailabilitySlotByIdGlobalForUpdate(
+      const slot = await resolveBookableAvailabilitySlotForUpdate(
         availabilitySlotId,
         trx
       );
-
-      if (!slot) {
-        throw new Error('APPOINTMENT_SLOT_NOT_FOUND');
-      }
 
       if (slot.endsAt <= new Date()) {
         throw new Error('APPOINTMENT_SLOT_NOT_BOOKABLE');
@@ -202,7 +223,7 @@ export async function requestAppointment(
 
       const existing = await findSlotBlockingAppointmentByAvailabilitySlotId(
         slot.orgId,
-        availabilitySlotId,
+        slot.id,
         trx
       );
 

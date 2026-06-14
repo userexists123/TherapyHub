@@ -19,6 +19,13 @@ import {
   listCurrentTherapistAvailabilityHandler,
   updateCurrentTherapistAvailabilityHandler,
 } from '../controllers/availability.controller';
+import {
+  createCurrentTherapistAvailabilityRuleHandler,
+  deleteCurrentTherapistAvailabilityRuleHandler,
+  listCurrentTherapistAvailabilityRulesHandler,
+  updateCurrentTherapistAvailabilityRuleHandler,
+  upsertCurrentTherapistAvailabilityRuleExceptionHandler,
+} from '../controllers/availabilityRule.controller';
 
 export const therapistRouter = Router();
 
@@ -62,6 +69,50 @@ therapistRouter.patch(
   requireProviderTherapist,
   requireEmailVerified,
   updateCurrentTherapistProfileHandler
+);
+
+therapistRouter.get(
+  '/me/availability-rules',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  listCurrentTherapistAvailabilityRulesHandler
+);
+
+therapistRouter.post(
+  '/me/availability-rules',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  createCurrentTherapistAvailabilityRuleHandler
+);
+
+therapistRouter.patch(
+  '/me/availability-rules/:ruleId',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  updateCurrentTherapistAvailabilityRuleHandler
+);
+
+therapistRouter.delete(
+  '/me/availability-rules/:ruleId',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  deleteCurrentTherapistAvailabilityRuleHandler
+);
+
+therapistRouter.put(
+  '/me/availability-rules/:ruleId/exceptions',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  upsertCurrentTherapistAvailabilityRuleExceptionHandler
 );
 
 therapistRouter.get(

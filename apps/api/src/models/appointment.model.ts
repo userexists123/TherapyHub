@@ -270,6 +270,29 @@ export async function findSlotBlockingAppointmentByAvailabilitySlotIdExcludingAp
   );
 }
 
+export async function findOverlappingBlockingAppointmentForTherapist(
+  orgId: string,
+  therapistId: string,
+  startsAt: Date,
+  endsAt: Date,
+  trx?: Knex.Transaction,
+  excludedAppointmentId?: string
+): Promise<Appointment | null> {
+  const db = getExecutor(trx);
+  const query = scopedToOrg<Appointment>(db, 'Appointment', orgId)
+    .andWhere({ therapistId })
+    .andWhere('startsAt', '<', endsAt)
+    .andWhere('endsAt', '>', startsAt)
+    .whereIn('status', SLOT_BLOCKING_APPOINTMENT_STATUSES)
+    .orderBy('startsAt', 'asc');
+
+  if (excludedAppointmentId) {
+    query.andWhereNot({ id: excludedAppointmentId });
+  }
+
+  return (await query.first()) ?? null;
+}
+
 export async function listAppointmentDashboardItemsForMemberMembership(
   memberMembershipId: string,
   trx?: Knex.Transaction

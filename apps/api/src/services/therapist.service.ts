@@ -21,10 +21,18 @@ import {
   updateAvailabilitySlot,
   type AvailabilitySlot,
 } from '../models/availabilitySlot.model';
-import { findSlotBlockingAppointmentByAvailabilitySlotId } from '../models/appointment.model';
+import {
+  findOverlappingBlockingAppointmentForTherapist,
+  findSlotBlockingAppointmentByAvailabilitySlotId,
+} from '../models/appointment.model';
 import { createCacheKey, deleteCacheByPattern, getJsonCache, setJsonCache } from '../lib/cache';
 import type { SessionMode } from '../types/booking';
 import { writeAuditLog } from './auditLog.service';
+import {
+  listGeneratedAvailabilityForTherapist,
+  listGeneratedAvailabilityForTherapistsGlobal,
+  type AvailabilityOccurrenceSlot,
+} from './availabilityRule.service';
 
 export type TherapistProfileInput = {
   fullName: string;
@@ -68,7 +76,7 @@ export type TherapistDiscoveryFilters = {
 };
 
 export type DiscoverableTherapist = DiscoverableTherapistRecord & {
-  matchingAvailabilitySlots: AvailabilitySlot[];
+  matchingAvailabilitySlots: AvailabilityOccurrenceSlot[];
   earliestAvailabilityAt: string | null;
 };
 
@@ -149,6 +157,7 @@ function getDiscoveryAvailabilityRange(filters: TherapistDiscoveryFilters) {
 
   if (filters.availabilityOnly || filters.sort === 'earliest_availability') {
     const now = new Date();
+
     return {
       startsAt: now,
       endsAt: addDays(now, AVAILABILITY_LOOKAHEAD_DAYS),
@@ -162,7 +171,10 @@ function getHourFromDate(date: Date) {
   return date.getUTCHours();
 }
 
-function slotMatchesTimeOfDay(slot: AvailabilitySlot, timeOfDay?: TherapistDiscoveryTimeOfDay) {
+function slotMatchesTimeOfDay(
+  slot: AvailabilityOccurrenceSlot,
+  timeOfDay?: TherapistDiscoveryTimeOfDay,
+) {
   if (!timeOfDay) {
     return true;
   }
@@ -180,7 +192,7 @@ function slotMatchesTimeOfDay(slot: AvailabilitySlot, timeOfDay?: TherapistDisco
   return hour >= 17 && hour < 23;
 }
 
-function slotMatchesSessionMode(slot: AvailabilitySlot, sessionMode?: SessionMode) {
+function slotMatchesSessionMode(slot: AvailabilityOccurrenceSlot, sessionMode?: SessionMode) {
   if (!sessionMode) {
     return true;
   }
@@ -190,6 +202,39 @@ function slotMatchesSessionMode(slot: AvailabilitySlot, sessionMode?: SessionMod
   }
 
   return slot.sessionMode === sessionMode || slot.sessionMode === 'hybrid';
+}
+
+function slotRangesOverlap(
+  leftStartsAt: Date,
+  leftEndsAt: Date,
+  rightStartsAt: Date,
+  rightEndsAt: Date,
+) {
+  return leftStartsAt < rightEndsAt && leftEndsAt > rightStartsAt;
+}
+
+function dedupeAvailabilitySlots(slots: AvailabilityOccurrenceSlot[]) {
+  const slotsById = new Map<string, AvailabilityOccurrenceSlot>();
+
+  for (const slot of slots) {
+    const existing = slotsById.get(slot.id);
+
+    if (!existing) {
+      slotsById.set(slot.id, slot);
+      continue;
+    }
+
+    const existingIsGenerated = 'isGenerated' in existing && existing.isGenerated;
+    const nextIsGenerated = 'isGenerated' in slot && slot.isGenerated;
+
+    if (existingIsGenerated && !nextIsGenerated) {
+      slotsById.set(slot.id, slot);
+    }
+  }
+
+  return [...slotsById.values()].sort(
+    (left, right) => left.startsAt.getTime() - right.startsAt.getTime(),
+  );
 }
 
 function therapistRelevanceScore(therapist: DiscoverableTherapistRecord, query?: string) {
@@ -349,6 +394,25 @@ export async function createCurrentTherapistProfile(
     updatedAt: now,
   });
 
+  await writeAuditLog({
+    orgId,
+    actor: {
+      userId: null,
+      membershipId,
+    },
+    action: 'therapist.created',
+    targetType: 'Therapist',
+    targetId: therapist.id,
+    metadata: {
+      fullName: therapist.fullName,
+      specialties: therapist.specialties,
+      languages: therapist.languages,
+      sessionMode: therapist.sessionMode,
+      city: therapist.city,
+      location: therapist.location,
+    },
+  });
+
   await invalidateTherapistDiscoveryCache();
 
   return therapist;
@@ -357,7 +421,7 @@ export async function createCurrentTherapistProfile(
 export async function updateCurrentTherapistProfile(
   orgId: string,
   membershipId: string,
-  patch: TherapistProfilePatch,
+  input: Partial<TherapistProfileInput>,
 ): Promise<Therapist> {
   const existing = await getTherapistByMembershipId(orgId, membershipId);
 
@@ -365,11 +429,52 @@ export async function updateCurrentTherapistProfile(
     throw new Error('THERAPIST_PROFILE_NOT_FOUND');
   }
 
+  const patch: TherapistProfilePatch = {};
+
+  if (input.fullName !== undefined) patch.fullName = input.fullName;
+  if (input.bio !== undefined) patch.bio = input.bio;
+  if (input.specialties !== undefined) patch.specialties = input.specialties;
+  if (input.languages !== undefined) patch.languages = input.languages;
+  if (input.sessionMode !== undefined) patch.sessionMode = input.sessionMode;
+  if (input.city !== undefined) patch.city = input.city;
+  if (input.location !== undefined) patch.location = input.location;
+
   const updated = await updateTherapist(orgId, existing.id, patch);
 
   if (!updated) {
     throw new Error('THERAPIST_PROFILE_NOT_FOUND');
   }
+
+  await writeAuditLog({
+    orgId,
+    actor: {
+      userId: null,
+      membershipId,
+    },
+    action: 'therapist.updated',
+    targetType: 'Therapist',
+    targetId: updated.id,
+    metadata: {
+      previous: {
+        fullName: existing.fullName,
+        bio: existing.bio,
+        specialties: existing.specialties,
+        languages: existing.languages,
+        sessionMode: existing.sessionMode,
+        city: existing.city,
+        location: existing.location,
+      },
+      next: {
+        fullName: updated.fullName,
+        bio: updated.bio,
+        specialties: updated.specialties,
+        languages: updated.languages,
+        sessionMode: updated.sessionMode,
+        city: updated.city,
+        location: updated.location,
+      },
+    },
+  });
 
   await invalidateTherapistDiscoveryCache();
 
@@ -392,7 +497,7 @@ async function ensureNoAvailabilityOverlap(
   input: AvailabilitySlotInput,
   excludeSlotId?: string,
 ) {
-  const overlapping = await findOverlappingAvailabilitySlot(
+  const overlappingSlot = await findOverlappingAvailabilitySlot(
     orgId,
     therapistId,
     input.startsAt,
@@ -400,8 +505,36 @@ async function ensureNoAvailabilityOverlap(
     excludeSlotId,
   );
 
-  if (overlapping) {
+  if (overlappingSlot) {
     throw new Error('AVAILABILITY_SLOT_OVERLAP');
+  }
+
+  const generatedSlots = await listGeneratedAvailabilityForTherapist(orgId, therapistId, {
+    startsAt: input.startsAt,
+    endsAt: input.endsAt,
+  });
+
+  const overlappingGeneratedSlot = generatedSlots.find((slot) => {
+    if (excludeSlotId && slot.id === excludeSlotId) {
+      return false;
+    }
+
+    return slotRangesOverlap(input.startsAt, input.endsAt, slot.startsAt, slot.endsAt);
+  });
+
+  if (overlappingGeneratedSlot) {
+    throw new Error('AVAILABILITY_RULE_OVERLAP');
+  }
+
+  const overlappingAppointment = await findOverlappingBlockingAppointmentForTherapist(
+    orgId,
+    therapistId,
+    input.startsAt,
+    input.endsAt,
+  );
+
+  if (overlappingAppointment) {
+    throw new Error('AVAILABILITY_APPOINTMENT_OVERLAP');
   }
 }
 
@@ -409,16 +542,20 @@ export async function listCurrentTherapistAvailabilitySlots(
   orgId: string,
   membershipId: string,
   range: AvailabilitySlotRangeInput = {},
-): Promise<AvailabilitySlot[]> {
+): Promise<AvailabilityOccurrenceSlot[]> {
   const cacheKey = createTherapistAvailabilityCacheKey(orgId, membershipId, range);
-  const cachedSlots = await getJsonCache<AvailabilitySlot[]>(cacheKey);
+  const cachedSlots = await getJsonCache<AvailabilityOccurrenceSlot[]>(cacheKey);
 
   if (cachedSlots) {
     return cachedSlots;
   }
 
   const therapist = await requireCurrentTherapist(orgId, membershipId);
-  const slots = await listAvailabilitySlotsForTherapist(orgId, therapist.id, range);
+  const [oneOffSlots, generatedSlots] = await Promise.all([
+    listAvailabilitySlotsForTherapist(orgId, therapist.id, range),
+    listGeneratedAvailabilityForTherapist(orgId, therapist.id, range),
+  ]);
+  const slots = dedupeAvailabilitySlots([...oneOffSlots, ...generatedSlots]);
 
   await setJsonCache(cacheKey, slots, THERAPIST_AVAILABILITY_CACHE_TTL_SECONDS);
 
@@ -572,16 +709,20 @@ async function getAvailableDiscoverySlots(
   const range = getDiscoveryAvailabilityRange(filters);
 
   if (!range.startsAt && !range.endsAt && !filters.timeOfDay && !filters.sessionMode) {
-    return new Map<string, AvailabilitySlot[]>();
+    return new Map<string, AvailabilityOccurrenceSlot[]>();
   }
 
   const therapistIds = therapists.map((therapist) => therapist.id);
 
   if (therapistIds.length === 0) {
-    return new Map<string, AvailabilitySlot[]>();
+    return new Map<string, AvailabilityOccurrenceSlot[]>();
   }
 
-  const slots = await listAvailabilitySlotsForTherapistsGlobal(therapistIds, range);
+  const [oneOffSlots, generatedSlots] = await Promise.all([
+    listAvailabilitySlotsForTherapistsGlobal(therapistIds, range),
+    listGeneratedAvailabilityForTherapistsGlobal(therapistIds, range),
+  ]);
+  const slots = dedupeAvailabilitySlots([...oneOffSlots, ...generatedSlots]);
   const now = new Date();
 
   const slotAvailabilityChecks = await Promise.all(
@@ -608,10 +749,10 @@ async function getAvailableDiscoverySlots(
   );
 
   const availableSlots = slotAvailabilityChecks.filter(
-    (slot): slot is AvailabilitySlot => slot !== null,
+    (slot): slot is AvailabilityOccurrenceSlot => slot !== null,
   );
 
-  const slotsByTherapistId = new Map<string, AvailabilitySlot[]>();
+  const slotsByTherapistId = new Map<string, AvailabilityOccurrenceSlot[]>();
 
   for (const slot of availableSlots) {
     const existingSlots = slotsByTherapistId.get(slot.therapistId) ?? [];

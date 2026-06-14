@@ -103,13 +103,13 @@ function toValidationResponse(res: Response, error: Error) {
       return badRequest(
         res,
         'endsAt must be later than startsAt.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'INVALID_RANGE_FILTER':
       return badRequest(
         res,
         'The end filter must be later than the start filter.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
       );
     case 'SESSION_MODE_REQUIRED':
       return badRequest(res, 'Session mode is required.', 'VALIDATION_ERROR');
@@ -117,7 +117,32 @@ function toValidationResponse(res: Response, error: Error) {
       return badRequest(
         res,
         'Session mode must be one of in_person, virtual, or hybrid.',
-        'VALIDATION_ERROR'
+        'VALIDATION_ERROR',
+      );
+    default:
+      return null;
+  }
+}
+
+function toAvailabilityConflictResponse(res: Response, error: Error) {
+  switch (error.message) {
+    case 'AVAILABILITY_SLOT_OVERLAP':
+      return badRequest(
+        res,
+        'This slot overlaps an existing one-off availability slot.',
+        'AVAILABILITY_SLOT_OVERLAP',
+      );
+    case 'AVAILABILITY_RULE_OVERLAP':
+      return badRequest(
+        res,
+        'This slot overlaps a recurring availability occurrence.',
+        'AVAILABILITY_RULE_OVERLAP',
+      );
+    case 'AVAILABILITY_APPOINTMENT_OVERLAP':
+      return badRequest(
+        res,
+        'This slot overlaps an existing appointment.',
+        'AVAILABILITY_APPOINTMENT_OVERLAP',
       );
     default:
       return null;
@@ -160,7 +185,7 @@ export async function listCurrentTherapistAvailabilityHandler(req: Request, res:
     const slots = await listCurrentTherapistAvailabilitySlots(
       ctx.orgId,
       ctx.membershipId,
-      range
+      range,
     );
 
     return res.json({
@@ -170,6 +195,7 @@ export async function listCurrentTherapistAvailabilityHandler(req: Request, res:
   } catch (err) {
     if (err instanceof Error) {
       const validationResponse = toValidationResponse(res, err);
+
       if (validationResponse) {
         return validationResponse;
       }
@@ -179,7 +205,7 @@ export async function listCurrentTherapistAvailabilityHandler(req: Request, res:
           res,
           [],
           'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
+          'ORG_CONTEXT_REQUIRED',
         );
       }
 
@@ -187,7 +213,7 @@ export async function listCurrentTherapistAvailabilityHandler(req: Request, res:
         return notFound(
           res,
           'Therapist profile not found for this account.',
-          'THERAPIST_PROFILE_NOT_FOUND'
+          'THERAPIST_PROFILE_NOT_FOUND',
         );
       }
     }
@@ -205,7 +231,7 @@ export async function createCurrentTherapistAvailabilityHandler(req: Request, re
     const slot = await createCurrentTherapistAvailabilitySlot(
       ctx.orgId,
       ctx.membershipId,
-      input
+      input,
     );
 
     return res.status(201).json({
@@ -214,7 +240,9 @@ export async function createCurrentTherapistAvailabilityHandler(req: Request, re
     });
   } catch (err) {
     if (err instanceof Error) {
-      const validationResponse = toValidationResponse(res, err);
+      const validationResponse =
+        toValidationResponse(res, err) ?? toAvailabilityConflictResponse(res, err);
+
       if (validationResponse) {
         return validationResponse;
       }
@@ -224,7 +252,7 @@ export async function createCurrentTherapistAvailabilityHandler(req: Request, re
           res,
           [],
           'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
+          'ORG_CONTEXT_REQUIRED',
         );
       }
 
@@ -232,15 +260,7 @@ export async function createCurrentTherapistAvailabilityHandler(req: Request, re
         return notFound(
           res,
           'Create your therapist profile before managing availability.',
-          'THERAPIST_PROFILE_NOT_FOUND'
-        );
-      }
-
-      if (err.message === 'AVAILABILITY_SLOT_OVERLAP') {
-        return badRequest(
-          res,
-          'This slot overlaps an existing availability slot.',
-          'AVAILABILITY_SLOT_OVERLAP'
+          'THERAPIST_PROFILE_NOT_FOUND',
         );
       }
     }
@@ -264,7 +284,7 @@ export async function updateCurrentTherapistAvailabilityHandler(req: Request, re
       ctx.orgId,
       ctx.membershipId,
       slotId,
-      input
+      input,
     );
 
     return res.json({
@@ -273,7 +293,9 @@ export async function updateCurrentTherapistAvailabilityHandler(req: Request, re
     });
   } catch (err) {
     if (err instanceof Error) {
-      const validationResponse = toValidationResponse(res, err);
+      const validationResponse =
+        toValidationResponse(res, err) ?? toAvailabilityConflictResponse(res, err);
+
       if (validationResponse) {
         return validationResponse;
       }
@@ -283,7 +305,7 @@ export async function updateCurrentTherapistAvailabilityHandler(req: Request, re
           res,
           [],
           'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
+          'ORG_CONTEXT_REQUIRED',
         );
       }
 
@@ -291,7 +313,7 @@ export async function updateCurrentTherapistAvailabilityHandler(req: Request, re
         return notFound(
           res,
           'Create your therapist profile before managing availability.',
-          'THERAPIST_PROFILE_NOT_FOUND'
+          'THERAPIST_PROFILE_NOT_FOUND',
         );
       }
 
@@ -299,15 +321,7 @@ export async function updateCurrentTherapistAvailabilityHandler(req: Request, re
         return notFound(
           res,
           'Availability slot not found.',
-          'AVAILABILITY_SLOT_NOT_FOUND'
-        );
-      }
-
-      if (err.message === 'AVAILABILITY_SLOT_OVERLAP') {
-        return badRequest(
-          res,
-          'This slot overlaps an existing availability slot.',
-          'AVAILABILITY_SLOT_OVERLAP'
+          'AVAILABILITY_SLOT_NOT_FOUND',
         );
       }
     }
@@ -338,7 +352,7 @@ export async function deleteCurrentTherapistAvailabilityHandler(req: Request, re
           res,
           [],
           'No active organization context.',
-          'ORG_CONTEXT_REQUIRED'
+          'ORG_CONTEXT_REQUIRED',
         );
       }
 
@@ -346,7 +360,7 @@ export async function deleteCurrentTherapistAvailabilityHandler(req: Request, re
         return notFound(
           res,
           'Create your therapist profile before managing availability.',
-          'THERAPIST_PROFILE_NOT_FOUND'
+          'THERAPIST_PROFILE_NOT_FOUND',
         );
       }
 
@@ -354,7 +368,7 @@ export async function deleteCurrentTherapistAvailabilityHandler(req: Request, re
         return notFound(
           res,
           'Availability slot not found.',
-          'AVAILABILITY_SLOT_NOT_FOUND'
+          'AVAILABILITY_SLOT_NOT_FOUND',
         );
       }
     }
