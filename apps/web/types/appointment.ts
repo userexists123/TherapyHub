@@ -24,6 +24,13 @@ export type RescheduleRequestStatus =
   | 'declined'
   | 'cancelled';
 
+export type AppointmentNoteVisibility = 'PRIVATE_PROVIDER' | 'PROVIDER_ORG';
+
+export type AppointmentOutcomeVisibility =
+  | 'PRIVATE_PROVIDER'
+  | 'PROVIDER_ORG'
+  | 'MEMBER_SUMMARY';
+
 export type Appointment = {
   id: string;
   orgId: string;
@@ -76,6 +83,33 @@ export type AppointmentRescheduleRequest = {
   updatedAt: string;
 };
 
+export type AppointmentNote = {
+  id: string;
+  appointmentId: string;
+  providerOrgId: string;
+  therapistId: string;
+  authorUserId: string;
+  authorMembershipId: string;
+  visibility: AppointmentNoteVisibility;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AppointmentOutcome = {
+  id: string;
+  appointmentId: string;
+  providerOrgId: string;
+  therapistId: string;
+  authorUserId: string;
+  authorMembershipId: string;
+  visibility: AppointmentOutcomeVisibility;
+  summary: string;
+  recommendation: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type AppointmentResponse = {
   ok: boolean;
   appointment: Appointment;
@@ -107,6 +141,26 @@ export type AppointmentRescheduleRequestResponse = {
 export type AppointmentRescheduleRequestListResponse = {
   ok: boolean;
   rescheduleRequests: AppointmentRescheduleRequest[];
+};
+
+export type AppointmentNoteListResponse = {
+  ok: boolean;
+  notes: AppointmentNote[];
+};
+
+export type AppointmentNoteResponse = {
+  ok: boolean;
+  note: AppointmentNote;
+};
+
+export type AppointmentOutcomeListResponse = {
+  ok: boolean;
+  outcomes: AppointmentOutcome[];
+};
+
+export type AppointmentOutcomeResponse = {
+  ok: boolean;
+  outcome: AppointmentOutcome;
 };
 
 export type ProviderClientSummary = {

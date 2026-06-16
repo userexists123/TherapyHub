@@ -489,7 +489,7 @@ function ProgramUsageTable({ rows }: { rows: ProgramUsageAnalytics[] }) {
 
   return (
     <div className="mt-4 overflow-x-auto">
-      <table className="w-full min-w-[760px] border-separate border-spacing-y-2 text-left text-sm">
+      <table className="w-full min-w-190 border-separate border-spacing-y-2 text-left text-sm">
         <thead className="text-[#7B6F63]">
           <tr>
             <th className="px-3 py-2 font-medium">Program</th>

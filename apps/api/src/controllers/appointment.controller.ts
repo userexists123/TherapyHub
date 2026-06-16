@@ -28,7 +28,21 @@ import {
   requestCurrentMemberAppointmentReschedule,
   requestCurrentTherapistAppointmentReschedule,
 } from '../services/appointment.service';
+import {
+  completeCurrentTherapistAppointment,
+  createTherapistAppointmentNote,
+  createTherapistAppointmentOutcome,
+  listCurrentMemberAppointmentOutcomes,
+  listCurrentProviderOrgAppointmentNotes,
+  listCurrentProviderOrgAppointmentOutcomes,
+  listCurrentTherapistAppointmentNotes,
+  listCurrentTherapistAppointmentOutcomes,
+} from '../services/appointmentDocumentation.service';
 import { isBookingFundingType } from '../types/booking';
+import type {
+  AppointmentNoteVisibility,
+  AppointmentOutcomeVisibility,
+} from '../models/appointmentDocumentation.model';
 
 function parseRequestInput(body: unknown) {
   const payload = (body ?? {}) as Record<string, unknown>;
@@ -89,6 +103,64 @@ function parseRescheduleRequestInput(body: unknown) {
   };
 }
 
+function parseAppointmentNoteInput(body: unknown) {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const content = payload.content;
+  const visibility = payload.visibility;
+
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new Error('APPOINTMENT_NOTE_CONTENT_REQUIRED');
+  }
+
+  if (
+    visibility !== undefined &&
+    visibility !== 'PRIVATE_PROVIDER' &&
+    visibility !== 'PROVIDER_ORG'
+  ) {
+    throw new Error('APPOINTMENT_NOTE_VISIBILITY_INVALID');
+  }
+
+  return {
+    content: content.trim(),
+    visibility: visibility as AppointmentNoteVisibility | undefined,
+  };
+}
+
+function parseAppointmentOutcomeInput(body: unknown) {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const summary = payload.summary;
+  const recommendation = payload.recommendation;
+  const visibility = payload.visibility;
+
+  if (typeof summary !== 'string' || !summary.trim()) {
+    throw new Error('APPOINTMENT_OUTCOME_SUMMARY_REQUIRED');
+  }
+
+  if (
+    recommendation !== undefined &&
+    recommendation !== null &&
+    typeof recommendation !== 'string'
+  ) {
+    throw new Error('APPOINTMENT_OUTCOME_RECOMMENDATION_INVALID');
+  }
+
+  if (
+    visibility !== undefined &&
+    visibility !== 'PRIVATE_PROVIDER' &&
+    visibility !== 'PROVIDER_ORG' &&
+    visibility !== 'MEMBER_SUMMARY'
+  ) {
+    throw new Error('APPOINTMENT_OUTCOME_VISIBILITY_INVALID');
+  }
+
+  return {
+    summary: summary.trim(),
+    recommendation:
+      typeof recommendation === 'string' ? recommendation.trim() || null : null,
+    visibility: visibility as AppointmentOutcomeVisibility | undefined,
+  };
+}
+
 function parseRescheduleDecisionInput(body: unknown) {
   const payload = (body ?? {}) as Record<string, unknown>;
   const reason = payload.reason;
@@ -104,6 +176,60 @@ function parseRescheduleDecisionInput(body: unknown) {
 
 function toKnownErrorResponse(res: Response, err: Error) {
   switch (err.message) {
+    case 'APPOINTMENT_NOTE_CONTENT_REQUIRED':
+      return badRequest(
+        res,
+        'Note content is required.',
+        'APPOINTMENT_NOTE_CONTENT_REQUIRED'
+      );
+    case 'APPOINTMENT_NOTE_CONTENT_REQUIRED_TOO_LONG':
+      return badRequest(
+        res,
+        'Note content is too long.',
+        'APPOINTMENT_NOTE_CONTENT_TOO_LONG'
+      );
+    case 'APPOINTMENT_NOTE_VISIBILITY_INVALID':
+      return badRequest(
+        res,
+        'Note visibility must be PRIVATE_PROVIDER or PROVIDER_ORG.',
+        'APPOINTMENT_NOTE_VISIBILITY_INVALID'
+      );
+    case 'APPOINTMENT_OUTCOME_SUMMARY_REQUIRED':
+      return badRequest(
+        res,
+        'Outcome summary is required.',
+        'APPOINTMENT_OUTCOME_SUMMARY_REQUIRED'
+      );
+    case 'APPOINTMENT_OUTCOME_SUMMARY_REQUIRED_TOO_LONG':
+      return badRequest(
+        res,
+        'Outcome summary is too long.',
+        'APPOINTMENT_OUTCOME_SUMMARY_TOO_LONG'
+      );
+    case 'APPOINTMENT_OUTCOME_RECOMMENDATION_INVALID':
+      return badRequest(
+        res,
+        'Outcome recommendation must be a string.',
+        'APPOINTMENT_OUTCOME_RECOMMENDATION_INVALID'
+      );
+    case 'APPOINTMENT_OUTCOME_RECOMMENDATION_INVALID_TOO_LONG':
+      return badRequest(
+        res,
+        'Outcome recommendation is too long.',
+        'APPOINTMENT_OUTCOME_RECOMMENDATION_TOO_LONG'
+      );
+    case 'APPOINTMENT_OUTCOME_VISIBILITY_INVALID':
+      return badRequest(
+        res,
+        'Outcome visibility must be PRIVATE_PROVIDER, PROVIDER_ORG, or MEMBER_SUMMARY.',
+        'APPOINTMENT_OUTCOME_VISIBILITY_INVALID'
+      );
+    case 'APPOINTMENT_NOT_COMPLETED':
+      return conflict(
+        res,
+        'Notes and outcomes can be added only after the appointment is completed.',
+        'APPOINTMENT_NOT_COMPLETED'
+      );
     case 'APPOINTMENT_SLOT_ID_REQUIRED':
       return badRequest(
         res,
@@ -814,6 +940,261 @@ export async function listCurrentTherapistAppointmentRescheduleRequestsHandler(
     }
 
     logDetailedError('LIST THERAPIST RESCHEDULE REQUESTS ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function completeCurrentTherapistAppointmentHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+
+    const appointment = await completeCurrentTherapistAppointment(
+      ctx.orgId,
+      ctx.membershipId,
+      ctx.userId,
+      appointmentId
+    );
+
+    return res.json({
+      ok: true,
+      appointment,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('COMPLETE APPOINTMENT ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listCurrentTherapistAppointmentNotesHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+
+    const notes = await listCurrentTherapistAppointmentNotes(
+      ctx.orgId,
+      ctx.membershipId,
+      appointmentId
+    );
+
+    return res.json({
+      ok: true,
+      notes,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('LIST THERAPIST APPOINTMENT NOTES ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function createCurrentTherapistAppointmentNoteHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+    const input = parseAppointmentNoteInput(req.body);
+
+    const note = await createTherapistAppointmentNote({
+      providerOrgId: ctx.orgId,
+      therapistMembershipId: ctx.membershipId,
+      authorUserId: ctx.userId,
+      appointmentId,
+      visibility: input.visibility,
+      content: input.content,
+    });
+
+    return res.status(201).json({
+      ok: true,
+      note,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('CREATE THERAPIST APPOINTMENT NOTE ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listCurrentProviderOrgAppointmentNotesHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+
+    const notes = await listCurrentProviderOrgAppointmentNotes(
+      ctx.orgId,
+      appointmentId
+    );
+
+    return res.json({
+      ok: true,
+      notes,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('LIST PROVIDER APPOINTMENT NOTES ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listCurrentTherapistAppointmentOutcomesHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+
+    const outcomes = await listCurrentTherapistAppointmentOutcomes(
+      ctx.orgId,
+      ctx.membershipId,
+      appointmentId
+    );
+
+    return res.json({
+      ok: true,
+      outcomes,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('LIST THERAPIST APPOINTMENT OUTCOMES ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function createCurrentTherapistAppointmentOutcomeHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+    const input = parseAppointmentOutcomeInput(req.body);
+
+    const outcome = await createTherapistAppointmentOutcome({
+      providerOrgId: ctx.orgId,
+      therapistMembershipId: ctx.membershipId,
+      authorUserId: ctx.userId,
+      appointmentId,
+      visibility: input.visibility,
+      summary: input.summary,
+      recommendation: input.recommendation,
+    });
+
+    return res.status(201).json({
+      ok: true,
+      outcome,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('CREATE THERAPIST APPOINTMENT OUTCOME ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listCurrentProviderOrgAppointmentOutcomesHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+
+    const outcomes = await listCurrentProviderOrgAppointmentOutcomes(
+      ctx.orgId,
+      appointmentId
+    );
+
+    return res.json({
+      ok: true,
+      outcomes,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('LIST PROVIDER APPOINTMENT OUTCOMES ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function listCurrentMemberAppointmentOutcomesHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+
+    const outcomes = await listCurrentMemberAppointmentOutcomes(
+      ctx.membershipId,
+      appointmentId
+    );
+
+    return res.json({
+      ok: true,
+      outcomes,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    logDetailedError('LIST MEMBER APPOINTMENT OUTCOMES ERROR:', err);
     return internalServerError(res);
   }
 }
