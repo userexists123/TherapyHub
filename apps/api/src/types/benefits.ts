@@ -5,6 +5,12 @@ export type BenefitProgramSelectionStrategy =
   | 'HIGHEST_PRIORITY'
   | 'SOONEST_EXPIRY';
 
+export type BenefitQuotaPeriodUnit = 'ANNUAL' | 'MONTHLY' | 'QUARTERLY';
+
+export type BenefitRolloverPolicy = 'NO_ROLLOVER';
+
+export type BenefitQuotaWindowStatus = 'ACTIVE' | 'CLOSED';
+
 export type BenefitUsageLedgerEventType =
   | 'CONSUME'
   | 'RELEASE'
@@ -20,6 +26,10 @@ export interface BenefitProgram {
   priority: number;
   validFrom: Date;
   validUntil: Date;
+  quotaPeriodUnit: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth: number | null;
+  quotaPeriodAnchorDay: number | null;
+  rolloverPolicy: BenefitRolloverPolicy;
   isActive: boolean;
   metadata: BenefitProgramMetadata;
   createdAt: Date;
@@ -41,10 +51,38 @@ export interface EmployeeBenefitEnrollment {
   updatedAt: Date;
 }
 
+export interface BenefitQuotaWindow {
+  id: string;
+  orgId: string;
+  programId: string;
+  enrollmentId: string;
+  memberMembershipId: string;
+  windowStartsAt: Date;
+  windowEndsAt: Date;
+  sessionsAllowed: number;
+  sessionsUsed: number;
+  rolloverPolicy: BenefitRolloverPolicy;
+  rolloverSessions: number;
+  rolloverFromWindowId: string | null;
+  status: BenefitQuotaWindowStatus;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface BenefitEnrollmentSummary extends EmployeeBenefitEnrollment {
   programName: string;
   programDescription: string | null;
   programPriority: number;
+  quotaPeriodUnit: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth: number | null;
+  quotaPeriodAnchorDay: number | null;
+  rolloverPolicy: BenefitRolloverPolicy;
+  currentQuotaWindowId: string | null;
+  currentWindowStartsAt: Date | null;
+  currentWindowEndsAt: Date | null;
+  currentWindowSessionsAllowed: number | null;
+  currentWindowSessionsUsed: number | null;
+  currentWindowSessionsRemaining: number | null;
   memberUserId: string;
   memberEmail: string;
   memberFullName: string | null;
@@ -65,6 +103,7 @@ export interface BenefitUsageLedger {
   id: string;
   orgId: string;
   enrollmentId: string;
+  quotaWindowId: string | null;
   programId: string;
   memberMembershipId: string;
   appointmentId: string | null;
@@ -92,16 +131,36 @@ export function getBenefitSessionsRemaining(
   return Math.max(enrollment.sessionsAllowed - enrollment.sessionsUsed, 0);
 }
 
+export function getBenefitQuotaWindowSessionsRemaining(
+  window: Pick<BenefitQuotaWindow, 'sessionsAllowed' | 'sessionsUsed'>
+) {
+  return Math.max(window.sessionsAllowed - window.sessionsUsed, 0);
+}
+
 export function isBenefitEnrollmentBookable(
   enrollment: Pick<
-    EmployeeBenefitEnrollment,
-    'isActive' | 'validFrom' | 'validUntil' | 'sessionsUsed' | 'sessionsAllowed'
+    BenefitEnrollmentSummary,
+    | 'isActive'
+    | 'validFrom'
+    | 'validUntil'
+    | 'currentQuotaWindowId'
+    | 'currentWindowStartsAt'
+    | 'currentWindowEndsAt'
+    | 'currentWindowSessionsRemaining'
   >,
   at = new Date()
 ) {
   return (
     enrollment.isActive &&
     isBenefitWindowActive(enrollment.validFrom, enrollment.validUntil, at) &&
-    getBenefitSessionsRemaining(enrollment) > 0
+    !!enrollment.currentQuotaWindowId &&
+    !!enrollment.currentWindowStartsAt &&
+    !!enrollment.currentWindowEndsAt &&
+    isBenefitWindowActive(
+      enrollment.currentWindowStartsAt,
+      enrollment.currentWindowEndsAt,
+      at
+    ) &&
+    (enrollment.currentWindowSessionsRemaining ?? 0) > 0
   );
 }

@@ -241,12 +241,15 @@ export async function requestAppointment(
         throw new Error('MEMBER_MEMBERSHIP_NOT_FOUND');
       }
 
+      const appointmentId = randomUUID();
+
       const consumedEnrollment =
         bookingFundingType === 'ORG_BENEFIT'
           ? await consumeBenefitEnrollmentForBooking(
               memberOrgId,
               memberMembershipId,
-              trx
+              trx,
+              appointmentId
             )
           : null;
 
@@ -259,7 +262,7 @@ export async function requestAppointment(
       try {
         const createdAppointment = await createAppointment(
           {
-            id: randomUUID(),
+            id: appointmentId,
             orgId: slot.orgId,
             therapistId: slot.therapistId,
             availabilitySlotId: slot.id,
@@ -1018,7 +1021,8 @@ export async function declineCurrentTherapistAppointment(
 
     await releaseConsumedBenefitEnrollmentById(
       appointment.benefitEnrollmentId,
-      trx
+      trx,
+      appointment.id
     );
 
     const updated = await updateAppointment(
@@ -1050,6 +1054,8 @@ export async function declineCurrentTherapistAppointment(
           recipientMembershipId: appointment.recipientMembershipId,
           availabilitySlotId: appointment.availabilitySlotId,
           benefitEnrollmentId: appointment.benefitEnrollmentId,
+          bookingFundingType: appointment.bookingFundingType,
+          sponsorOrgId: appointment.sponsorOrgId,
           previousStatus: appointment.status,
           status: updated.status,
         },
@@ -1101,7 +1107,8 @@ export async function cancelCurrentMemberAppointment(
 
     await releaseConsumedBenefitEnrollmentById(
       appointment.benefitEnrollmentId,
-      trx
+      trx,
+      appointment.id
     );
 
     const updated = await updateAppointmentForMemberMembership(
@@ -1135,6 +1142,8 @@ export async function cancelCurrentMemberAppointment(
           recipientMembershipId: appointment.recipientMembershipId,
           availabilitySlotId: appointment.availabilitySlotId,
           benefitEnrollmentId: appointment.benefitEnrollmentId,
+          bookingFundingType: appointment.bookingFundingType,
+          sponsorOrgId: appointment.sponsorOrgId,
           previousStatus: appointment.status,
           status: updated.status,
           cancellationReason: 'Cancelled by member',

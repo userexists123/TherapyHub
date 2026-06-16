@@ -1,12 +1,13 @@
 import type {
   BenefitEnrollment,
   BenefitProgram,
+  BenefitQuotaWindow,
   BenefitUsageLedger,
   CurrentMemberBenefitSummary,
 } from '@/types/benefits';
 
 describe('benefit phase 13 frontend types', () => {
-  it('supports overlapping programs, selected enrollment, priority, and ledger entries', () => {
+  it('supports overlapping programs, selected enrollment, quota windows, and ledger entries', () => {
     const program: BenefitProgram = {
       id: 'program_1',
       orgId: 'org_1',
@@ -16,17 +17,39 @@ describe('benefit phase 13 frontend types', () => {
       priority: 100,
       validFrom: '2026-01-01T00:00:00.000Z',
       validUntil: '2026-12-31T23:59:59.999Z',
+      quotaPeriodUnit: 'ANNUAL',
+      quotaPeriodAnchorMonth: 1,
+      quotaPeriodAnchorDay: 1,
+      rolloverPolicy: 'NO_ROLLOVER',
       isActive: true,
       metadata: {},
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
 
-    const enrollment: BenefitEnrollment = {
-      id: 'enrollment_1',
+    const quotaWindow: BenefitQuotaWindow = {
+      id: 'window_1',
       orgId: 'org_1',
       programId: program.id,
+      enrollmentId: 'enrollment_1',
       memberMembershipId: 'membership_1',
+      windowStartsAt: '2026-01-01T00:00:00.000Z',
+      windowEndsAt: '2026-12-31T23:59:59.999Z',
+      sessionsAllowed: 6,
+      sessionsUsed: 1,
+      rolloverPolicy: 'NO_ROLLOVER',
+      rolloverSessions: 0,
+      rolloverFromWindowId: null,
+      status: 'ACTIVE',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-06-30T00:00:00.000Z',
+    };
+
+    const enrollment: BenefitEnrollment = {
+      id: quotaWindow.enrollmentId,
+      orgId: 'org_1',
+      programId: program.id,
+      memberMembershipId: quotaWindow.memberMembershipId,
       sessionsAllowed: 6,
       sessionsUsed: 1,
       validFrom: program.validFrom,
@@ -34,10 +57,20 @@ describe('benefit phase 13 frontend types', () => {
       isActive: true,
       selectedAt: '2026-06-28T00:00:00.000Z',
       createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-06-30T00:00:00.000Z',
       programName: program.name,
       programDescription: program.description,
       programPriority: program.priority,
+      quotaPeriodUnit: program.quotaPeriodUnit,
+      quotaPeriodAnchorMonth: program.quotaPeriodAnchorMonth,
+      quotaPeriodAnchorDay: program.quotaPeriodAnchorDay,
+      rolloverPolicy: program.rolloverPolicy,
+      currentQuotaWindowId: quotaWindow.id,
+      currentWindowStartsAt: quotaWindow.windowStartsAt,
+      currentWindowEndsAt: quotaWindow.windowEndsAt,
+      currentWindowSessionsAllowed: quotaWindow.sessionsAllowed,
+      currentWindowSessionsUsed: quotaWindow.sessionsUsed,
+      currentWindowSessionsRemaining: 5,
       memberUserId: 'user_1',
       memberEmail: 'member@example.com',
       memberFullName: 'Member User',
@@ -49,6 +82,7 @@ describe('benefit phase 13 frontend types', () => {
       id: 'ledger_1',
       orgId: 'org_1',
       enrollmentId: enrollment.id,
+      quotaWindowId: quotaWindow.id,
       programId: program.id,
       memberMembershipId: enrollment.memberMembershipId,
       appointmentId: 'appointment_1',
@@ -56,8 +90,11 @@ describe('benefit phase 13 frontend types', () => {
       quantity: 1,
       balanceAfter: 5,
       reason: 'booking.consume',
-      metadata: {},
-      createdAt: '2026-06-28T00:00:00.000Z',
+      metadata: {
+        windowStartsAt: quotaWindow.windowStartsAt,
+        windowEndsAt: quotaWindow.windowEndsAt,
+      },
+      createdAt: '2026-06-30T00:00:00.000Z',
       createdByUserId: null,
       createdByMembershipId: enrollment.memberMembershipId,
     };
@@ -66,13 +103,16 @@ describe('benefit phase 13 frontend types', () => {
       enrollment,
       enrollments: [enrollment],
       selectedEnrollment: enrollment,
-      sessionsRemaining: enrollment.sessionsRemaining,
+      sessionsRemaining: enrollment.currentWindowSessionsRemaining ?? 0,
       isCurrentlyActive: true,
       selectionStrategy: 'USER_SELECTED',
     };
 
     expect(summary.enrollments).toHaveLength(1);
     expect(summary.selectedEnrollment?.programPriority).toBe(100);
+    expect(summary.selectedEnrollment?.currentQuotaWindowId).toBe('window_1');
+    expect(program.rolloverPolicy).toBe('NO_ROLLOVER');
+    expect(ledgerEntry.quotaWindowId).toBe('window_1');
     expect(ledgerEntry.eventType).toBe('CONSUME');
     expect(ledgerEntry.balanceAfter).toBe(5);
   });

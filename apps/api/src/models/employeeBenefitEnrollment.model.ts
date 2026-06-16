@@ -53,6 +53,15 @@ function createEnrollmentSummaryBaseQuery(db: Knex | Knex.Transaction, orgId: st
       );
     })
     .join('User as user', 'user.id', 'membership.userId')
+    .leftJoin('BenefitQuotaWindow as currentWindow', function joinCurrentWindow(
+      this: Knex.JoinClause
+    ) {
+      this.on('currentWindow.enrollmentId', '=', 'enrollment.id')
+        .andOn('currentWindow.orgId', '=', 'enrollment.orgId')
+        .andOn('currentWindow.status', '=', db.raw('?', ['ACTIVE']))
+        .andOn('currentWindow.windowStartsAt', '<=', db.raw('now()'))
+        .andOn('currentWindow.windowEndsAt', '>=', db.raw('now()'));
+    })
     .where('enrollment.orgId', orgId)
     .select(
       'enrollment.id',
@@ -70,6 +79,21 @@ function createEnrollmentSummaryBaseQuery(db: Knex | Knex.Transaction, orgId: st
       'program.name as programName',
       'program.description as programDescription',
       'program.priority as programPriority',
+      'program.quotaPeriodUnit as quotaPeriodUnit',
+      'program.quotaPeriodAnchorMonth as quotaPeriodAnchorMonth',
+      'program.quotaPeriodAnchorDay as quotaPeriodAnchorDay',
+      'program.rolloverPolicy as rolloverPolicy',
+      'currentWindow.id as currentQuotaWindowId',
+      'currentWindow.windowStartsAt as currentWindowStartsAt',
+      'currentWindow.windowEndsAt as currentWindowEndsAt',
+      'currentWindow.sessionsAllowed as currentWindowSessionsAllowed',
+      'currentWindow.sessionsUsed as currentWindowSessionsUsed',
+      db.raw(
+        `case
+          when currentWindow."id" is null then null
+          else greatest(currentWindow."sessionsAllowed" - currentWindow."sessionsUsed", 0)
+        end as "currentWindowSessionsRemaining"`
+      ),
       'user.id as memberUserId',
       'user.email as memberEmail',
       'user.fullName as memberFullName',
@@ -81,8 +105,9 @@ function createEnrollmentSummaryBaseQuery(db: Knex | Knex.Transaction, orgId: st
           when enrollment."isActive" = true
            and enrollment."validFrom" <= now()
            and enrollment."validUntil" >= now()
-           and enrollment."sessionsUsed" < enrollment."sessionsAllowed"
            and program."isActive" = true
+           and currentWindow."id" is not null
+           and currentWindow."sessionsUsed" < currentWindow."sessionsAllowed"
           then true
           else false
         end as "isCurrentlyActive"`
@@ -219,15 +244,27 @@ export async function getSelectedBookableEmployeeBenefitEnrollmentForUpdate(
         'enrollment.orgId'
       );
     })
+    .join('BenefitQuotaWindow as currentWindow', function joinQuotaWindow(
+      this: Knex.JoinClause
+    ) {
+      this.on('currentWindow.enrollmentId', '=', 'enrollment.id').andOn(
+        'currentWindow.orgId',
+        '=',
+        'enrollment.orgId'
+      );
+    })
     .where('enrollment.orgId', orgId)
     .andWhere('enrollment.memberMembershipId', memberMembershipId)
     .andWhere('enrollment.isActive', true)
     .andWhere('program.isActive', true)
     .andWhere('enrollment.validFrom', '<=', now)
     .andWhere('enrollment.validUntil', '>=', now)
-    .andWhereRaw('enrollment."sessionsUsed" < enrollment."sessionsAllowed"')
+    .andWhere('currentWindow.status', 'ACTIVE')
+    .andWhere('currentWindow.windowStartsAt', '<=', now)
+    .andWhere('currentWindow.windowEndsAt', '>=', now)
+    .andWhereRaw('currentWindow."sessionsUsed" < currentWindow."sessionsAllowed"')
     .select('enrollment.*')
-    .forUpdate();
+    .forUpdate('enrollment');
 
   return (await orderEnrollmentSelection(query, strategy).first()) ?? null;
 }
@@ -242,6 +279,7 @@ export async function getBenefitEnrollmentSummaryById(
   return (
     (await createEnrollmentSummaryBaseQuery(db, orgId)
       .andWhere('enrollment.id', enrollmentId)
+      .orderBy('currentWindow.windowStartsAt', 'desc')
       .first()) ?? null
   );
 }
@@ -269,6 +307,7 @@ export async function listBenefitEnrollmentSummariesByOrg(
 
   return createEnrollmentSummaryBaseQuery(db, orgId).orderBy([
     { column: 'enrollment.createdAt', order: 'asc' },
+    { column: 'currentWindow.windowStartsAt', order: 'desc' },
   ]);
 }
 
@@ -286,6 +325,7 @@ export async function listBenefitEnrollmentSummariesByMemberMembershipId(
       { column: 'program.priority', order: 'desc' },
       { column: 'enrollment.validUntil', order: 'asc' },
       { column: 'enrollment.createdAt', order: 'asc' },
+      { column: 'currentWindow.windowStartsAt', order: 'desc' },
     ]);
 }
 

@@ -19,6 +19,12 @@ export type BenefitProgramSelectionStrategy =
   | 'HIGHEST_PRIORITY'
   | 'SOONEST_EXPIRY';
 
+export type BenefitQuotaPeriodUnit = 'ANNUAL' | 'MONTHLY' | 'QUARTERLY';
+
+export type BenefitRolloverPolicy = 'NO_ROLLOVER';
+
+export type BenefitQuotaWindowStatus = 'ACTIVE' | 'CLOSED';
+
 export type BenefitUsageLedgerEventType =
   | 'CONSUME'
   | 'RELEASE'
@@ -34,6 +40,10 @@ export type BenefitProgram = {
   priority: number;
   validFrom: string;
   validUntil: string;
+  quotaPeriodUnit: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth: number | null;
+  quotaPeriodAnchorDay: number | null;
+  rolloverPolicy: BenefitRolloverPolicy;
   isActive: boolean;
   metadata: Record<string, unknown>;
   createdAt: string;
@@ -65,6 +75,24 @@ export type BenefitMemberListResponse = {
   members: OrgBenefitMember[];
 };
 
+export type BenefitQuotaWindow = {
+  id: string;
+  orgId: string;
+  programId: string;
+  enrollmentId: string;
+  memberMembershipId: string;
+  windowStartsAt: string;
+  windowEndsAt: string;
+  sessionsAllowed: number;
+  sessionsUsed: number;
+  rolloverPolicy: BenefitRolloverPolicy;
+  rolloverSessions: number;
+  rolloverFromWindowId: string | null;
+  status: BenefitQuotaWindowStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type BenefitEnrollment = {
   id: string;
   orgId: string;
@@ -81,6 +109,16 @@ export type BenefitEnrollment = {
   programName: string;
   programDescription: string | null;
   programPriority: number;
+  quotaPeriodUnit: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth: number | null;
+  quotaPeriodAnchorDay: number | null;
+  rolloverPolicy: BenefitRolloverPolicy;
+  currentQuotaWindowId: string | null;
+  currentWindowStartsAt: string | null;
+  currentWindowEndsAt: string | null;
+  currentWindowSessionsAllowed: number | null;
+  currentWindowSessionsUsed: number | null;
+  currentWindowSessionsRemaining: number | null;
   memberUserId: string;
   memberEmail: string;
   memberFullName: string | null;
@@ -116,6 +154,7 @@ export type BenefitUsageLedger = {
   id: string;
   orgId: string;
   enrollmentId: string;
+  quotaWindowId: string | null;
   programId: string;
   memberMembershipId: string;
   appointmentId: string | null;

@@ -9,6 +9,12 @@ import {
   updateBenefitProgram,
 } from '../models/benefitProgram.model';
 import {
+  createBenefitQuotaWindow,
+  findBenefitQuotaWindowForEnrollmentPeriodForUpdate,
+  getActiveBenefitQuotaWindowForEnrollmentForUpdate,
+  updateBenefitQuotaWindow,
+} from '../models/benefitQuotaWindow.model';
+import {
   clearSelectedBenefitEnrollmentsForMember,
   createEmployeeBenefitEnrollment,
   deleteEmployeeBenefitEnrollment,
@@ -33,16 +39,22 @@ import {
   getOrganizationById,
   isConsumerOrganizationType,
 } from '../models/organization.model';
+import { hasRole } from '../auth/roles';
 import type {
   BenefitEnrollmentSummary,
   BenefitProgram,
   BenefitProgramSelectionStrategy,
+  BenefitQuotaPeriodUnit,
+  BenefitQuotaWindow,
+  BenefitRolloverPolicy,
   BenefitUsageLedger,
   CurrentMemberBenefitSummary,
   EmployeeBenefitEnrollment,
 } from '../types/benefits';
-import { isBenefitEnrollmentBookable } from '../types/benefits';
-import { hasRole } from '../auth/roles';
+import {
+  getBenefitQuotaWindowSessionsRemaining,
+  isBenefitEnrollmentBookable,
+} from '../types/benefits';
 import { writeAuditLog, type AuditActor } from './auditLog.service';
 
 export type CreateBenefitProgramInput = {
@@ -52,6 +64,10 @@ export type CreateBenefitProgramInput = {
   priority?: number;
   validFrom: Date;
   validUntil: Date;
+  quotaPeriodUnit?: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth?: number | null;
+  quotaPeriodAnchorDay?: number | null;
+  rolloverPolicy?: BenefitRolloverPolicy;
   isActive?: boolean;
 };
 
@@ -62,6 +78,10 @@ export type UpdateBenefitProgramInput = {
   priority?: number;
   validFrom?: Date;
   validUntil?: Date;
+  quotaPeriodUnit?: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth?: number | null;
+  quotaPeriodAnchorDay?: number | null;
+  rolloverPolicy?: BenefitRolloverPolicy;
   isActive?: boolean;
 };
 
@@ -108,6 +128,12 @@ export type ConsumerOrgPrivacySafeAnalytics = {
 const DEFAULT_BENEFIT_SELECTION_STRATEGY: BenefitProgramSelectionStrategy =
   'USER_SELECTED';
 
+const BENEFIT_QUOTA_PERIOD_MONTHS: Record<BenefitQuotaPeriodUnit, number> = {
+  ANNUAL: 12,
+  QUARTERLY: 3,
+  MONTHLY: 1,
+};
+
 async function assertConsumerOrganization(orgId: string, trx?: Knex.Transaction) {
   const org = await getOrganizationById(orgId, trx);
 
@@ -128,6 +154,12 @@ async function getOrganizationIfPresent(orgId: string, trx?: Knex.Transaction) {
   return org;
 }
 
+function assertSessionsAllowed(sessionsAllowed: number) {
+  if (!Number.isInteger(sessionsAllowed) || sessionsAllowed <= 0) {
+    throw new Error('BENEFIT_SESSIONS_ALLOWED_INVALID');
+  }
+}
+
 function assertBenefitProgramDateRange(validFrom: Date, validUntil: Date) {
   if (validUntil <= validFrom) {
     throw new Error('BENEFIT_PROGRAM_DATE_RANGE_INVALID');
@@ -140,6 +172,38 @@ function assertBenefitProgramPriority(priority: number | undefined) {
     (!Number.isInteger(priority) || priority < 0 || priority > 100000)
   ) {
     throw new Error('BENEFIT_PROGRAM_PRIORITY_INVALID');
+  }
+}
+
+function assertQuotaPeriodUnit(quotaPeriodUnit: BenefitQuotaPeriodUnit) {
+  if (!['ANNUAL', 'MONTHLY', 'QUARTERLY'].includes(quotaPeriodUnit)) {
+    throw new Error('BENEFIT_QUOTA_PERIOD_UNIT_INVALID');
+  }
+}
+
+function assertRolloverPolicy(rolloverPolicy: BenefitRolloverPolicy) {
+  if (rolloverPolicy !== 'NO_ROLLOVER') {
+    throw new Error('BENEFIT_ROLLOVER_POLICY_UNSUPPORTED');
+  }
+}
+
+function assertQuotaAnchorMonth(anchorMonth: number | null | undefined) {
+  if (
+    anchorMonth !== null &&
+    anchorMonth !== undefined &&
+    (!Number.isInteger(anchorMonth) || anchorMonth < 1 || anchorMonth > 12)
+  ) {
+    throw new Error('BENEFIT_QUOTA_ANCHOR_MONTH_INVALID');
+  }
+}
+
+function assertQuotaAnchorDay(anchorDay: number | null | undefined) {
+  if (
+    anchorDay !== null &&
+    anchorDay !== undefined &&
+    (!Number.isInteger(anchorDay) || anchorDay < 1 || anchorDay > 31)
+  ) {
+    throw new Error('BENEFIT_QUOTA_ANCHOR_DAY_INVALID');
   }
 }
 
@@ -156,10 +220,31 @@ function toUtilizationRate(used: number, allowed: number): number {
   return Math.round((used / allowed) * 1000) / 10;
 }
 
-function getSessionsRemaining(
-  enrollment: Pick<EmployeeBenefitEnrollment, 'sessionsAllowed' | 'sessionsUsed'>
-) {
-  return Math.max(enrollment.sessionsAllowed - enrollment.sessionsUsed, 0);
+function normalizeProgramQuotaSettings(input: {
+  validFrom: Date;
+  quotaPeriodUnit?: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth?: number | null;
+  quotaPeriodAnchorDay?: number | null;
+  rolloverPolicy?: BenefitRolloverPolicy;
+}) {
+  const quotaPeriodUnit = input.quotaPeriodUnit ?? 'ANNUAL';
+  const quotaPeriodAnchorMonth =
+    input.quotaPeriodAnchorMonth ?? input.validFrom.getUTCMonth() + 1;
+  const quotaPeriodAnchorDay =
+    input.quotaPeriodAnchorDay ?? input.validFrom.getUTCDate();
+  const rolloverPolicy = input.rolloverPolicy ?? 'NO_ROLLOVER';
+
+  assertQuotaPeriodUnit(quotaPeriodUnit);
+  assertQuotaAnchorMonth(quotaPeriodAnchorMonth);
+  assertQuotaAnchorDay(quotaPeriodAnchorDay);
+  assertRolloverPolicy(rolloverPolicy);
+
+  return {
+    quotaPeriodUnit,
+    quotaPeriodAnchorMonth,
+    quotaPeriodAnchorDay,
+    rolloverPolicy,
+  };
 }
 
 function getBenefitUsageAuditAction(eventType: BenefitUsageLedger['eventType']) {
@@ -178,9 +263,174 @@ function getBenefitUsageAuditAction(eventType: BenefitUsageLedger['eventType']) 
   return 'benefit_usage.reset' as const;
 }
 
+function addMonthsUtc(date: Date, months: number) {
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  const day = date.getUTCDate();
+  const hours = date.getUTCHours();
+  const minutes = date.getUTCMinutes();
+  const seconds = date.getUTCSeconds();
+  const milliseconds = date.getUTCMilliseconds();
+
+  const targetFirstDay = new Date(
+    Date.UTC(year, month + months, 1, hours, minutes, seconds, milliseconds)
+  );
+
+  const lastDayOfTargetMonth = new Date(
+    Date.UTC(
+      targetFirstDay.getUTCFullYear(),
+      targetFirstDay.getUTCMonth() + 1,
+      0
+    )
+  ).getUTCDate();
+
+  targetFirstDay.setUTCDate(Math.min(day, lastDayOfTargetMonth));
+
+  return targetFirstDay;
+}
+
+function getQuotaWindowPeriod(input: {
+  enrollment: Pick<EmployeeBenefitEnrollment, 'validFrom' | 'validUntil'>;
+  program: Pick<BenefitProgram, 'quotaPeriodUnit'>;
+  at: Date;
+}) {
+  const { enrollment, program, at } = input;
+  const periodMonths = BENEFIT_QUOTA_PERIOD_MONTHS[program.quotaPeriodUnit];
+
+  if (at < enrollment.validFrom || at > enrollment.validUntil) {
+    throw new Error('BENEFIT_ENROLLMENT_INACTIVE');
+  }
+
+  let windowStartsAt = enrollment.validFrom;
+  let windowEndsAt = addMonthsUtc(windowStartsAt, periodMonths);
+
+  while (windowEndsAt <= at && windowEndsAt < enrollment.validUntil) {
+    windowStartsAt = windowEndsAt;
+    windowEndsAt = addMonthsUtc(windowStartsAt, periodMonths);
+  }
+
+  if (windowEndsAt > enrollment.validUntil) {
+    windowEndsAt = enrollment.validUntil;
+  }
+
+  if (windowEndsAt <= windowStartsAt) {
+    throw new Error('BENEFIT_QUOTA_WINDOW_RANGE_INVALID');
+  }
+
+  return {
+    windowStartsAt,
+    windowEndsAt,
+  };
+}
+
+async function closeExpiredQuotaWindowsForEnrollment(input: {
+  orgId: string;
+  enrollmentId: string;
+  now: Date;
+  trx: Knex.Transaction;
+}) {
+  await input.trx('BenefitQuotaWindow')
+    .where({
+      orgId: input.orgId,
+      enrollmentId: input.enrollmentId,
+      status: 'ACTIVE',
+    })
+    .andWhere('windowEndsAt', '<', input.now)
+    .update({
+      status: 'CLOSED',
+      updatedAt: input.now,
+    });
+}
+
+async function ensureCurrentQuotaWindowForEnrollment(input: {
+  orgId: string;
+  enrollment: EmployeeBenefitEnrollment;
+  program: BenefitProgram;
+  now: Date;
+  trx: Knex.Transaction;
+}): Promise<BenefitQuotaWindow> {
+  await closeExpiredQuotaWindowsForEnrollment({
+    orgId: input.orgId,
+    enrollmentId: input.enrollment.id,
+    now: input.now,
+    trx: input.trx,
+  });
+
+  const activeWindow = await getActiveBenefitQuotaWindowForEnrollmentForUpdate(
+    input.orgId,
+    input.enrollment.id,
+    input.now,
+    input.trx
+  );
+
+  if (activeWindow) {
+    return activeWindow;
+  }
+
+  const period = getQuotaWindowPeriod({
+    enrollment: input.enrollment,
+    program: input.program,
+    at: input.now,
+  });
+
+  const existingWindow =
+    await findBenefitQuotaWindowForEnrollmentPeriodForUpdate(
+      input.orgId,
+      input.enrollment.id,
+      period.windowStartsAt,
+      period.windowEndsAt,
+      input.trx
+    );
+
+  if (existingWindow) {
+    if (existingWindow.status !== 'ACTIVE') {
+      const reopened = await updateBenefitQuotaWindow(
+        input.orgId,
+        existingWindow.id,
+        {
+          status: 'ACTIVE',
+        },
+        input.trx
+      );
+
+      if (!reopened) {
+        throw new Error('BENEFIT_QUOTA_WINDOW_NOT_FOUND');
+      }
+
+      return reopened;
+    }
+
+    return existingWindow;
+  }
+
+  const now = new Date();
+
+  return createBenefitQuotaWindow(
+    {
+      id: randomUUID(),
+      orgId: input.orgId,
+      programId: input.program.id,
+      enrollmentId: input.enrollment.id,
+      memberMembershipId: input.enrollment.memberMembershipId,
+      windowStartsAt: period.windowStartsAt,
+      windowEndsAt: period.windowEndsAt,
+      sessionsAllowed: input.program.sessionsAllowed,
+      sessionsUsed: 0,
+      rolloverPolicy: input.program.rolloverPolicy,
+      rolloverSessions: 0,
+      rolloverFromWindowId: null,
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+    },
+    input.trx
+  );
+}
+
 async function writeBenefitUsageLedger(input: {
   orgId: string;
   enrollment: EmployeeBenefitEnrollment;
+  quotaWindowId: string | null;
   appointmentId: string | null;
   eventType: BenefitUsageLedger['eventType'];
   quantity: number;
@@ -197,6 +447,7 @@ async function writeBenefitUsageLedger(input: {
       id: randomUUID(),
       orgId: input.orgId,
       enrollmentId: input.enrollment.id,
+      quotaWindowId: input.quotaWindowId,
       programId: input.enrollment.programId,
       memberMembershipId: input.enrollment.memberMembershipId,
       appointmentId: input.appointmentId,
@@ -221,6 +472,7 @@ async function writeBenefitUsageLedger(input: {
       targetId: entry.id,
       metadata: {
         enrollmentId: entry.enrollmentId,
+        quotaWindowId: entry.quotaWindowId,
         programId: entry.programId,
         memberMembershipId: entry.memberMembershipId,
         appointmentId: entry.appointmentId,
@@ -249,8 +501,17 @@ export async function createBenefitProgramForOrg(
   actor?: AuditActor
 ): Promise<BenefitProgram> {
   await assertConsumerOrganization(orgId);
+  assertSessionsAllowed(input.sessionsAllowed);
   assertBenefitProgramDateRange(input.validFrom, input.validUntil);
   assertBenefitProgramPriority(input.priority);
+
+  const quotaSettings = normalizeProgramQuotaSettings({
+    validFrom: input.validFrom,
+    quotaPeriodUnit: input.quotaPeriodUnit,
+    quotaPeriodAnchorMonth: input.quotaPeriodAnchorMonth,
+    quotaPeriodAnchorDay: input.quotaPeriodAnchorDay,
+    rolloverPolicy: input.rolloverPolicy,
+  });
 
   const now = new Date();
 
@@ -263,6 +524,10 @@ export async function createBenefitProgramForOrg(
     priority: input.priority ?? 0,
     validFrom: input.validFrom,
     validUntil: input.validUntil,
+    quotaPeriodUnit: quotaSettings.quotaPeriodUnit,
+    quotaPeriodAnchorMonth: quotaSettings.quotaPeriodAnchorMonth,
+    quotaPeriodAnchorDay: quotaSettings.quotaPeriodAnchorDay,
+    rolloverPolicy: quotaSettings.rolloverPolicy,
     isActive: input.isActive ?? true,
     metadata: {},
     createdAt: now,
@@ -281,6 +546,10 @@ export async function createBenefitProgramForOrg(
       priority: program.priority,
       validFrom: program.validFrom.toISOString(),
       validUntil: program.validUntil.toISOString(),
+      quotaPeriodUnit: program.quotaPeriodUnit,
+      quotaPeriodAnchorMonth: program.quotaPeriodAnchorMonth,
+      quotaPeriodAnchorDay: program.quotaPeriodAnchorDay,
+      rolloverPolicy: program.rolloverPolicy,
       isActive: program.isActive,
     },
   });
@@ -295,6 +564,11 @@ export async function updateBenefitProgramForOrg(
   actor?: AuditActor
 ): Promise<BenefitProgram> {
   await assertConsumerOrganization(orgId);
+
+  if (input.sessionsAllowed !== undefined) {
+    assertSessionsAllowed(input.sessionsAllowed);
+  }
+
   assertBenefitProgramPriority(input.priority);
 
   const existing = await getBenefitProgramById(orgId, programId);
@@ -302,12 +576,28 @@ export async function updateBenefitProgramForOrg(
     throw new Error('BENEFIT_PROGRAM_NOT_FOUND');
   }
 
-  assertBenefitProgramDateRange(
-    input.validFrom ?? existing.validFrom,
-    input.validUntil ?? existing.validUntil
-  );
+  const validFrom = input.validFrom ?? existing.validFrom;
+  const validUntil = input.validUntil ?? existing.validUntil;
 
-  const updated = await updateBenefitProgram(orgId, programId, input);
+  assertBenefitProgramDateRange(validFrom, validUntil);
+
+  const quotaSettings = normalizeProgramQuotaSettings({
+    validFrom,
+    quotaPeriodUnit: input.quotaPeriodUnit ?? existing.quotaPeriodUnit,
+    quotaPeriodAnchorMonth:
+      input.quotaPeriodAnchorMonth ?? existing.quotaPeriodAnchorMonth,
+    quotaPeriodAnchorDay:
+      input.quotaPeriodAnchorDay ?? existing.quotaPeriodAnchorDay,
+    rolloverPolicy: input.rolloverPolicy ?? existing.rolloverPolicy,
+  });
+
+  const updated = await updateBenefitProgram(orgId, programId, {
+    ...input,
+    quotaPeriodUnit: quotaSettings.quotaPeriodUnit,
+    quotaPeriodAnchorMonth: quotaSettings.quotaPeriodAnchorMonth,
+    quotaPeriodAnchorDay: quotaSettings.quotaPeriodAnchorDay,
+    rolloverPolicy: quotaSettings.rolloverPolicy,
+  });
 
   if (!updated) {
     throw new Error('BENEFIT_PROGRAM_NOT_FOUND');
@@ -330,6 +620,14 @@ export async function updateBenefitProgramForOrg(
       validFrom: updated.validFrom.toISOString(),
       previousValidUntil: existing.validUntil.toISOString(),
       validUntil: updated.validUntil.toISOString(),
+      previousQuotaPeriodUnit: existing.quotaPeriodUnit,
+      quotaPeriodUnit: updated.quotaPeriodUnit,
+      previousQuotaPeriodAnchorMonth: existing.quotaPeriodAnchorMonth,
+      quotaPeriodAnchorMonth: updated.quotaPeriodAnchorMonth,
+      previousQuotaPeriodAnchorDay: existing.quotaPeriodAnchorDay,
+      quotaPeriodAnchorDay: updated.quotaPeriodAnchorDay,
+      previousRolloverPolicy: existing.rolloverPolicy,
+      rolloverPolicy: updated.rolloverPolicy,
       previousIsActive: existing.isActive,
       isActive: updated.isActive,
     },
@@ -375,7 +673,7 @@ export async function getConsumerOrgPrivacySafeAnalytics(
   const db = getDb();
   const now = new Date();
 
-  const [memberRow, programRow, enrollmentRow, appointmentStats] =
+  const [memberRow, programRow, enrollmentRow, activeWindowRow, appointmentStats] =
     await Promise.all([
       db('OrgMembership as membership')
         .where('membership.orgId', orgId)
@@ -432,11 +730,19 @@ export async function getConsumerOrgPrivacySafeAnalytics(
             )`,
             [now, now]
           ),
+        }),
+
+      db('BenefitQuotaWindow as quotaWindow')
+        .where('quotaWindow.orgId', orgId)
+        .where('quotaWindow.status', 'ACTIVE')
+        .andWhere('quotaWindow.windowStartsAt', '<=', now)
+        .andWhere('quotaWindow.windowEndsAt', '>=', now)
+        .first({
           totalSessionsAllowed: db.raw(
-            'coalesce(sum(enrollment."sessionsAllowed"), 0)'
+            'coalesce(sum(quotaWindow."sessionsAllowed"), 0)'
           ),
           totalSessionsUsed: db.raw(
-            'coalesce(sum(enrollment."sessionsUsed"), 0)'
+            'coalesce(sum(quotaWindow."sessionsUsed"), 0)'
           ),
         }),
 
@@ -444,9 +750,9 @@ export async function getConsumerOrgPrivacySafeAnalytics(
     ]);
 
   const totalSessionsAllowed = toSafeNumber(
-    enrollmentRow?.totalSessionsAllowed
+    activeWindowRow?.totalSessionsAllowed
   );
-  const totalSessionsUsed = toSafeNumber(enrollmentRow?.totalSessionsUsed);
+  const totalSessionsUsed = toSafeNumber(activeWindowRow?.totalSessionsUsed);
   const totalSessionsRemaining = Math.max(
     totalSessionsAllowed - totalSessionsUsed,
     0
@@ -522,6 +828,8 @@ export async function assignBenefitEnrollmentForOrg(
       throw new Error('BENEFIT_PROGRAM_INACTIVE');
     }
 
+    assertRolloverPolicy(program.rolloverPolicy);
+
     const existing = await getEmployeeBenefitEnrollmentByMemberAndProgram(
       orgId,
       input.memberMembershipId,
@@ -530,10 +838,10 @@ export async function assignBenefitEnrollmentForOrg(
     );
 
     const now = new Date();
-    let enrollmentId: string;
+    let enrollment: EmployeeBenefitEnrollment;
 
     if (!existing) {
-      const created = await createEmployeeBenefitEnrollment(
+      enrollment = await createEmployeeBenefitEnrollment(
         {
           id: randomUUID(),
           orgId,
@@ -550,20 +858,12 @@ export async function assignBenefitEnrollmentForOrg(
         },
         trx
       );
-
-      enrollmentId = created.id;
     } else {
-      const nextSessionsUsed = Math.min(
-        existing.sessionsUsed,
-        program.sessionsAllowed
-      );
-
       const updated = await updateEmployeeBenefitEnrollment(
         orgId,
         existing.id,
         {
           sessionsAllowed: program.sessionsAllowed,
-          sessionsUsed: nextSessionsUsed,
           validFrom: program.validFrom,
           validUntil: program.validUntil,
           isActive: true,
@@ -576,7 +876,7 @@ export async function assignBenefitEnrollmentForOrg(
         throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
       }
 
-      enrollmentId = updated.id;
+      enrollment = updated;
     }
 
     if (input.selected) {
@@ -586,19 +886,35 @@ export async function assignBenefitEnrollmentForOrg(
         trx
       );
 
-      await updateEmployeeBenefitEnrollment(
+      const selected = await updateEmployeeBenefitEnrollment(
         orgId,
-        enrollmentId,
+        enrollment.id,
         {
           selectedAt: now,
         },
         trx
       );
+
+      if (!selected) {
+        throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+      }
+
+      enrollment = selected;
+    }
+
+    if (enrollment.validFrom <= now && enrollment.validUntil >= now) {
+      await ensureCurrentQuotaWindowForEnrollment({
+        orgId,
+        enrollment,
+        program,
+        now,
+        trx,
+      });
     }
 
     const summary = await getBenefitEnrollmentSummaryById(
       orgId,
-      enrollmentId,
+      enrollment.id,
       trx
     );
 
@@ -622,6 +938,16 @@ export async function assignBenefitEnrollmentForOrg(
           selectedAt: summary.selectedAt?.toISOString() ?? null,
           validFrom: summary.validFrom.toISOString(),
           validUntil: summary.validUntil.toISOString(),
+          quotaPeriodUnit: summary.quotaPeriodUnit,
+          currentQuotaWindowId: summary.currentQuotaWindowId,
+          currentWindowStartsAt:
+            summary.currentWindowStartsAt?.toISOString() ?? null,
+          currentWindowEndsAt: summary.currentWindowEndsAt?.toISOString() ?? null,
+          currentWindowSessionsAllowed: summary.currentWindowSessionsAllowed,
+          currentWindowSessionsUsed: summary.currentWindowSessionsUsed,
+          currentWindowSessionsRemaining:
+            summary.currentWindowSessionsRemaining,
+          rolloverPolicy: summary.rolloverPolicy,
           isActive: summary.isActive,
         },
       },
@@ -671,6 +997,22 @@ export async function selectBenefitEnrollmentForOrg(
       throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
     }
 
+    const program = await getBenefitProgramById(orgId, updated.programId, trx);
+
+    if (!program) {
+      throw new Error('BENEFIT_PROGRAM_NOT_FOUND');
+    }
+
+    if (updated.validFrom <= selectedAt && updated.validUntil >= selectedAt) {
+      await ensureCurrentQuotaWindowForEnrollment({
+        orgId,
+        enrollment: updated,
+        program,
+        now: selectedAt,
+        trx,
+      });
+    }
+
     const summary = await getBenefitEnrollmentSummaryById(
       orgId,
       enrollment.id,
@@ -692,6 +1034,7 @@ export async function selectBenefitEnrollmentForOrg(
           programId: summary.programId,
           memberMembershipId: summary.memberMembershipId,
           selectedAt: selectedAt.toISOString(),
+          currentQuotaWindowId: summary.currentQuotaWindowId,
         },
       },
       trx
@@ -719,7 +1062,10 @@ export async function unassignBenefitEnrollmentForOrg(
       throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
     }
 
-    if (enrollment.sessionsUsed > 0) {
+    const sessionsUsed =
+      enrollment.currentWindowSessionsUsed ?? enrollment.sessionsUsed;
+
+    if (sessionsUsed > 0 || enrollment.sessionsUsed > 0) {
       throw new Error('BENEFIT_ENROLLMENT_HAS_USAGE');
     }
 
@@ -748,6 +1094,8 @@ export async function unassignBenefitEnrollmentForOrg(
           selectedAt: enrollment.selectedAt?.toISOString() ?? null,
           validFrom: enrollment.validFrom.toISOString(),
           validUntil: enrollment.validUntil.toISOString(),
+          currentQuotaWindowId: enrollment.currentQuotaWindowId,
+          currentWindowSessionsUsed: enrollment.currentWindowSessionsUsed,
           isActive: enrollment.isActive,
         },
       },
@@ -775,7 +1123,10 @@ export async function getCurrentMemberBenefitSummary(
     enrollment: selectedEnrollment,
     enrollments,
     selectedEnrollment,
-    sessionsRemaining: selectedEnrollment?.sessionsRemaining ?? 0,
+    sessionsRemaining:
+      selectedEnrollment?.currentWindowSessionsRemaining ??
+      selectedEnrollment?.sessionsRemaining ??
+      0,
     isCurrentlyActive: selectedEnrollment
       ? isBenefitEnrollmentBookable(selectedEnrollment)
       : false,
@@ -786,7 +1137,8 @@ export async function getCurrentMemberBenefitSummary(
 export async function consumeBenefitEnrollmentForBooking(
   orgId: string,
   memberMembershipId: string,
-  trx: Knex.Transaction
+  trx: Knex.Transaction,
+  appointmentId?: string | null
 ): Promise<BenefitEnrollmentSummary | null> {
   const org = await getOrganizationIfPresent(orgId, trx);
 
@@ -809,44 +1161,94 @@ export async function consumeBenefitEnrollmentForBooking(
     throw new Error('BENEFIT_ENROLLMENT_INACTIVE');
   }
 
+  const program = await getBenefitProgramById(orgId, enrollment.programId, trx);
+
+  if (!program || !program.isActive) {
+    throw new Error('BENEFIT_PROGRAM_INACTIVE');
+  }
+
+  assertRolloverPolicy(program.rolloverPolicy);
+
   const now = new Date();
 
   if (enrollment.validFrom > now || enrollment.validUntil < now) {
     throw new Error('BENEFIT_ENROLLMENT_INACTIVE');
   }
 
-  if (enrollment.sessionsUsed >= enrollment.sessionsAllowed) {
+  const quotaWindow = await ensureCurrentQuotaWindowForEnrollment({
+    orgId,
+    enrollment,
+    program,
+    now,
+    trx,
+  });
+
+  if (quotaWindow.status !== 'ACTIVE') {
+    throw new Error('BENEFIT_QUOTA_WINDOW_INACTIVE');
+  }
+
+  if (quotaWindow.windowStartsAt > now || quotaWindow.windowEndsAt < now) {
+    throw new Error('BENEFIT_QUOTA_WINDOW_INACTIVE');
+  }
+
+  if (quotaWindow.sessionsUsed >= quotaWindow.sessionsAllowed) {
     throw new Error('BENEFIT_ENROLLMENT_EXHAUSTED');
   }
 
-  const nextSessionsUsed = enrollment.sessionsUsed + 1;
-  const balanceAfter = Math.max(enrollment.sessionsAllowed - nextSessionsUsed, 0);
+  const nextWindowSessionsUsed = quotaWindow.sessionsUsed + 1;
+  const windowBalanceAfter = Math.max(
+    quotaWindow.sessionsAllowed - nextWindowSessionsUsed,
+    0
+  );
 
-  const updated = await updateEmployeeBenefitEnrollment(
+  const updatedWindow = await updateBenefitQuotaWindow(
     orgId,
-    enrollment.id,
+    quotaWindow.id,
     {
-      sessionsUsed: nextSessionsUsed,
+      sessionsUsed: nextWindowSessionsUsed,
     },
     trx
   );
 
-  if (!updated) {
+  if (!updatedWindow) {
+    throw new Error('BENEFIT_QUOTA_WINDOW_NOT_FOUND');
+  }
+
+  const nextEnrollmentSessionsUsed = enrollment.sessionsUsed + 1;
+
+  const updatedEnrollment = await updateEmployeeBenefitEnrollment(
+    orgId,
+    enrollment.id,
+    {
+      sessionsUsed: nextEnrollmentSessionsUsed,
+    },
+    trx
+  );
+
+  if (!updatedEnrollment) {
     throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
   }
 
   await writeBenefitUsageLedger({
     orgId,
     enrollment,
-    appointmentId: null,
+    quotaWindowId: quotaWindow.id,
+    appointmentId: appointmentId ?? null,
     eventType: 'CONSUME',
     quantity: 1,
-    balanceAfter,
+    balanceAfter: windowBalanceAfter,
     reason: 'booking.consume',
     metadata: {
       selectionStrategy: DEFAULT_BENEFIT_SELECTION_STRATEGY,
-      previousSessionsUsed: enrollment.sessionsUsed,
-      sessionsUsed: nextSessionsUsed,
+      quotaPeriodUnit: program.quotaPeriodUnit,
+      windowStartsAt: quotaWindow.windowStartsAt.toISOString(),
+      windowEndsAt: quotaWindow.windowEndsAt.toISOString(),
+      previousWindowSessionsUsed: quotaWindow.sessionsUsed,
+      windowSessionsUsed: nextWindowSessionsUsed,
+      previousEnrollmentSessionsUsed: enrollment.sessionsUsed,
+      enrollmentSessionsUsed: nextEnrollmentSessionsUsed,
+      rolloverPolicy: quotaWindow.rolloverPolicy,
+      rolloverSessions: quotaWindow.rolloverSessions,
     },
     actor: {
       userId: null,
@@ -868,9 +1270,53 @@ export async function consumeBenefitEnrollmentForBooking(
   return summary;
 }
 
+async function findConsumableLedgerForRelease(input: {
+  benefitEnrollmentId: string;
+  appointmentId?: string | null;
+  trx: Knex.Transaction;
+}): Promise<BenefitUsageLedger | null> {
+  const consumeQuery = input.trx<BenefitUsageLedger>('BenefitUsageLedger')
+    .where({
+      enrollmentId: input.benefitEnrollmentId,
+      eventType: 'CONSUME',
+    })
+    .orderBy('createdAt', 'desc')
+    .orderBy('id', 'desc');
+
+  if (input.appointmentId) {
+    consumeQuery.andWhere({ appointmentId: input.appointmentId });
+  }
+
+  const consumeEntries = await consumeQuery;
+
+  for (const consumeEntry of consumeEntries) {
+    const releaseQuery = input.trx<BenefitUsageLedger>('BenefitUsageLedger')
+      .where({
+        enrollmentId: input.benefitEnrollmentId,
+        eventType: 'RELEASE',
+      })
+      .andWhere('createdAt', '>=', consumeEntry.createdAt);
+
+    if (input.appointmentId) {
+      releaseQuery.andWhere({ appointmentId: input.appointmentId });
+    } else if (consumeEntry.appointmentId) {
+      releaseQuery.andWhere({ appointmentId: consumeEntry.appointmentId });
+    }
+
+    const releaseEntry = await releaseQuery.first();
+
+    if (!releaseEntry) {
+      return consumeEntry;
+    }
+  }
+
+  return null;
+}
+
 export async function releaseConsumedBenefitEnrollmentById(
   benefitEnrollmentId: string | null,
-  trx: Knex.Transaction
+  trx: Knex.Transaction,
+  appointmentId?: string | null
 ): Promise<void> {
   if (!benefitEnrollmentId) {
     return;
@@ -881,21 +1327,68 @@ export async function releaseConsumedBenefitEnrollmentById(
     .forUpdate()
     .first();
 
-  if (!enrollment || enrollment.sessionsUsed <= 0) {
+  if (!enrollment) {
     return;
   }
 
-  const nextSessionsUsed = enrollment.sessionsUsed - 1;
-  const balanceAfter = getSessionsRemaining({
-    sessionsAllowed: enrollment.sessionsAllowed,
-    sessionsUsed: nextSessionsUsed,
+  const consumeLedger = await findConsumableLedgerForRelease({
+    benefitEnrollmentId,
+    appointmentId: appointmentId ?? null,
+    trx,
   });
+
+  if (!consumeLedger) {
+    return;
+  }
+
+  let quotaWindow: BenefitQuotaWindow | null = null;
+
+  if (consumeLedger.quotaWindowId) {
+    quotaWindow =
+      (await trx<BenefitQuotaWindow>('BenefitQuotaWindow')
+        .where({
+          id: consumeLedger.quotaWindowId,
+          orgId: enrollment.orgId,
+        })
+        .forUpdate()
+        .first()) ?? null;
+  }
+
+  if (!quotaWindow) {
+    quotaWindow = await getActiveBenefitQuotaWindowForEnrollmentForUpdate(
+      enrollment.orgId,
+      enrollment.id,
+      new Date(),
+      trx
+    );
+  }
+
+  if (!quotaWindow || quotaWindow.sessionsUsed <= 0) {
+    return;
+  }
+
+  const nextWindowSessionsUsed = quotaWindow.sessionsUsed - 1;
+  const windowBalanceAfter = getBenefitQuotaWindowSessionsRemaining({
+    sessionsAllowed: quotaWindow.sessionsAllowed,
+    sessionsUsed: nextWindowSessionsUsed,
+  });
+
+  await updateBenefitQuotaWindow(
+    enrollment.orgId,
+    quotaWindow.id,
+    {
+      sessionsUsed: nextWindowSessionsUsed,
+    },
+    trx
+  );
+
+  const nextEnrollmentSessionsUsed = Math.max(enrollment.sessionsUsed - 1, 0);
 
   await updateEmployeeBenefitEnrollment(
     enrollment.orgId,
     enrollment.id,
     {
-      sessionsUsed: nextSessionsUsed,
+      sessionsUsed: nextEnrollmentSessionsUsed,
     },
     trx
   );
@@ -903,14 +1396,20 @@ export async function releaseConsumedBenefitEnrollmentById(
   await writeBenefitUsageLedger({
     orgId: enrollment.orgId,
     enrollment,
-    appointmentId: null,
+    quotaWindowId: quotaWindow.id,
+    appointmentId: appointmentId ?? consumeLedger.appointmentId ?? null,
     eventType: 'RELEASE',
     quantity: -1,
-    balanceAfter,
+    balanceAfter: windowBalanceAfter,
     reason: 'booking.release',
     metadata: {
-      previousSessionsUsed: enrollment.sessionsUsed,
-      sessionsUsed: nextSessionsUsed,
+      consumeLedgerId: consumeLedger.id,
+      previousWindowSessionsUsed: quotaWindow.sessionsUsed,
+      windowSessionsUsed: nextWindowSessionsUsed,
+      previousEnrollmentSessionsUsed: enrollment.sessionsUsed,
+      enrollmentSessionsUsed: nextEnrollmentSessionsUsed,
+      windowStartsAt: quotaWindow.windowStartsAt.toISOString(),
+      windowEndsAt: quotaWindow.windowEndsAt.toISOString(),
     },
     actor: null,
     trx,

@@ -9,6 +9,7 @@ export interface CreateBenefitUsageLedgerInput {
   id: string;
   orgId: string;
   enrollmentId: string;
+  quotaWindowId: string | null;
   programId: string;
   memberMembershipId: string;
   appointmentId: string | null;
