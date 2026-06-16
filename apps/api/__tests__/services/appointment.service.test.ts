@@ -12,6 +12,10 @@ jest.mock('../../src/models/availabilitySlot.model', () => ({
   getAvailabilitySlotByIdGlobalForUpdate: jest.fn(),
 }));
 
+jest.mock('../../src/services/availabilityRule.service', () => ({
+  materializeGeneratedAvailabilitySlot: jest.fn(),
+}));
+
 jest.mock('../../src/models/therapist.model', () => ({
   getTherapistById: jest.fn(),
   getTherapistByMembershipId: jest.fn(),
@@ -70,6 +74,7 @@ jest.mock('../../src/services/auditLog.service', () => ({
 import { randomUUID } from 'crypto';
 import { getDb } from '../../src/db/knex';
 import { getAvailabilitySlotByIdGlobalForUpdate } from '../../src/models/availabilitySlot.model';
+import { materializeGeneratedAvailabilitySlot } from '../../src/services/availabilityRule.service';
 import {
   getTherapistById,
   getTherapistByMembershipId,
@@ -106,6 +111,9 @@ const mockedRandomUUID = jest.mocked(randomUUID);
 const mockedGetDb = jest.mocked(getDb);
 const mockedGetAvailabilitySlotByIdGlobalForUpdate = jest.mocked(
   getAvailabilitySlotByIdGlobalForUpdate
+);
+const mockedMaterializeGeneratedAvailabilitySlot = jest.mocked(
+  materializeGeneratedAvailabilitySlot
 );
 const mockedGetTherapistById = jest.mocked(getTherapistById);
 const mockedGetTherapistByMembershipId = jest.mocked(getTherapistByMembershipId);
@@ -149,6 +157,9 @@ function mockRandomUUID(value: string) {
 }
 
 const trx = {} as Knex.Transaction;
+
+const APPOINTMENT_ID = '10000000-0000-4000-8000-000000000001';
+const RESCHEDULE_REQUEST_ID = '20000000-0000-4000-8000-000000000001';
 
 const lock = {
   key: 'lock:availability-slot:slot_1',
@@ -223,6 +234,16 @@ const consumedEnrollment = {
   programName: 'Core plan',
   programDescription: null,
   programPriority: 0,
+  quotaPeriodUnit: 'ANNUAL' as const,
+  quotaPeriodAnchorMonth: 1,
+  quotaPeriodAnchorDay: 1,
+  rolloverPolicy: 'NO_ROLLOVER' as const,
+  currentQuotaWindowId: 'quota_window_1',
+  currentWindowStartsAt: new Date(Date.now() - 60 * 60 * 1000),
+  currentWindowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  currentWindowSessionsAllowed: 3,
+  currentWindowSessionsUsed: 1,
+  currentWindowSessionsRemaining: 2,
   memberUserId: 'member_user_1',
   memberEmail: 'member@example.com',
   memberFullName: 'Member One',
@@ -231,7 +252,7 @@ const consumedEnrollment = {
 };
 
 const appointment = {
-  id: 'appointment_1',
+  id: APPOINTMENT_ID,
   orgId: 'provider_org_1',
   therapistId: 'therapist_1',
   availabilitySlotId: 'slot_1',
@@ -254,9 +275,9 @@ const appointment = {
 };
 
 const openRescheduleRequest = {
-  id: 'reschedule_request_1',
+  id: RESCHEDULE_REQUEST_ID,
   orgId: 'provider_org_1',
-  appointmentId: 'appointment_1',
+  appointmentId: APPOINTMENT_ID,
   oldAvailabilitySlotId: 'slot_1',
   requestedAvailabilitySlotId: 'slot_2',
   oldStartsAt: futureStart,
@@ -289,11 +310,12 @@ describe('requestAppointment', () => {
   beforeEach(() => {
     jest.clearAllMocks();
 
-    mockRandomUUID('appointment_1');
+    mockRandomUUID(APPOINTMENT_ID);
     arrangeTransaction();
 
     mockedAcquireRedisLock.mockResolvedValue(lock);
     mockedGetAvailabilitySlotByIdGlobalForUpdate.mockResolvedValue(slot);
+    mockedMaterializeGeneratedAvailabilitySlot.mockResolvedValue(null);
     mockedGetTherapistById.mockResolvedValue(therapist);
     mockedFindSlotBlockingAppointmentByAvailabilitySlotId.mockResolvedValue(null);
     mockedGetMembershipById.mockResolvedValue(memberMembership);
@@ -327,6 +349,8 @@ describe('requestAppointment', () => {
       trx
     );
 
+    expect(mockedMaterializeGeneratedAvailabilitySlot).not.toHaveBeenCalled();
+
     expect(mockedGetTherapistById).toHaveBeenCalledWith(
       'provider_org_1',
       'therapist_1',
@@ -348,12 +372,13 @@ describe('requestAppointment', () => {
     expect(mockedConsumeBenefitEnrollmentForBooking).toHaveBeenCalledWith(
       'member_org_1',
       'member_membership_1',
-      trx
+      trx,
+      APPOINTMENT_ID
     );
 
     expect(mockedCreateAppointment).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: 'appointment_1',
+        id: APPOINTMENT_ID,
         orgId: 'provider_org_1',
         therapistId: 'therapist_1',
         availabilitySlotId: 'slot_1',
@@ -377,7 +402,7 @@ describe('requestAppointment', () => {
         orgId: 'provider_org_1',
         action: 'appointment.created',
         targetType: 'Appointment',
-        targetId: 'appointment_1',
+        targetId: APPOINTMENT_ID,
       }),
       trx
     );
@@ -386,8 +411,33 @@ describe('requestAppointment', () => {
     expect(mockedReleaseRedisLock).toHaveBeenCalledWith(lock);
     expect(createdAppointment).toEqual(
       expect.objectContaining({
-        id: 'appointment_1',
+        id: APPOINTMENT_ID,
       })
+    );
+  });
+
+  it('materializes a generated availability slot when the concrete slot is not already stored', async () => {
+    mockedGetAvailabilitySlotByIdGlobalForUpdate.mockResolvedValue(null);
+    mockedMaterializeGeneratedAvailabilitySlot.mockResolvedValue(slot);
+
+    await requestAppointment({
+      memberOrgId: 'member_org_1',
+      memberMembershipId: 'member_membership_1',
+      availabilitySlotId: 'slot_1',
+      bookingFundingType: 'PERSONAL',
+    });
+
+    expect(mockedMaterializeGeneratedAvailabilitySlot).toHaveBeenCalledWith(
+      'slot_1',
+      trx
+    );
+
+    expect(mockedCreateAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        availabilitySlotId: 'slot_1',
+        bookingFundingType: 'PERSONAL',
+      }),
+      trx
     );
   });
 
@@ -472,7 +522,7 @@ describe('appointment reschedule requests', () => {
   beforeEach(() => {
     jest.clearAllMocks();
 
-    mockRandomUUID('reschedule_request_1');
+    mockRandomUUID(RESCHEDULE_REQUEST_ID);
     arrangeTransaction();
 
     mockedAcquireRedisLock.mockResolvedValue({
@@ -483,6 +533,7 @@ describe('appointment reschedule requests', () => {
     mockedGetAppointmentByIdForUpdate.mockResolvedValue(appointment);
     mockedGetAppointmentById.mockResolvedValue(appointment);
     mockedGetAvailabilitySlotByIdGlobalForUpdate.mockResolvedValue(requestedSlot);
+    mockedMaterializeGeneratedAvailabilitySlot.mockResolvedValue(null);
     mockedFindSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment.mockResolvedValue(
       null
     );
@@ -505,7 +556,7 @@ describe('appointment reschedule requests', () => {
       orgId: 'provider_org_1',
       userId: 'member_user_1',
       membershipId: 'member_membership_1',
-      appointmentId: 'appointment_1',
+      appointmentId: APPOINTMENT_ID,
       requestedAvailabilitySlotId: 'slot_2',
     });
 
@@ -519,13 +570,13 @@ describe('appointment reschedule requests', () => {
 
     expect(mockedGetAppointmentByIdForUpdate).toHaveBeenCalledWith(
       'provider_org_1',
-      'appointment_1',
+      APPOINTMENT_ID,
       trx
     );
 
     expect(mockedFindOpenRescheduleRequestForAppointment).toHaveBeenCalledWith(
       'provider_org_1',
-      'appointment_1',
+      APPOINTMENT_ID,
       trx
     );
 
@@ -536,13 +587,13 @@ describe('appointment reschedule requests', () => {
 
     expect(
       mockedFindSlotBlockingAppointmentByAvailabilitySlotIdExcludingAppointment
-    ).toHaveBeenCalledWith('provider_org_1', 'slot_2', 'appointment_1', trx);
+    ).toHaveBeenCalledWith('provider_org_1', 'slot_2', APPOINTMENT_ID, trx);
 
     expect(mockedCreateAppointmentRescheduleRequest).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: 'reschedule_request_1',
+        id: RESCHEDULE_REQUEST_ID,
         orgId: 'provider_org_1',
-        appointmentId: 'appointment_1',
+        appointmentId: APPOINTMENT_ID,
         oldAvailabilitySlotId: 'slot_1',
         requestedAvailabilitySlotId: 'slot_2',
         oldStartsAt: futureStart,
@@ -562,7 +613,7 @@ describe('appointment reschedule requests', () => {
         orgId: 'provider_org_1',
         action: 'appointment_reschedule.requested',
         targetType: 'AppointmentRescheduleRequest',
-        targetId: 'reschedule_request_1',
+        targetId: RESCHEDULE_REQUEST_ID,
       }),
       trx
     );
@@ -574,7 +625,7 @@ describe('appointment reschedule requests', () => {
 
     expect(request).toEqual(
       expect.objectContaining({
-        id: 'reschedule_request_1',
+        id: RESCHEDULE_REQUEST_ID,
         status: 'requested',
       })
     );
@@ -585,7 +636,7 @@ describe('appointment reschedule requests', () => {
       orgId: 'provider_org_1',
       userId: 'therapist_user_1',
       membershipId: 'therapist_membership_1',
-      appointmentId: 'appointment_1',
+      appointmentId: APPOINTMENT_ID,
       requestedAvailabilitySlotId: 'slot_2',
     });
 
@@ -623,7 +674,7 @@ describe('appointment reschedule requests', () => {
         orgId: 'provider_org_1',
         userId: 'member_user_1',
         membershipId: 'member_membership_1',
-        appointmentId: 'appointment_1',
+        appointmentId: APPOINTMENT_ID,
         requestedAvailabilitySlotId: 'slot_2',
       })
     ).rejects.toThrow('RESCHEDULE_REQUEST_ALREADY_OPEN');
@@ -638,7 +689,7 @@ describe('appointment reschedule requests', () => {
         orgId: 'provider_org_1',
         userId: 'member_user_1',
         membershipId: 'member_membership_1',
-        appointmentId: 'appointment_1',
+        appointmentId: APPOINTMENT_ID,
         requestedAvailabilitySlotId: 'slot_1',
       })
     ).rejects.toThrow('RESCHEDULE_SLOT_UNCHANGED');
@@ -657,7 +708,7 @@ describe('appointment reschedule requests', () => {
         orgId: 'provider_org_1',
         userId: 'member_user_1',
         membershipId: 'member_membership_1',
-        appointmentId: 'appointment_1',
+        appointmentId: APPOINTMENT_ID,
         requestedAvailabilitySlotId: 'slot_2',
       })
     ).rejects.toThrow('RESCHEDULE_SLOT_THERAPIST_MISMATCH');
@@ -673,16 +724,16 @@ describe('appointment reschedule requests', () => {
     const requests = await listCurrentMemberAppointmentRescheduleRequests(
       'provider_org_1',
       'member_membership_1',
-      'appointment_1'
+      APPOINTMENT_ID
     );
 
     expect(mockedGetAppointmentById).toHaveBeenCalledWith(
       'provider_org_1',
-      'appointment_1'
+      APPOINTMENT_ID
     );
     expect(mockedListRescheduleRequestsForAppointment).toHaveBeenCalledWith(
       'provider_org_1',
-      'appointment_1'
+      APPOINTMENT_ID
     );
     expect(requests).toEqual([openRescheduleRequest]);
   });
@@ -710,20 +761,20 @@ describe('appointment reschedule requests', () => {
       orgId: 'provider_org_1',
       userId: 'therapist_user_1',
       membershipId: 'therapist_membership_1',
-      appointmentId: 'appointment_1',
-      requestId: 'reschedule_request_1',
+      appointmentId: APPOINTMENT_ID,
+      requestId: RESCHEDULE_REQUEST_ID,
       reason: 'Works for me',
     });
 
     expect(mockedGetAppointmentRescheduleRequestByIdForUpdate).toHaveBeenCalledWith(
       'provider_org_1',
-      'reschedule_request_1',
+      RESCHEDULE_REQUEST_ID,
       trx
     );
 
     expect(mockedUpdateAppointment).toHaveBeenCalledWith(
       'provider_org_1',
-      'appointment_1',
+      APPOINTMENT_ID,
       {
         availabilitySlotId: 'slot_2',
         startsAt: requestedStart,
@@ -735,7 +786,7 @@ describe('appointment reschedule requests', () => {
 
     expect(mockedUpdateAppointmentRescheduleRequest).toHaveBeenCalledWith(
       'provider_org_1',
-      'reschedule_request_1',
+      RESCHEDULE_REQUEST_ID,
       expect.objectContaining({
         status: 'accepted',
         responderUserId: 'therapist_user_1',
@@ -750,9 +801,9 @@ describe('appointment reschedule requests', () => {
         orgId: 'provider_org_1',
         action: 'appointment_reschedule.accepted',
         targetType: 'AppointmentRescheduleRequest',
-        targetId: 'reschedule_request_1',
+        targetId: RESCHEDULE_REQUEST_ID,
         metadata: expect.objectContaining({
-          appointmentId: 'appointment_1',
+          appointmentId: APPOINTMENT_ID,
           previousAvailabilitySlotId: 'slot_1',
           requestedAvailabilitySlotId: 'slot_2',
           benefitEnrollmentId: 'enrollment_1',
@@ -780,8 +831,8 @@ describe('appointment reschedule requests', () => {
         orgId: 'provider_org_1',
         userId: 'member_user_1',
         membershipId: 'member_membership_1',
-        appointmentId: 'appointment_1',
-        requestId: 'reschedule_request_1',
+        appointmentId: APPOINTMENT_ID,
+        requestId: RESCHEDULE_REQUEST_ID,
       })
     ).rejects.toThrow('FORBIDDEN');
 

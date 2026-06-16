@@ -1,7 +1,12 @@
 import type { Knex } from 'knex';
 import { getDb } from '../db/knex';
 import { scopedToOrg } from '../utils/orgScope';
-import type { BenefitProgram, BenefitProgramMetadata } from '../types/benefits';
+import type {
+  BenefitProgram,
+  BenefitProgramMetadata,
+  BenefitQuotaPeriodUnit,
+  BenefitRolloverPolicy,
+} from '../types/benefits';
 
 export interface CreateBenefitProgramInput {
   id: string;
@@ -12,6 +17,10 @@ export interface CreateBenefitProgramInput {
   priority: number;
   validFrom: Date;
   validUntil: Date;
+  quotaPeriodUnit: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth: number | null;
+  quotaPeriodAnchorDay: number | null;
+  rolloverPolicy: BenefitRolloverPolicy;
   isActive: boolean;
   metadata: BenefitProgramMetadata;
   createdAt: Date;
@@ -25,6 +34,10 @@ export interface BenefitProgramPatch {
   priority?: number;
   validFrom?: Date;
   validUntil?: Date;
+  quotaPeriodUnit?: BenefitQuotaPeriodUnit;
+  quotaPeriodAnchorMonth?: number | null;
+  quotaPeriodAnchorDay?: number | null;
+  rolloverPolicy?: BenefitRolloverPolicy;
   isActive?: boolean;
   metadata?: BenefitProgramMetadata;
 }

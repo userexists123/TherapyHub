@@ -11,12 +11,18 @@ jest.mock('../../src/models/benefitProgram.model', () => ({
   updateBenefitProgram: jest.fn(),
 }));
 
+jest.mock('../../src/models/benefitQuotaWindow.model', () => ({
+  createBenefitQuotaWindow: jest.fn(),
+  findBenefitQuotaWindowForEnrollmentPeriodForUpdate: jest.fn(),
+  getActiveBenefitQuotaWindowForEnrollmentForUpdate: jest.fn(),
+  updateBenefitQuotaWindow: jest.fn(),
+}));
+
 jest.mock('../../src/models/employeeBenefitEnrollment.model', () => ({
   clearSelectedBenefitEnrollmentsForMember: jest.fn(),
   createEmployeeBenefitEnrollment: jest.fn(),
   deleteEmployeeBenefitEnrollment: jest.fn(),
   getBenefitEnrollmentSummaryById: jest.fn(),
-  getBenefitEnrollmentSummaryByMemberMembershipId: jest.fn(),
   getEmployeeBenefitEnrollmentByIdForUpdate: jest.fn(),
   getEmployeeBenefitEnrollmentByMemberAndProgram: jest.fn(),
   getSelectedBookableEmployeeBenefitEnrollmentForUpdate: jest.fn(),
@@ -53,6 +59,11 @@ jest.mock('../../src/services/auditLog.service', () => ({
 }));
 
 import { getOrganizationById } from '../../src/models/organization.model';
+import { getBenefitProgramById } from '../../src/models/benefitProgram.model';
+import {
+  getActiveBenefitQuotaWindowForEnrollmentForUpdate,
+  updateBenefitQuotaWindow,
+} from '../../src/models/benefitQuotaWindow.model';
 import {
   getBenefitEnrollmentSummaryById,
   getSelectedBookableEmployeeBenefitEnrollmentForUpdate,
@@ -63,6 +74,11 @@ import { writeAuditLog } from '../../src/services/auditLog.service';
 import { consumeBenefitEnrollmentForBooking } from '../../src/services/benefit.service';
 
 const mockedGetOrganizationById = jest.mocked(getOrganizationById);
+const mockedGetBenefitProgramById = jest.mocked(getBenefitProgramById);
+const mockedGetActiveBenefitQuotaWindowForEnrollmentForUpdate = jest.mocked(
+  getActiveBenefitQuotaWindowForEnrollmentForUpdate
+);
+const mockedUpdateBenefitQuotaWindow = jest.mocked(updateBenefitQuotaWindow);
 const mockedGetSelectedBookableEmployeeBenefitEnrollmentForUpdate = jest.mocked(
   getSelectedBookableEmployeeBenefitEnrollmentForUpdate
 );
@@ -77,7 +93,17 @@ const mockedCreateBenefitUsageLedgerEntry = jest.mocked(
 );
 const mockedWriteAuditLog = jest.mocked(writeAuditLog);
 
-const trx = {} as Knex.Transaction;
+function createMockTransaction(): Knex.Transaction {
+  const chain = {
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    update: jest.fn().mockResolvedValue(0),
+  };
+
+  return jest.fn(() => chain) as unknown as Knex.Transaction;
+}
+
+const trx = createMockTransaction();
 
 const validFrom = new Date(Date.now() - 60 * 60 * 1000);
 const validUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -97,12 +123,59 @@ const enrollment = {
   updatedAt: new Date(),
 };
 
+const program = {
+  id: 'program_1',
+  orgId: 'company_org_1',
+  name: 'Core plan',
+  description: null,
+  sessionsAllowed: 3,
+  priority: 0,
+  validFrom,
+  validUntil,
+  quotaPeriodUnit: 'ANNUAL' as const,
+  quotaPeriodAnchorMonth: validFrom.getUTCMonth() + 1,
+  quotaPeriodAnchorDay: validFrom.getUTCDate(),
+  rolloverPolicy: 'NO_ROLLOVER' as const,
+  isActive: true,
+  metadata: {},
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
+const quotaWindow = {
+  id: 'quota_window_1',
+  orgId: 'company_org_1',
+  programId: 'program_1',
+  enrollmentId: 'enrollment_1',
+  memberMembershipId: 'member_membership_1',
+  windowStartsAt: validFrom,
+  windowEndsAt: validUntil,
+  sessionsAllowed: 3,
+  sessionsUsed: 1,
+  rolloverPolicy: 'NO_ROLLOVER' as const,
+  rolloverSessions: 0,
+  rolloverFromWindowId: null,
+  status: 'ACTIVE' as const,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
 const summary = {
   ...enrollment,
   sessionsUsed: 2,
   programName: 'Core plan',
   programDescription: null,
   programPriority: 0,
+  quotaPeriodUnit: 'ANNUAL' as const,
+  quotaPeriodAnchorMonth: validFrom.getUTCMonth() + 1,
+  quotaPeriodAnchorDay: validFrom.getUTCDate(),
+  rolloverPolicy: 'NO_ROLLOVER' as const,
+  currentQuotaWindowId: 'quota_window_1',
+  currentWindowStartsAt: validFrom,
+  currentWindowEndsAt: validUntil,
+  currentWindowSessionsAllowed: 3,
+  currentWindowSessionsUsed: 2,
+  currentWindowSessionsRemaining: 1,
   memberUserId: 'member_user_1',
   memberEmail: 'member@example.com',
   memberFullName: 'Member One',
@@ -130,9 +203,22 @@ describe('consumeBenefitEnrollmentForBooking', () => {
       enrollment
     );
 
+    mockedGetBenefitProgramById.mockResolvedValue(program);
+
+    mockedGetActiveBenefitQuotaWindowForEnrollmentForUpdate.mockResolvedValue(
+      quotaWindow
+    );
+
+    mockedUpdateBenefitQuotaWindow.mockResolvedValue({
+      ...quotaWindow,
+      sessionsUsed: 2,
+      updatedAt: new Date(),
+    });
+
     mockedUpdateEmployeeBenefitEnrollment.mockResolvedValue({
       ...enrollment,
       sessionsUsed: 2,
+      updatedAt: new Date(),
     });
 
     mockedGetBenefitEnrollmentSummaryById.mockResolvedValue(summary);
@@ -154,17 +240,41 @@ describe('consumeBenefitEnrollmentForBooking', () => {
     });
   });
 
-  it('increments sessionsUsed for a valid company-org enrollment under row lock and writes a usage ledger entry', async () => {
+  it('consumes from the selected active quota window under row lock and writes a usage ledger entry', async () => {
     const result = await consumeBenefitEnrollmentForBooking(
       'company_org_1',
       'member_membership_1',
       trx
     );
 
-    expect(mockedGetSelectedBookableEmployeeBenefitEnrollmentForUpdate).toHaveBeenCalledWith(
+    expect(
+      mockedGetSelectedBookableEmployeeBenefitEnrollmentForUpdate
+    ).toHaveBeenCalledWith(
       'company_org_1',
       'member_membership_1',
       'USER_SELECTED',
+      trx
+    );
+
+    expect(mockedGetBenefitProgramById).toHaveBeenCalledWith(
+      'company_org_1',
+      'program_1',
+      trx
+    );
+
+    expect(
+      mockedGetActiveBenefitQuotaWindowForEnrollmentForUpdate
+    ).toHaveBeenCalledWith(
+      'company_org_1',
+      'enrollment_1',
+      expect.any(Date),
+      trx
+    );
+
+    expect(mockedUpdateBenefitQuotaWindow).toHaveBeenCalledWith(
+      'company_org_1',
+      'quota_window_1',
+      { sessionsUsed: 2 },
       trx
     );
 
@@ -179,6 +289,7 @@ describe('consumeBenefitEnrollmentForBooking', () => {
       expect.objectContaining({
         orgId: 'company_org_1',
         enrollmentId: 'enrollment_1',
+        quotaWindowId: 'quota_window_1',
         programId: 'program_1',
         memberMembershipId: 'member_membership_1',
         appointmentId: null,
@@ -204,6 +315,24 @@ describe('consumeBenefitEnrollmentForBooking', () => {
     expect(result).toEqual(summary);
   });
 
+  it('attaches appointmentId to the quota ledger entry when booking passes one', async () => {
+    await consumeBenefitEnrollmentForBooking(
+      'company_org_1',
+      'member_membership_1',
+      trx,
+      'appointment_1'
+    );
+
+    expect(mockedCreateBenefitUsageLedgerEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appointmentId: 'appointment_1',
+        quotaWindowId: 'quota_window_1',
+        eventType: 'CONSUME',
+      }),
+      trx
+    );
+  });
+
   it('does not require benefit quota for provider org bookings', async () => {
     mockedGetOrganizationById.mockResolvedValue({
       id: 'clinic_org_1',
@@ -224,16 +353,22 @@ describe('consumeBenefitEnrollmentForBooking', () => {
     );
 
     expect(result).toBeNull();
+
     expect(
       mockedGetSelectedBookableEmployeeBenefitEnrollmentForUpdate
     ).not.toHaveBeenCalled();
+    expect(mockedGetBenefitProgramById).not.toHaveBeenCalled();
+    expect(
+      mockedGetActiveBenefitQuotaWindowForEnrollmentForUpdate
+    ).not.toHaveBeenCalled();
+    expect(mockedUpdateBenefitQuotaWindow).not.toHaveBeenCalled();
     expect(mockedUpdateEmployeeBenefitEnrollment).not.toHaveBeenCalled();
     expect(mockedCreateBenefitUsageLedgerEntry).not.toHaveBeenCalled();
   });
 
-  it('blocks booking when quota is exhausted', async () => {
-    mockedGetSelectedBookableEmployeeBenefitEnrollmentForUpdate.mockResolvedValue({
-      ...enrollment,
+  it('blocks booking when the selected active quota window is exhausted', async () => {
+    mockedGetActiveBenefitQuotaWindowForEnrollmentForUpdate.mockResolvedValue({
+      ...quotaWindow,
       sessionsAllowed: 3,
       sessionsUsed: 3,
     });
@@ -246,6 +381,7 @@ describe('consumeBenefitEnrollmentForBooking', () => {
       )
     ).rejects.toThrow('BENEFIT_ENROLLMENT_EXHAUSTED');
 
+    expect(mockedUpdateBenefitQuotaWindow).not.toHaveBeenCalled();
     expect(mockedUpdateEmployeeBenefitEnrollment).not.toHaveBeenCalled();
     expect(mockedCreateBenefitUsageLedgerEntry).not.toHaveBeenCalled();
   });
@@ -263,6 +399,8 @@ describe('consumeBenefitEnrollmentForBooking', () => {
       )
     ).rejects.toThrow('BENEFIT_ENROLLMENT_REQUIRED');
 
+    expect(mockedGetBenefitProgramById).not.toHaveBeenCalled();
+    expect(mockedUpdateBenefitQuotaWindow).not.toHaveBeenCalled();
     expect(mockedUpdateEmployeeBenefitEnrollment).not.toHaveBeenCalled();
     expect(mockedCreateBenefitUsageLedgerEntry).not.toHaveBeenCalled();
   });
@@ -281,6 +419,7 @@ describe('consumeBenefitEnrollmentForBooking', () => {
       )
     ).rejects.toThrow('BENEFIT_ENROLLMENT_INACTIVE');
 
+    expect(mockedUpdateBenefitQuotaWindow).not.toHaveBeenCalled();
     expect(mockedUpdateEmployeeBenefitEnrollment).not.toHaveBeenCalled();
     expect(mockedCreateBenefitUsageLedgerEntry).not.toHaveBeenCalled();
   });
@@ -300,7 +439,55 @@ describe('consumeBenefitEnrollmentForBooking', () => {
       )
     ).rejects.toThrow('BENEFIT_ENROLLMENT_INACTIVE');
 
+    expect(mockedUpdateBenefitQuotaWindow).not.toHaveBeenCalled();
     expect(mockedUpdateEmployeeBenefitEnrollment).not.toHaveBeenCalled();
     expect(mockedCreateBenefitUsageLedgerEntry).not.toHaveBeenCalled();
+  });
+
+  it('blocks booking when the benefit program is inactive', async () => {
+    mockedGetBenefitProgramById.mockResolvedValue({
+      ...program,
+      isActive: false,
+    });
+
+    await expect(
+      consumeBenefitEnrollmentForBooking(
+        'company_org_1',
+        'member_membership_1',
+        trx
+      )
+    ).rejects.toThrow('BENEFIT_PROGRAM_INACTIVE');
+
+    expect(mockedUpdateBenefitQuotaWindow).not.toHaveBeenCalled();
+    expect(mockedUpdateEmployeeBenefitEnrollment).not.toHaveBeenCalled();
+    expect(mockedCreateBenefitUsageLedgerEntry).not.toHaveBeenCalled();
+  });
+
+  it('creates or resolves the active quota window before consuming quota', async () => {
+    expect(
+      mockedGetActiveBenefitQuotaWindowForEnrollmentForUpdate
+    ).not.toHaveBeenCalled();
+
+    await consumeBenefitEnrollmentForBooking(
+      'company_org_1',
+      'member_membership_1',
+      trx
+    );
+
+    expect(
+      mockedGetActiveBenefitQuotaWindowForEnrollmentForUpdate
+    ).toHaveBeenCalledWith(
+      'company_org_1',
+      'enrollment_1',
+      expect.any(Date),
+      trx
+    );
+
+    expect(mockedUpdateBenefitQuotaWindow).toHaveBeenCalledWith(
+      'company_org_1',
+      'quota_window_1',
+      { sessionsUsed: 2 },
+      trx
+    );
   });
 });

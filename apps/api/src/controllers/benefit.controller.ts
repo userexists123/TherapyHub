@@ -20,6 +20,10 @@ import {
   unassignBenefitEnrollmentForOrg,
   updateBenefitProgramForOrg,
 } from '../services/benefit.service';
+import type {
+  BenefitQuotaPeriodUnit,
+  BenefitRolloverPolicy,
+} from '../types/benefits';
 
 function parseDateValue(value: unknown, code: string): Date {
   if (typeof value !== 'string' || !value.trim()) {
@@ -49,6 +53,74 @@ function parseNonNegativeInteger(value: unknown, code: string): number {
   }
 
   return value;
+}
+
+function parseOptionalAnchorMonth(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 12) {
+    throw new Error('BENEFIT_QUOTA_ANCHOR_MONTH_INVALID');
+  }
+
+  return value;
+}
+
+function parseOptionalAnchorDay(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 31) {
+    throw new Error('BENEFIT_QUOTA_ANCHOR_DAY_INVALID');
+  }
+
+  return value;
+}
+
+function parseQuotaPeriodUnit(value: unknown): BenefitQuotaPeriodUnit {
+  if (value === undefined || value === null || value === '') {
+    return 'ANNUAL';
+  }
+
+  if (value !== 'ANNUAL' && value !== 'MONTHLY' && value !== 'QUARTERLY') {
+    throw new Error('BENEFIT_QUOTA_PERIOD_UNIT_INVALID');
+  }
+
+  return value;
+}
+
+function parseOptionalQuotaPeriodUnit(
+  value: unknown
+): BenefitQuotaPeriodUnit | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  return parseQuotaPeriodUnit(value);
+}
+
+function parseRolloverPolicy(value: unknown): BenefitRolloverPolicy {
+  if (value === undefined || value === null || value === '') {
+    return 'NO_ROLLOVER';
+  }
+
+  if (value !== 'NO_ROLLOVER') {
+    throw new Error('BENEFIT_ROLLOVER_POLICY_UNSUPPORTED');
+  }
+
+  return value;
+}
+
+function parseOptionalRolloverPolicy(
+  value: unknown
+): BenefitRolloverPolicy | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  return parseRolloverPolicy(value);
 }
 
 function parseCreateBenefitProgramInput(body: Request['body']) {
@@ -97,6 +169,12 @@ function parseCreateBenefitProgramInput(body: Request['body']) {
         : 0,
     validFrom,
     validUntil,
+    quotaPeriodUnit: parseQuotaPeriodUnit(payload.quotaPeriodUnit),
+    quotaPeriodAnchorMonth: parseOptionalAnchorMonth(
+      payload.quotaPeriodAnchorMonth
+    ),
+    quotaPeriodAnchorDay: parseOptionalAnchorDay(payload.quotaPeriodAnchorDay),
+    rolloverPolicy: parseRolloverPolicy(payload.rolloverPolicy),
     isActive: payload.isActive === false ? false : true,
   };
 }
@@ -110,6 +188,10 @@ function parseUpdateBenefitProgramInput(body: Request['body']) {
     priority?: number;
     validFrom?: Date;
     validUntil?: Date;
+    quotaPeriodUnit?: BenefitQuotaPeriodUnit;
+    quotaPeriodAnchorMonth?: number | null;
+    quotaPeriodAnchorDay?: number | null;
+    rolloverPolicy?: BenefitRolloverPolicy;
     isActive?: boolean;
   } = {};
 
@@ -154,6 +236,28 @@ function parseUpdateBenefitProgramInput(body: Request['body']) {
       payload.validUntil,
       'BENEFIT_PROGRAM_VALID_UNTIL_INVALID'
     );
+  }
+
+  if ('quotaPeriodUnit' in payload) {
+    patch.quotaPeriodUnit = parseOptionalQuotaPeriodUnit(
+      payload.quotaPeriodUnit
+    );
+  }
+
+  if ('quotaPeriodAnchorMonth' in payload) {
+    patch.quotaPeriodAnchorMonth = parseOptionalAnchorMonth(
+      payload.quotaPeriodAnchorMonth
+    );
+  }
+
+  if ('quotaPeriodAnchorDay' in payload) {
+    patch.quotaPeriodAnchorDay = parseOptionalAnchorDay(
+      payload.quotaPeriodAnchorDay
+    );
+  }
+
+  if ('rolloverPolicy' in payload) {
+    patch.rolloverPolicy = parseOptionalRolloverPolicy(payload.rolloverPolicy);
   }
 
   if ('isActive' in payload) {
@@ -228,54 +332,93 @@ function toKnownErrorResponse(res: Response, err: Error) {
         'Benefit program name is required.',
         'VALIDATION_ERROR'
       );
+
     case 'BENEFIT_PROGRAM_SESSIONS_ALLOWED_INVALID':
       return badRequest(
         res,
         'sessionsAllowed must be a positive integer.',
         'VALIDATION_ERROR'
       );
+
     case 'BENEFIT_PROGRAM_PRIORITY_INVALID':
       return badRequest(
         res,
         'priority must be a non-negative integer.',
         'VALIDATION_ERROR'
       );
+
     case 'BENEFIT_PROGRAM_VALID_FROM_INVALID':
       return badRequest(
         res,
         'validFrom must be a valid date string.',
         'VALIDATION_ERROR'
       );
+
     case 'BENEFIT_PROGRAM_VALID_UNTIL_INVALID':
       return badRequest(
         res,
         'validUntil must be a valid date string.',
         'VALIDATION_ERROR'
       );
+
     case 'BENEFIT_PROGRAM_DATE_RANGE_INVALID':
       return badRequest(
         res,
         'validUntil must be after validFrom.',
         'VALIDATION_ERROR'
       );
+
     case 'BENEFIT_PROGRAM_IS_ACTIVE_INVALID':
       return badRequest(
         res,
         'isActive must be a boolean.',
         'VALIDATION_ERROR'
       );
+
+    case 'BENEFIT_QUOTA_PERIOD_UNIT_INVALID':
+      return badRequest(
+        res,
+        'quotaPeriodUnit must be ANNUAL, MONTHLY, or QUARTERLY.',
+        'VALIDATION_ERROR'
+      );
+
+    case 'BENEFIT_QUOTA_ANCHOR_MONTH_INVALID':
+      return badRequest(
+        res,
+        'quotaPeriodAnchorMonth must be an integer between 1 and 12.',
+        'VALIDATION_ERROR'
+      );
+
+    case 'BENEFIT_QUOTA_ANCHOR_DAY_INVALID':
+      return badRequest(
+        res,
+        'quotaPeriodAnchorDay must be an integer between 1 and 31.',
+        'VALIDATION_ERROR'
+      );
+
+    case 'BENEFIT_ROLLOVER_POLICY_UNSUPPORTED':
+      return badRequest(
+        res,
+        'Only NO_ROLLOVER is currently supported for rolloverPolicy.',
+        'VALIDATION_ERROR'
+      );
+
     case 'BENEFIT_PROGRAM_ID_REQUIRED':
       return badRequest(res, 'programId is required.', 'VALIDATION_ERROR');
+
     case 'BENEFIT_ENROLLMENT_ID_REQUIRED':
       return badRequest(res, 'enrollmentId is required.', 'VALIDATION_ERROR');
+
     case 'BENEFIT_ENROLLMENT_SELECTED_INVALID':
       return badRequest(res, 'selected must be a boolean.', 'VALIDATION_ERROR');
+
     case 'MEMBER_MEMBERSHIP_ID_REQUIRED':
       return badRequest(
         res,
         'memberMembershipId is required.',
         'VALIDATION_ERROR'
       );
+
     case 'CONSUMER_ORG_REQUIRED':
       return forbidden(
         res,
@@ -283,42 +426,49 @@ function toKnownErrorResponse(res: Response, err: Error) {
         'Benefits are available only for consumer organizations.',
         'CONSUMER_ORG_REQUIRED'
       );
+
     case 'BENEFIT_PROGRAM_NOT_FOUND':
       return notFound(
         res,
         'Benefit program not found.',
         'BENEFIT_PROGRAM_NOT_FOUND'
       );
+
     case 'BENEFIT_PROGRAM_INACTIVE':
       return conflict(
         res,
         'That benefit program is inactive and cannot be assigned.',
         'BENEFIT_PROGRAM_INACTIVE'
       );
+
     case 'MEMBER_MEMBERSHIP_NOT_FOUND':
       return notFound(
         res,
         'Member membership not found.',
         'MEMBER_MEMBERSHIP_NOT_FOUND'
       );
+
     case 'MEMBER_MEMBERSHIP_ROLE_INVALID':
       return conflict(
         res,
         'The selected membership does not belong to a member.',
         'MEMBER_MEMBERSHIP_ROLE_INVALID'
       );
+
     case 'BENEFIT_ENROLLMENT_NOT_FOUND':
       return notFound(
         res,
         'Benefit enrollment not found.',
         'BENEFIT_ENROLLMENT_NOT_FOUND'
       );
+
     case 'BENEFIT_ENROLLMENT_HAS_USAGE':
       return conflict(
         res,
         'This enrollment already has usage history. Deactivate it instead of deleting it.',
         'BENEFIT_ENROLLMENT_HAS_USAGE'
       );
+
     default:
       return null;
   }
