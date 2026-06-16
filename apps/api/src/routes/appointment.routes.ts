@@ -19,14 +19,22 @@ import {
   cancelCurrentMemberAppointmentHandler,
   cancelCurrentMemberAppointmentRescheduleHandler,
   cancelCurrentTherapistAppointmentRescheduleHandler,
+  completeCurrentTherapistAppointmentHandler,
   confirmCurrentTherapistAppointmentHandler,
+  createCurrentTherapistAppointmentNoteHandler,
+  createCurrentTherapistAppointmentOutcomeHandler,
   declineCurrentMemberAppointmentRescheduleHandler,
   declineCurrentTherapistAppointmentHandler,
   declineCurrentTherapistAppointmentRescheduleHandler,
   listCurrentMemberAppointmentRescheduleRequestsHandler,
   listCurrentMemberAppointmentsHandler,
+  listCurrentMemberAppointmentOutcomesHandler,
+  listCurrentProviderOrgAppointmentNotesHandler,
+  listCurrentProviderOrgAppointmentOutcomesHandler,
   listCurrentProviderOrgAppointmentsHandler,
   listCurrentProviderOrgClientsHandler,
+  listCurrentTherapistAppointmentNotesHandler,
+  listCurrentTherapistAppointmentOutcomesHandler,
   listCurrentTherapistAppointmentRescheduleRequestsHandler,
   listCurrentTherapistAppointmentsHandler,
   listCurrentTherapistPendingRequestsHandler,
@@ -194,6 +202,73 @@ appointmentRouter.post(
   requireProviderTherapist,
   requireEmailVerified,
   cancelCurrentTherapistAppointmentRescheduleHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/complete',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  completeCurrentTherapistAppointmentHandler
+);
+
+appointmentRouter.get(
+  '/:appointmentId/notes/therapist',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  listCurrentTherapistAppointmentNotesHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/notes/therapist',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  createCurrentTherapistAppointmentNoteHandler
+);
+
+appointmentRouter.get(
+  '/:appointmentId/notes/provider',
+  requireAuth,
+  requireOrg,
+  requireProviderAdmin,
+  listCurrentProviderOrgAppointmentNotesHandler
+);
+
+appointmentRouter.get(
+  '/:appointmentId/outcomes/therapist',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  listCurrentTherapistAppointmentOutcomesHandler
+);
+
+appointmentRouter.post(
+  '/:appointmentId/outcomes/therapist',
+  requireAuth,
+  requireOrg,
+  requireProviderTherapist,
+  requireEmailVerified,
+  createCurrentTherapistAppointmentOutcomeHandler
+);
+
+appointmentRouter.get(
+  '/:appointmentId/outcomes/provider',
+  requireAuth,
+  requireOrg,
+  requireProviderAdmin,
+  listCurrentProviderOrgAppointmentOutcomesHandler
+);
+
+appointmentRouter.get(
+  '/:appointmentId/outcomes/me',
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  listCurrentMemberAppointmentOutcomesHandler
 );
 
 appointmentRouter.post(
