@@ -6,20 +6,26 @@ import { apiFetch, ApiError } from '@/lib/api';
 import { getContextCapabilities } from '@/lib/context-capabilities';
 import { getErrorMessage } from '@/lib/error-messages';
 import type {
+  AnonymizedCategoryTrend,
   BenefitEnrollment,
   BenefitEnrollmentListResponse,
   BenefitEnrollmentResponse,
+  BenefitFundingChoice,
   BenefitMemberListResponse,
   BenefitProgram,
   BenefitProgramListResponse,
   BenefitProgramResponse,
   BenefitUsageLedger,
   BenefitUsageLedgerResponse,
+  ConsumerOrgAnalyticsResponse,
+  ConsumerOrgPrivacySafeAnalytics,
   CurrentMemberBenefitSummary,
   CurrentMemberBenefitSummaryResponse,
   CurrentOrgResponse,
+  MonthlyUsageTrend,
   OrgBenefitMember,
   Organization,
+  ProgramUsageAnalytics,
 } from '@/types/benefits';
 
 type ProgramFormState = {
@@ -54,12 +60,37 @@ function endOfDayIso(date: string) {
   return `${date}T23:59:59.999Z`;
 }
 
-function formatDate(value: string) {
+function formatDate(value: string | null | undefined) {
+  if (!value) {
+    return 'Not available';
+  }
+
   return new Date(value).toLocaleDateString();
 }
 
 function formatDateTime(value: string) {
   return new Date(value).toLocaleString();
+}
+
+function formatPercent(value: number) {
+  return `${value.toFixed(1).replace('.0', '')}%`;
+}
+
+function formatMonth(value: string) {
+  const [year, month] = value.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString(undefined, {
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function formatCategoryLabel(value: string) {
+  return value
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
 }
 
 function sortPrograms(programs: BenefitProgram[]) {
@@ -180,6 +211,45 @@ function SummaryCard({
       <p className="mt-2 text-3xl font-semibold text-[#4A4036]">{value}</p>
       <p className="mt-2 text-sm text-[#8A7C70]">{helper}</p>
     </section>
+  );
+}
+
+function EmptyState({
+  title,
+  description,
+}: {
+  title: string;
+  description: string;
+}) {
+  return (
+    <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
+      <h2 className="text-lg font-semibold text-[#4A4036]">{title}</h2>
+      <p className="mt-2 text-sm text-[#7B6F63]">{description}</p>
+    </section>
+  );
+}
+
+function MiniBar({
+  value,
+  max,
+  label,
+}: {
+  value: number;
+  max: number;
+  label: string;
+}) {
+  const width = max > 0 ? Math.min(Math.max((value / max) * 100, 0), 100) : 0;
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3 text-xs text-[#7B6F63]">
+        <span>{label}</span>
+        <span>{value}</span>
+      </div>
+      <div className="mt-1 h-2 overflow-hidden rounded-full bg-[#EFE7DB]">
+        <div className="h-full rounded-full bg-[#8B6B55]" style={{ width: `${width}%` }} />
+      </div>
+    </div>
   );
 }
 
@@ -364,6 +434,324 @@ function LedgerPreview({ ledger }: { ledger: BenefitUsageLedger[] }) {
   );
 }
 
+function FundingChoiceCard({ choice }: { choice: BenefitFundingChoice }) {
+  return (
+    <article
+      className={`rounded-2xl border p-4 ${
+        choice.available
+          ? 'border-[#D8E4D1] bg-[#F3F8EF]'
+          : 'border-[#E8CFCF] bg-[#FBECEC]'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-semibold text-[#4A4036]">{choice.label}</h3>
+        <span className="rounded-full bg-white px-2.5 py-1 text-xs text-[#6B5F53]">
+          {choice.available ? 'Available' : 'Unavailable'}
+        </span>
+      </div>
+
+      {choice.type === 'ORG_BENEFIT' ? (
+        <div className="mt-3 space-y-1 text-sm text-[#6B5F53]">
+          <p>Program: {choice.programName ?? 'No selected benefit'}</p>
+          <p>
+            Remaining:{' '}
+            {choice.sessionsRemaining === null
+              ? 'Not available'
+              : choice.sessionsRemaining}
+          </p>
+          <p>
+            Current window: {formatDate(choice.windowStartsAt)} to{' '}
+            {formatDate(choice.windowEndsAt)}
+          </p>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-[#6B5F53]">
+          Personal booking remains available even when company benefit quota is
+          missing or exhausted.
+        </p>
+      )}
+
+      {choice.reason ? (
+        <p className="mt-3 text-sm text-[#9B4B4B]">{choice.reason}</p>
+      ) : null}
+    </article>
+  );
+}
+
+function ProgramUsageTable({ rows }: { rows: ProgramUsageAnalytics[] }) {
+  if (rows.length === 0) {
+    return (
+      <p className="mt-4 text-sm text-[#7B6F63]">
+        No program usage has been recorded yet.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-4 overflow-x-auto">
+      <table className="w-full min-w-[760px] border-separate border-spacing-y-2 text-left text-sm">
+        <thead className="text-[#7B6F63]">
+          <tr>
+            <th className="px-3 py-2 font-medium">Program</th>
+            <th className="px-3 py-2 font-medium">Priority</th>
+            <th className="px-3 py-2 font-medium">Active enrollments</th>
+            <th className="px-3 py-2 font-medium">Used</th>
+            <th className="px-3 py-2 font-medium">Remaining</th>
+            <th className="px-3 py-2 font-medium">Utilization</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.programId} className="bg-white text-[#4A4036]">
+              <td className="rounded-l-xl border-y border-l border-[#E5DDD2] px-3 py-3 font-medium">
+                {row.programName}
+              </td>
+              <td className="border-y border-[#E5DDD2] px-3 py-3">
+                {row.programPriority}
+              </td>
+              <td className="border-y border-[#E5DDD2] px-3 py-3">
+                {row.activeEnrollments}
+              </td>
+              <td className="border-y border-[#E5DDD2] px-3 py-3">
+                {row.totalSessionsUsed} of {row.totalSessionsAllowed}
+              </td>
+              <td className="border-y border-[#E5DDD2] px-3 py-3">
+                {row.totalSessionsRemaining}
+              </td>
+              <td className="rounded-r-xl border-y border-r border-[#E5DDD2] px-3 py-3">
+                {formatPercent(row.utilizationRate)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function MonthlyTrendList({ rows }: { rows: MonthlyUsageTrend[] }) {
+  const maxAppointments = Math.max(
+    ...rows.map((row) => row.totalAppointments),
+    0
+  );
+
+  if (rows.length === 0) {
+    return (
+      <p className="mt-4 text-sm text-[#7B6F63]">
+        Monthly utilization data is not available yet.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-4 space-y-4">
+      {rows.map((row) => (
+        <article
+          key={row.month}
+          className="rounded-2xl border border-[#E5DDD2] bg-white p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-semibold text-[#4A4036]">
+              {formatMonth(row.month)}
+            </h3>
+            <span className="text-sm text-[#7B6F63]">
+              {row.totalAppointments} total appointments
+            </span>
+          </div>
+
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <MiniBar
+              label="Completed"
+              value={row.completedAppointments}
+              max={maxAppointments}
+            />
+            <MiniBar
+              label="Cancelled"
+              value={row.cancelledAppointments}
+              max={maxAppointments}
+            />
+            <MiniBar
+              label="Benefit-funded"
+              value={row.benefitBackedAppointments}
+              max={maxAppointments}
+            />
+            <MiniBar
+              label="Personal / unfunded"
+              value={row.personalOrUnfundedAppointments}
+              max={maxAppointments}
+            />
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function CategoryTrends({ rows }: { rows: AnonymizedCategoryTrend[] }) {
+  const grouped = rows.reduce<Record<string, AnonymizedCategoryTrend[]>>(
+    (acc, row) => {
+      acc[row.category] = acc[row.category] ?? [];
+      acc[row.category].push(row);
+      return acc;
+    },
+    {}
+  );
+
+  const categories = Object.entries(grouped);
+
+  if (categories.length === 0) {
+    return (
+      <p className="mt-4 text-sm text-[#7B6F63]">
+        Anonymized category trends will appear after appointments are booked.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-4 grid gap-4 lg:grid-cols-3">
+      {categories.map(([category, categoryRows]) => {
+        const maxAppointments = Math.max(
+          ...categoryRows.map((row) => row.totalAppointments),
+          0
+        );
+
+        return (
+          <article
+            key={category}
+            className="rounded-2xl border border-[#E5DDD2] bg-white p-4"
+          >
+            <h3 className="font-semibold text-[#4A4036]">
+              {formatCategoryLabel(category)}
+            </h3>
+
+            <div className="mt-3 space-y-3">
+              {categoryRows.slice(0, 6).map((row) => (
+                <div key={`${row.category}-${row.value}`}>
+                  <MiniBar
+                    label={formatCategoryLabel(row.value)}
+                    value={row.totalAppointments}
+                    max={maxAppointments}
+                  />
+                  <p className="mt-1 text-xs text-[#8A7C70]">
+                    Completed {row.completedAppointments} · Cancelled{' '}
+                    {row.cancelledAppointments}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function AnalyticsDashboard({
+  analytics,
+}: {
+  analytics: ConsumerOrgPrivacySafeAnalytics;
+}) {
+  return (
+    <div className="space-y-6">
+      <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
+        <div>
+          <h2 className="text-lg font-semibold text-[#4A4036]">
+            Privacy-safe HR analytics
+          </h2>
+          <p className="mt-1 text-sm text-[#7B6F63]">
+            These metrics are aggregate-only. They intentionally do not expose
+            individual member appointment lists, therapist names, private notes,
+            or outcomes.
+          </p>
+        </div>
+
+        <div className="mt-5 grid gap-4 md:grid-cols-4">
+          <SummaryCard
+            title="Total members"
+            value={String(analytics.members.totalMembers)}
+            helper={`${analytics.members.enrolledMembers} members enrolled in benefits.`}
+          />
+          <SummaryCard
+            title="Active users"
+            value={String(analytics.members.activeUsers)}
+            helper="Unique members with bookings in this organization."
+          />
+          <SummaryCard
+            title="Sessions used"
+            value={String(analytics.benefits.totalSessionsUsed)}
+            helper={`${analytics.benefits.totalSessionsRemaining} sessions remaining in current windows.`}
+          />
+          <SummaryCard
+            title="Utilization"
+            value={formatPercent(analytics.benefits.utilizationRate)}
+            helper={`${analytics.benefits.activePrograms} active benefit programs.`}
+          />
+        </div>
+
+        <div className="mt-5 grid gap-4 md:grid-cols-4">
+          <SummaryCard
+            title="Completed"
+            value={String(analytics.appointments.completedAppointments)}
+            helper="Completed appointments from consumer-org recipients."
+          />
+          <SummaryCard
+            title="Cancelled"
+            value={String(analytics.appointments.cancelledAppointments)}
+            helper={`${formatPercent(
+              analytics.appointments.cancelledVsCompletedRate
+            )} cancelled vs completed/cancelled.`}
+          />
+          <SummaryCard
+            title="Benefit-funded"
+            value={String(analytics.appointments.benefitBackedAppointments)}
+            helper="Appointments booked with organization benefits."
+          />
+          <SummaryCard
+            title="Personal / unfunded"
+            value={String(
+              analytics.appointments.personalOrUnfundedAppointments
+            )}
+            helper="Appointments not funded by org benefit quota."
+          />
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
+        <h2 className="text-lg font-semibold text-[#4A4036]">
+          Usage by program
+        </h2>
+        <p className="mt-1 text-sm text-[#7B6F63]">
+          Program-level totals help admins understand allocation and utilization
+          without revealing individual member appointment details.
+        </p>
+        <ProgramUsageTable rows={analytics.programUsage} />
+      </section>
+
+      <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
+        <h2 className="text-lg font-semibold text-[#4A4036]">
+          Monthly trend
+        </h2>
+        <p className="mt-1 text-sm text-[#7B6F63]">
+          Rolling trend of completed, cancelled, benefit-funded, and personal
+          bookings.
+        </p>
+        <MonthlyTrendList rows={analytics.monthlyTrend} />
+      </section>
+
+      <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
+        <h2 className="text-lg font-semibold text-[#4A4036]">
+          Anonymized category trends
+        </h2>
+        <p className="mt-1 text-sm text-[#7B6F63]">
+          Grouped appointment trends by safe categories only. No therapist names,
+          member names, notes, or outcomes are shown.
+        </p>
+        <CategoryTrends rows={analytics.anonymizedCategoryTrends} />
+      </section>
+    </div>
+  );
+}
+
 export default function BenefitsPage() {
   const { activeContext, orgContext } = useAuth();
   const currentContext = activeContext ?? orgContext;
@@ -376,6 +764,8 @@ export default function BenefitsPage() {
   const [enrollments, setEnrollments] = useState<BenefitEnrollment[]>([]);
   const [memberSummary, setMemberSummary] =
     useState<CurrentMemberBenefitSummary | null>(null);
+  const [analytics, setAnalytics] =
+    useState<ConsumerOrgPrivacySafeAnalytics | null>(null);
 
   const [programForm, setProgramForm] =
     useState<ProgramFormState>(DEFAULT_PROGRAM_FORM);
@@ -410,8 +800,6 @@ export default function BenefitsPage() {
     () => programs.filter((program) => program.isActive),
     [programs]
   );
-
-  const activeProgramCount = activePrograms.length;
 
   const selectedMemberEnrollments = useMemo(() => {
     if (!selectedMemberMembershipId) {
@@ -450,15 +838,18 @@ export default function BenefitsPage() {
           setMembers([]);
           setEnrollments([]);
           setMemberSummary(null);
+          setAnalytics(null);
           return;
         }
 
         if (isOrgAdmin) {
-          const [programData, memberData, enrollmentData] = await Promise.all([
-            apiFetch<BenefitProgramListResponse>('/benefits/programs'),
-            apiFetch<BenefitMemberListResponse>('/benefits/members'),
-            apiFetch<BenefitEnrollmentListResponse>('/benefits/enrollments'),
-          ]);
+          const [programData, memberData, enrollmentData, analyticsData] =
+            await Promise.all([
+              apiFetch<BenefitProgramListResponse>('/benefits/programs'),
+              apiFetch<BenefitMemberListResponse>('/benefits/members'),
+              apiFetch<BenefitEnrollmentListResponse>('/benefits/enrollments'),
+              apiFetch<ConsumerOrgAnalyticsResponse>('/benefits/analytics'),
+            ]);
 
           if (cancelled) {
             return;
@@ -467,13 +858,12 @@ export default function BenefitsPage() {
           setPrograms(sortPrograms(programData.programs));
           setMembers(memberData.members);
           setEnrollments(sortEnrollments(enrollmentData.enrollments));
+          setAnalytics(analyticsData.analytics);
         }
 
         if (isMember) {
           const summaryData =
-            await apiFetch<CurrentMemberBenefitSummaryResponse>(
-              '/benefits/me'
-            );
+            await apiFetch<CurrentMemberBenefitSummaryResponse>('/benefits/me');
 
           if (cancelled) {
             return;
@@ -552,6 +942,16 @@ export default function BenefitsPage() {
     setEditingProgramId('');
   }
 
+  async function refreshAdminAnalytics() {
+    if (!isOrgAdmin) {
+      return;
+    }
+
+    const analyticsData =
+      await apiFetch<ConsumerOrgAnalyticsResponse>('/benefits/analytics');
+    setAnalytics(analyticsData.analytics);
+  }
+
   async function handleCreateOrUpdateProgram(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
@@ -600,6 +1000,7 @@ export default function BenefitsPage() {
       setPrograms(nextPrograms);
       setSelectedProgramId(data.program.id);
       resetProgramForm();
+      await refreshAdminAnalytics();
       setSuccess(
         editingProgramId
           ? 'Benefit program updated successfully.'
@@ -657,6 +1058,7 @@ export default function BenefitsPage() {
       );
 
       setEnrollments((current) => upsertEnrollment(current, data.enrollment));
+      await refreshAdminAnalytics();
       setSuccess(
         selectedMemberHasSelectedProgram
           ? 'Benefit enrollment refreshed successfully.'
@@ -711,6 +1113,7 @@ export default function BenefitsPage() {
         )
       );
 
+      await refreshAdminAnalytics();
       setSuccess('Default benefit program updated for this member.');
     } catch (err) {
       if (err instanceof ApiError) {
@@ -786,6 +1189,7 @@ export default function BenefitsPage() {
       });
 
       setEnrollments((current) => removeEnrollment(current, enrollment.id));
+      await refreshAdminAnalytics();
       setSuccess('Benefit enrollment removed successfully.');
     } catch (err) {
       if (err instanceof ApiError) {
@@ -810,23 +1214,19 @@ export default function BenefitsPage() {
 
   if (!currentContext) {
     return (
-      <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
-        <h1 className="text-xl font-semibold text-[#4A4036]">Benefits</h1>
-        <p className="mt-2 text-sm text-[#7B6F63]">
-          You need an active organization context to access benefits.
-        </p>
-      </section>
+      <EmptyState
+        title="Benefits"
+        description="You need an active organization context to access benefits."
+      />
     );
   }
 
   if (!org) {
     return (
-      <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
-        <h1 className="text-xl font-semibold text-[#4A4036]">Benefits</h1>
-        <p className="mt-2 text-sm text-[#7B6F63]">
-          Organization details could not be loaded.
-        </p>
-      </section>
+      <EmptyState
+        title="Benefits"
+        description="Organization details could not be loaded."
+      />
     );
   }
 
@@ -840,28 +1240,20 @@ export default function BenefitsPage() {
           </p>
         </div>
 
-        <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
-          <h2 className="text-lg font-semibold text-[#4A4036]">
-            Current org type: {org.type}
-          </h2>
-          <p className="mt-2 text-sm text-[#7B6F63]">
-            Provider organizations use therapist, availability, and appointment
-            flows. Consumer organizations use benefit programs and member
-            enrollments.
-          </p>
-        </section>
+        <EmptyState
+          title={`Current org type: ${org.type}`}
+          description="Provider organizations use therapist, availability, and appointment flows. Consumer organizations use benefit programs, member enrollments, and aggregate analytics."
+        />
       </div>
     );
   }
 
   if (!capabilities.viewBenefits) {
     return (
-      <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
-        <h1 className="text-xl font-semibold text-[#4A4036]">Benefits</h1>
-        <p className="mt-2 text-sm text-[#7B6F63]">
-          Your current context does not have a benefits view.
-        </p>
-      </section>
+      <EmptyState
+        title="Benefits"
+        description="Your current context does not have a benefits view."
+      />
     );
   }
 
@@ -871,8 +1263,8 @@ export default function BenefitsPage() {
         <h1 className="text-2xl font-semibold text-[#4A4036]">Benefits</h1>
         <p className="mt-2 text-sm text-[#7B6F63]">
           {isOrgAdmin
-            ? 'Manage overlapping company benefit programs, priorities, member selections, and auditable quota history.'
-            : 'Review your available benefit programs and the selected program used for benefit-funded booking.'}
+            ? 'Manage overlapping benefit programs, selected member programs, current quota windows, usage ledgers, and aggregate HR analytics.'
+            : 'Review your current benefit windows, selected program, remaining sessions, and booking funding options.'}
         </p>
       </div>
 
@@ -898,15 +1290,17 @@ export default function BenefitsPage() {
             />
             <SummaryCard
               title="Active programs"
-              value={String(activeProgramCount)}
+              value={String(activePrograms.length)}
               helper="Programs currently marked as active and assignable."
             />
             <SummaryCard
               title="Enrollment records"
               value={String(enrollments.length)}
-              helper="Members can now hold more than one benefit enrollment."
+              helper="Members can hold more than one benefit enrollment."
             />
           </div>
+
+          {analytics ? <AnalyticsDashboard analytics={analytics} /> : null}
 
           <section className="grid gap-6 lg:grid-cols-2">
             <ProgramForm
@@ -992,9 +1386,9 @@ export default function BenefitsPage() {
                           {enrollment.selectedAt ? ' · selected' : ''}
                         </p>
                         <p className="mt-1">
-                          Used {enrollment.sessionsUsed} of{' '}
-                          {enrollment.sessionsAllowed} · remaining{' '}
-                          {enrollment.sessionsRemaining}
+                          Current window remaining:{' '}
+                          {enrollment.currentWindowSessionsRemaining ??
+                            enrollment.sessionsRemaining}
                         </p>
                       </div>
                     ))}
@@ -1025,23 +1419,15 @@ export default function BenefitsPage() {
           </section>
 
           <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-semibold text-[#4A4036]">
-                  Programs
-                </h2>
-                <p className="mt-1 text-sm text-[#7B6F63]">
-                  Higher priority programs are preferred after explicit member
-                  selection rules are applied.
-                </p>
-              </div>
-            </div>
+            <h2 className="text-lg font-semibold text-[#4A4036]">Programs</h2>
+            <p className="mt-1 text-sm text-[#7B6F63]">
+              Higher priority programs are preferred after explicit member
+              selection rules are applied.
+            </p>
 
             <div className="mt-4 grid gap-4">
               {programs.length === 0 ? (
-                <p className="text-sm text-[#7B6F63]">
-                  No benefit programs yet.
-                </p>
+                <p className="text-sm text-[#7B6F63]">No benefit programs yet.</p>
               ) : (
                 programs.map((program) => (
                   <article
@@ -1077,10 +1463,16 @@ export default function BenefitsPage() {
                       </button>
                     </div>
 
-                    <div className="mt-3 grid gap-3 text-sm text-[#6B5F53] sm:grid-cols-3">
+                    <div className="mt-3 grid gap-3 text-sm text-[#6B5F53] sm:grid-cols-4">
                       <div>
                         <p className="font-medium text-[#4A4036]">Quota</p>
                         <p>{program.sessionsAllowed} sessions</p>
+                      </div>
+                      <div>
+                        <p className="font-medium text-[#4A4036]">
+                          Period
+                        </p>
+                        <p>{program.quotaPeriodUnit.toLowerCase()}</p>
                       </div>
                       <div>
                         <p className="font-medium text-[#4A4036]">
@@ -1107,8 +1499,8 @@ export default function BenefitsPage() {
             </h2>
             <p className="mt-1 text-sm text-[#7B6F63]">
               Each member can hold multiple active or overlapping programs. Used
-              sessions are still summarized for fast reads, while the ledger
-              stores quota history.
+              sessions are summarized for fast reads, while the ledger stores
+              quota history.
             </p>
 
             <div className="mt-4 grid gap-4">
@@ -1199,23 +1591,32 @@ export default function BenefitsPage() {
 
                       <div className="mt-3 grid gap-3 text-sm text-[#6B5F53] sm:grid-cols-4">
                         <div>
-                          <p className="font-medium text-[#4A4036]">Used</p>
+                          <p className="font-medium text-[#4A4036]">
+                            Current window
+                          </p>
                           <p>
-                            {enrollment.sessionsUsed} of{' '}
-                            {enrollment.sessionsAllowed}
+                            {formatDate(enrollment.currentWindowStartsAt)} to{' '}
+                            {formatDate(enrollment.currentWindowEndsAt)}
                           </p>
                         </div>
                         <div>
                           <p className="font-medium text-[#4A4036]">
-                            Remaining
+                            Window used
                           </p>
-                          <p>{enrollment.sessionsRemaining}</p>
+                          <p>
+                            {enrollment.currentWindowSessionsUsed ?? 0} of{' '}
+                            {enrollment.currentWindowSessionsAllowed ??
+                              enrollment.sessionsAllowed}
+                          </p>
                         </div>
                         <div>
                           <p className="font-medium text-[#4A4036]">
-                            Priority
+                            Window remaining
                           </p>
-                          <p>{enrollment.programPriority}</p>
+                          <p>
+                            {enrollment.currentWindowSessionsRemaining ??
+                              enrollment.sessionsRemaining}
+                          </p>
                         </div>
                         <div>
                           <p className="font-medium text-[#4A4036]">
@@ -1244,7 +1645,7 @@ export default function BenefitsPage() {
             <SummaryCard
               title="Remaining sessions"
               value={String(remainingSessions)}
-              helper="Sessions still available under your selected benefit."
+              helper="Sessions still available under your selected benefit window."
             />
             <SummaryCard
               title="Current status"
@@ -1257,6 +1658,102 @@ export default function BenefitsPage() {
               helper="The program used first for benefit-funded booking."
             />
           </div>
+
+          <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
+            <h2 className="text-lg font-semibold text-[#4A4036]">
+              Booking funding choices
+            </h2>
+            <p className="mt-1 text-sm text-[#7B6F63]">
+              You can use an available organization benefit or book personally.
+              Personal booking stays available even when benefit quota is
+              exhausted.
+            </p>
+
+            <div className="mt-4 grid gap-4 md:grid-cols-2">
+              {(memberSummary?.fundingChoices ?? []).map((choice) => (
+                <FundingChoiceCard
+                  key={`${choice.type}-${choice.enrollmentId ?? 'personal'}`}
+                  choice={choice}
+                />
+              ))}
+
+              {!memberSummary || memberSummary.fundingChoices.length === 0 ? (
+                <p className="text-sm text-[#7B6F63]">
+                  Funding choices are not available yet.
+                </p>
+              ) : null}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
+            <h2 className="text-lg font-semibold text-[#4A4036]">
+              Current benefit windows
+            </h2>
+            <p className="mt-1 text-sm text-[#7B6F63]">
+              These are your currently active quota windows across assigned
+              programs.
+            </p>
+
+            {!memberSummary || memberSummary.currentWindows.length === 0 ? (
+              <p className="mt-4 text-sm text-[#7B6F63]">
+                You do not have a current quota window right now.
+              </p>
+            ) : (
+              <div className="mt-4 grid gap-4">
+                {memberSummary.currentWindows.map((enrollment) => (
+                  <article
+                    key={enrollment.id}
+                    className="rounded-2xl border border-[#E5DDD2] bg-white p-4 text-sm text-[#6B5F53]"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-semibold text-[#4A4036]">
+                        {enrollment.programName}
+                      </h3>
+                      {enrollment.selectedAt ? (
+                        <span className="rounded-full bg-[#F3F8EF] px-2.5 py-1 text-xs text-[#4E6B46]">
+                          Selected for booking
+                        </span>
+                      ) : null}
+                      <span className="rounded-full bg-[#F6F1E8] px-2.5 py-1 text-xs text-[#6B5F53]">
+                        Priority {enrollment.programPriority}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 grid gap-3 sm:grid-cols-4">
+                      <p>
+                        <span className="font-medium text-[#4A4036]">
+                          Window:
+                        </span>{' '}
+                        {formatDate(enrollment.currentWindowStartsAt)} to{' '}
+                        {formatDate(enrollment.currentWindowEndsAt)}
+                      </p>
+                      <p>
+                        <span className="font-medium text-[#4A4036]">
+                          Used:
+                        </span>{' '}
+                        {enrollment.currentWindowSessionsUsed ?? 0} of{' '}
+                        {enrollment.currentWindowSessionsAllowed ??
+                          enrollment.sessionsAllowed}
+                      </p>
+                      <p>
+                        <span className="font-medium text-[#4A4036]">
+                          Remaining:
+                        </span>{' '}
+                        {enrollment.currentWindowSessionsRemaining ??
+                          enrollment.sessionsRemaining}
+                      </p>
+                      <p>
+                        <span className="font-medium text-[#4A4036]">
+                          Status:
+                        </span>{' '}
+                        {enrollment.isCurrentlyActive ? 'Active' : 'Inactive'}
+                      </p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
 
           <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
             <h2 className="text-lg font-semibold text-[#4A4036]">
@@ -1291,16 +1788,17 @@ export default function BenefitsPage() {
                     <div className="mt-3 grid gap-3 sm:grid-cols-3">
                       <p>
                         <span className="font-medium text-[#4A4036]">
-                          Used:
+                          Lifetime used:
                         </span>{' '}
                         {enrollment.sessionsUsed} of{' '}
                         {enrollment.sessionsAllowed}
                       </p>
                       <p>
                         <span className="font-medium text-[#4A4036]">
-                          Remaining:
+                          Current window remaining:
                         </span>{' '}
-                        {enrollment.sessionsRemaining}
+                        {enrollment.currentWindowSessionsRemaining ??
+                          enrollment.sessionsRemaining}
                       </p>
                       <p>
                         <span className="font-medium text-[#4A4036]">
@@ -1312,7 +1810,7 @@ export default function BenefitsPage() {
 
                     <p className="mt-3">
                       <span className="font-medium text-[#4A4036]">
-                        Validity:
+                        Program validity:
                       </span>{' '}
                       {formatDate(enrollment.validFrom)} to{' '}
                       {formatDate(enrollment.validUntil)}
