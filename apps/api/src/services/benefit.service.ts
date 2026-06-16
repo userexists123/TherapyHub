@@ -9,14 +9,21 @@ import {
   updateBenefitProgram,
 } from '../models/benefitProgram.model';
 import {
+  clearSelectedBenefitEnrollmentsForMember,
   createEmployeeBenefitEnrollment,
   deleteEmployeeBenefitEnrollment,
   getBenefitEnrollmentSummaryById,
-  getBenefitEnrollmentSummaryByMemberMembershipId,
-  getEmployeeBenefitEnrollmentByMemberMembershipIdForUpdate,
+  getEmployeeBenefitEnrollmentByIdForUpdate,
+  getEmployeeBenefitEnrollmentByMemberAndProgram,
+  getSelectedBookableEmployeeBenefitEnrollmentForUpdate,
+  listBenefitEnrollmentSummariesByMemberMembershipId,
   listBenefitEnrollmentSummariesByOrg,
   updateEmployeeBenefitEnrollment,
 } from '../models/employeeBenefitEnrollment.model';
+import {
+  createBenefitUsageLedgerEntry,
+  listBenefitUsageLedgerEntriesForEnrollment,
+} from '../models/benefitUsageLedger.model';
 import {
   getMembershipById,
   listOrgMembersByRole,
@@ -27,9 +34,12 @@ import {
   isConsumerOrganizationType,
 } from '../models/organization.model';
 import type {
-  BenefitProgram,
   BenefitEnrollmentSummary,
+  BenefitProgram,
+  BenefitProgramSelectionStrategy,
+  BenefitUsageLedger,
   CurrentMemberBenefitSummary,
+  EmployeeBenefitEnrollment,
 } from '../types/benefits';
 import { isBenefitEnrollmentBookable } from '../types/benefits';
 import { hasRole } from '../auth/roles';
@@ -39,6 +49,7 @@ export type CreateBenefitProgramInput = {
   name: string;
   description: string | null;
   sessionsAllowed: number;
+  priority?: number;
   validFrom: Date;
   validUntil: Date;
   isActive?: boolean;
@@ -48,6 +59,7 @@ export type UpdateBenefitProgramInput = {
   name?: string;
   description?: string | null;
   sessionsAllowed?: number;
+  priority?: number;
   validFrom?: Date;
   validUntil?: Date;
   isActive?: boolean;
@@ -56,6 +68,11 @@ export type UpdateBenefitProgramInput = {
 export type AssignBenefitEnrollmentInput = {
   memberMembershipId: string;
   programId: string;
+  selected?: boolean;
+};
+
+export type SelectBenefitEnrollmentInput = {
+  enrollmentId: string;
 };
 
 export type ConsumerOrgPrivacySafeAnalytics = {
@@ -88,6 +105,9 @@ export type ConsumerOrgPrivacySafeAnalytics = {
   };
 };
 
+const DEFAULT_BENEFIT_SELECTION_STRATEGY: BenefitProgramSelectionStrategy =
+  'USER_SELECTED';
+
 async function assertConsumerOrganization(orgId: string, trx?: Knex.Transaction) {
   const org = await getOrganizationById(orgId, trx);
 
@@ -114,6 +134,15 @@ function assertBenefitProgramDateRange(validFrom: Date, validUntil: Date) {
   }
 }
 
+function assertBenefitProgramPriority(priority: number | undefined) {
+  if (
+    priority !== undefined &&
+    (!Number.isInteger(priority) || priority < 0 || priority > 100000)
+  ) {
+    throw new Error('BENEFIT_PROGRAM_PRIORITY_INVALID');
+  }
+}
+
 function toSafeNumber(value: unknown): number {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -125,6 +154,86 @@ function toUtilizationRate(used: number, allowed: number): number {
   }
 
   return Math.round((used / allowed) * 1000) / 10;
+}
+
+function getSessionsRemaining(
+  enrollment: Pick<EmployeeBenefitEnrollment, 'sessionsAllowed' | 'sessionsUsed'>
+) {
+  return Math.max(enrollment.sessionsAllowed - enrollment.sessionsUsed, 0);
+}
+
+function getBenefitUsageAuditAction(eventType: BenefitUsageLedger['eventType']) {
+  if (eventType === 'CONSUME') {
+    return 'benefit_usage.consume' as const;
+  }
+
+  if (eventType === 'RELEASE') {
+    return 'benefit_usage.release' as const;
+  }
+
+  if (eventType === 'ADJUST') {
+    return 'benefit_usage.adjust' as const;
+  }
+
+  return 'benefit_usage.reset' as const;
+}
+
+async function writeBenefitUsageLedger(input: {
+  orgId: string;
+  enrollment: EmployeeBenefitEnrollment;
+  appointmentId: string | null;
+  eventType: BenefitUsageLedger['eventType'];
+  quantity: number;
+  balanceAfter: number;
+  reason: string | null;
+  metadata: Record<string, unknown>;
+  actor?: AuditActor | null;
+  trx: Knex.Transaction;
+}): Promise<BenefitUsageLedger> {
+  const now = new Date();
+
+  const entry = await createBenefitUsageLedgerEntry(
+    {
+      id: randomUUID(),
+      orgId: input.orgId,
+      enrollmentId: input.enrollment.id,
+      programId: input.enrollment.programId,
+      memberMembershipId: input.enrollment.memberMembershipId,
+      appointmentId: input.appointmentId,
+      eventType: input.eventType,
+      quantity: input.quantity,
+      balanceAfter: input.balanceAfter,
+      reason: input.reason,
+      metadata: input.metadata,
+      createdAt: now,
+      createdByUserId: input.actor?.userId ?? null,
+      createdByMembershipId: input.actor?.membershipId ?? null,
+    },
+    input.trx
+  );
+
+  await writeAuditLog(
+    {
+      orgId: input.orgId,
+      actor: input.actor ?? null,
+      action: getBenefitUsageAuditAction(input.eventType),
+      targetType: 'BenefitUsageLedger',
+      targetId: entry.id,
+      metadata: {
+        enrollmentId: entry.enrollmentId,
+        programId: entry.programId,
+        memberMembershipId: entry.memberMembershipId,
+        appointmentId: entry.appointmentId,
+        eventType: entry.eventType,
+        quantity: entry.quantity,
+        balanceAfter: entry.balanceAfter,
+        reason: entry.reason,
+      },
+    },
+    input.trx
+  );
+
+  return entry;
 }
 
 export async function listBenefitProgramsForOrg(
@@ -141,6 +250,7 @@ export async function createBenefitProgramForOrg(
 ): Promise<BenefitProgram> {
   await assertConsumerOrganization(orgId);
   assertBenefitProgramDateRange(input.validFrom, input.validUntil);
+  assertBenefitProgramPriority(input.priority);
 
   const now = new Date();
 
@@ -150,6 +260,7 @@ export async function createBenefitProgramForOrg(
     name: input.name,
     description: input.description,
     sessionsAllowed: input.sessionsAllowed,
+    priority: input.priority ?? 0,
     validFrom: input.validFrom,
     validUntil: input.validUntil,
     isActive: input.isActive ?? true,
@@ -167,6 +278,7 @@ export async function createBenefitProgramForOrg(
     metadata: {
       name: program.name,
       sessionsAllowed: program.sessionsAllowed,
+      priority: program.priority,
       validFrom: program.validFrom.toISOString(),
       validUntil: program.validUntil.toISOString(),
       isActive: program.isActive,
@@ -183,6 +295,7 @@ export async function updateBenefitProgramForOrg(
   actor?: AuditActor
 ): Promise<BenefitProgram> {
   await assertConsumerOrganization(orgId);
+  assertBenefitProgramPriority(input.priority);
 
   const existing = await getBenefitProgramById(orgId, programId);
   if (!existing) {
@@ -211,6 +324,8 @@ export async function updateBenefitProgramForOrg(
       name: updated.name,
       previousSessionsAllowed: existing.sessionsAllowed,
       sessionsAllowed: updated.sessionsAllowed,
+      previousPriority: existing.priority,
+      priority: updated.priority,
       previousValidFrom: existing.validFrom.toISOString(),
       validFrom: updated.validFrom.toISOString(),
       previousValidUntil: existing.validUntil.toISOString(),
@@ -235,6 +350,21 @@ export async function listBenefitEnrollmentsForOrg(
 ): Promise<BenefitEnrollmentSummary[]> {
   await assertConsumerOrganization(orgId);
   return listBenefitEnrollmentSummariesByOrg(orgId);
+}
+
+export async function listBenefitUsageLedgerForEnrollment(
+  orgId: string,
+  enrollmentId: string
+): Promise<BenefitUsageLedger[]> {
+  await assertConsumerOrganization(orgId);
+
+  const enrollment = await getBenefitEnrollmentSummaryById(orgId, enrollmentId);
+
+  if (!enrollment) {
+    throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+  }
+
+  return listBenefitUsageLedgerEntriesForEnrollment(orgId, enrollmentId);
 }
 
 export async function getConsumerOrgPrivacySafeAnalytics(
@@ -392,16 +522,18 @@ export async function assignBenefitEnrollmentForOrg(
       throw new Error('BENEFIT_PROGRAM_INACTIVE');
     }
 
-    const existing = await getBenefitEnrollmentSummaryByMemberMembershipId(
+    const existing = await getEmployeeBenefitEnrollmentByMemberAndProgram(
       orgId,
       input.memberMembershipId,
+      program.id,
       trx
     );
 
-    if (!existing) {
-      const now = new Date();
+    const now = new Date();
+    let enrollmentId: string;
 
-      await createEmployeeBenefitEnrollment(
+    if (!existing) {
+      const created = await createEmployeeBenefitEnrollment(
         {
           id: randomUUID(),
           orgId,
@@ -412,35 +544,61 @@ export async function assignBenefitEnrollmentForOrg(
           validFrom: program.validFrom,
           validUntil: program.validUntil,
           isActive: true,
+          selectedAt: input.selected ? now : null,
           createdAt: now,
           updatedAt: now,
         },
         trx
       );
-    } else {
-      const sameProgram = existing.programId === program.id;
-      const nextSessionsUsed = sameProgram
-        ? Math.min(existing.sessionsUsed, program.sessionsAllowed)
-        : 0;
 
-      await updateEmployeeBenefitEnrollment(
+      enrollmentId = created.id;
+    } else {
+      const nextSessionsUsed = Math.min(
+        existing.sessionsUsed,
+        program.sessionsAllowed
+      );
+
+      const updated = await updateEmployeeBenefitEnrollment(
         orgId,
         existing.id,
         {
-          programId: program.id,
           sessionsAllowed: program.sessionsAllowed,
           sessionsUsed: nextSessionsUsed,
           validFrom: program.validFrom,
           validUntil: program.validUntil,
           isActive: true,
+          selectedAt: input.selected ? now : existing.selectedAt,
+        },
+        trx
+      );
+
+      if (!updated) {
+        throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+      }
+
+      enrollmentId = updated.id;
+    }
+
+    if (input.selected) {
+      await clearSelectedBenefitEnrollmentsForMember(
+        orgId,
+        input.memberMembershipId,
+        trx
+      );
+
+      await updateEmployeeBenefitEnrollment(
+        orgId,
+        enrollmentId,
+        {
+          selectedAt: now,
         },
         trx
       );
     }
 
-    const summary = await getBenefitEnrollmentSummaryByMemberMembershipId(
+    const summary = await getBenefitEnrollmentSummaryById(
       orgId,
-      input.memberMembershipId,
+      enrollmentId,
       trx
     );
 
@@ -457,12 +615,83 @@ export async function assignBenefitEnrollmentForOrg(
         targetId: summary.id,
         metadata: {
           programId: summary.programId,
+          programPriority: summary.programPriority,
           memberMembershipId: summary.memberMembershipId,
           sessionsAllowed: summary.sessionsAllowed,
           sessionsUsed: summary.sessionsUsed,
+          selectedAt: summary.selectedAt?.toISOString() ?? null,
           validFrom: summary.validFrom.toISOString(),
           validUntil: summary.validUntil.toISOString(),
           isActive: summary.isActive,
+        },
+      },
+      trx
+    );
+
+    return summary;
+  });
+}
+
+export async function selectBenefitEnrollmentForOrg(
+  orgId: string,
+  input: SelectBenefitEnrollmentInput,
+  actor?: AuditActor
+): Promise<BenefitEnrollmentSummary> {
+  return getDb().transaction(async (trx: Knex.Transaction) => {
+    await assertConsumerOrganization(orgId, trx);
+
+    const enrollment = await getEmployeeBenefitEnrollmentByIdForUpdate(
+      orgId,
+      input.enrollmentId,
+      trx
+    );
+
+    if (!enrollment) {
+      throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+    }
+
+    await clearSelectedBenefitEnrollmentsForMember(
+      orgId,
+      enrollment.memberMembershipId,
+      trx
+    );
+
+    const selectedAt = new Date();
+
+    const updated = await updateEmployeeBenefitEnrollment(
+      orgId,
+      enrollment.id,
+      {
+        selectedAt,
+      },
+      trx
+    );
+
+    if (!updated) {
+      throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+    }
+
+    const summary = await getBenefitEnrollmentSummaryById(
+      orgId,
+      enrollment.id,
+      trx
+    );
+
+    if (!summary) {
+      throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
+    }
+
+    await writeAuditLog(
+      {
+        orgId,
+        actor: actor ?? null,
+        action: 'benefit_enrollment.selected',
+        targetType: 'EmployeeBenefitEnrollment',
+        targetId: summary.id,
+        metadata: {
+          programId: summary.programId,
+          memberMembershipId: summary.memberMembershipId,
+          selectedAt: selectedAt.toISOString(),
         },
       },
       trx
@@ -490,6 +719,10 @@ export async function unassignBenefitEnrollmentForOrg(
       throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
     }
 
+    if (enrollment.sessionsUsed > 0) {
+      throw new Error('BENEFIT_ENROLLMENT_HAS_USAGE');
+    }
+
     const deletedCount = await deleteEmployeeBenefitEnrollment(
       orgId,
       enrollmentId,
@@ -512,6 +745,7 @@ export async function unassignBenefitEnrollmentForOrg(
           memberMembershipId: enrollment.memberMembershipId,
           sessionsAllowed: enrollment.sessionsAllowed,
           sessionsUsed: enrollment.sessionsUsed,
+          selectedAt: enrollment.selectedAt?.toISOString() ?? null,
           validFrom: enrollment.validFrom.toISOString(),
           validUntil: enrollment.validUntil.toISOString(),
           isActive: enrollment.isActive,
@@ -528,26 +762,24 @@ export async function getCurrentMemberBenefitSummary(
 ): Promise<CurrentMemberBenefitSummary> {
   await assertConsumerOrganization(orgId);
 
-  const summary = await getBenefitEnrollmentSummaryByMemberMembershipId(
+  const enrollments = await listBenefitEnrollmentSummariesByMemberMembershipId(
     orgId,
     memberMembershipId
   );
 
-  if (!summary) {
-    return {
-      enrollment: null,
-      sessionsRemaining: 0,
-      isCurrentlyActive: false,
-    };
-  }
+  const selectedEnrollment =
+    enrollments.find((enrollment) => isBenefitEnrollmentBookable(enrollment)) ??
+    null;
 
   return {
-    enrollment: summary,
-    sessionsRemaining: Math.max(
-      summary.sessionsAllowed - summary.sessionsUsed,
-      0
-    ),
-    isCurrentlyActive: isBenefitEnrollmentBookable(summary),
+    enrollment: selectedEnrollment,
+    enrollments,
+    selectedEnrollment,
+    sessionsRemaining: selectedEnrollment?.sessionsRemaining ?? 0,
+    isCurrentlyActive: selectedEnrollment
+      ? isBenefitEnrollmentBookable(selectedEnrollment)
+      : false,
+    selectionStrategy: DEFAULT_BENEFIT_SELECTION_STRATEGY,
   };
 }
 
@@ -562,9 +794,10 @@ export async function consumeBenefitEnrollmentForBooking(
     return null;
   }
 
-  const enrollment = await getEmployeeBenefitEnrollmentByMemberMembershipIdForUpdate(
+  const enrollment = await getSelectedBookableEmployeeBenefitEnrollmentForUpdate(
     orgId,
     memberMembershipId,
+    DEFAULT_BENEFIT_SELECTION_STRATEGY,
     trx
   );
 
@@ -586,11 +819,14 @@ export async function consumeBenefitEnrollmentForBooking(
     throw new Error('BENEFIT_ENROLLMENT_EXHAUSTED');
   }
 
+  const nextSessionsUsed = enrollment.sessionsUsed + 1;
+  const balanceAfter = Math.max(enrollment.sessionsAllowed - nextSessionsUsed, 0);
+
   const updated = await updateEmployeeBenefitEnrollment(
     orgId,
     enrollment.id,
     {
-      sessionsUsed: enrollment.sessionsUsed + 1,
+      sessionsUsed: nextSessionsUsed,
     },
     trx
   );
@@ -598,6 +834,26 @@ export async function consumeBenefitEnrollmentForBooking(
   if (!updated) {
     throw new Error('BENEFIT_ENROLLMENT_NOT_FOUND');
   }
+
+  await writeBenefitUsageLedger({
+    orgId,
+    enrollment,
+    appointmentId: null,
+    eventType: 'CONSUME',
+    quantity: 1,
+    balanceAfter,
+    reason: 'booking.consume',
+    metadata: {
+      selectionStrategy: DEFAULT_BENEFIT_SELECTION_STRATEGY,
+      previousSessionsUsed: enrollment.sessionsUsed,
+      sessionsUsed: nextSessionsUsed,
+    },
+    actor: {
+      userId: null,
+      membershipId: memberMembershipId,
+    },
+    trx,
+  });
 
   const summary = await getBenefitEnrollmentSummaryById(
     orgId,
@@ -620,11 +876,7 @@ export async function releaseConsumedBenefitEnrollmentById(
     return;
   }
 
-  const enrollment = await trx<{
-    id: string;
-    orgId: string;
-    sessionsUsed: number;
-  }>('EmployeeBenefitEnrollment')
+  const enrollment = await trx<EmployeeBenefitEnrollment>('EmployeeBenefitEnrollment')
     .where({ id: benefitEnrollmentId })
     .forUpdate()
     .first();
@@ -633,12 +885,34 @@ export async function releaseConsumedBenefitEnrollmentById(
     return;
   }
 
+  const nextSessionsUsed = enrollment.sessionsUsed - 1;
+  const balanceAfter = getSessionsRemaining({
+    sessionsAllowed: enrollment.sessionsAllowed,
+    sessionsUsed: nextSessionsUsed,
+  });
+
   await updateEmployeeBenefitEnrollment(
     enrollment.orgId,
     enrollment.id,
     {
-      sessionsUsed: enrollment.sessionsUsed - 1,
+      sessionsUsed: nextSessionsUsed,
     },
     trx
   );
+
+  await writeBenefitUsageLedger({
+    orgId: enrollment.orgId,
+    enrollment,
+    appointmentId: null,
+    eventType: 'RELEASE',
+    quantity: -1,
+    balanceAfter,
+    reason: 'booking.release',
+    metadata: {
+      previousSessionsUsed: enrollment.sessionsUsed,
+      sessionsUsed: nextSessionsUsed,
+    },
+    actor: null,
+    trx,
+  });
 }

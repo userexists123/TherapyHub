@@ -14,12 +14,24 @@ export type CurrentOrgResponse = {
   org: Organization;
 };
 
+export type BenefitProgramSelectionStrategy =
+  | 'USER_SELECTED'
+  | 'HIGHEST_PRIORITY'
+  | 'SOONEST_EXPIRY';
+
+export type BenefitUsageLedgerEventType =
+  | 'CONSUME'
+  | 'RELEASE'
+  | 'ADJUST'
+  | 'RESET';
+
 export type BenefitProgram = {
   id: string;
   orgId: string;
   name: string;
   description: string | null;
   sessionsAllowed: number;
+  priority: number;
   validFrom: string;
   validUntil: string;
   isActive: boolean;
@@ -63,13 +75,17 @@ export type BenefitEnrollment = {
   validFrom: string;
   validUntil: string;
   isActive: boolean;
+  selectedAt: string | null;
   createdAt: string;
   updatedAt: string;
   programName: string;
   programDescription: string | null;
+  programPriority: number;
   memberUserId: string;
   memberEmail: string;
   memberFullName: string | null;
+  sessionsRemaining: number;
+  isCurrentlyActive: boolean;
 };
 
 export type BenefitEnrollmentResponse = {
@@ -84,13 +100,38 @@ export type BenefitEnrollmentListResponse = {
 
 export type CurrentMemberBenefitSummary = {
   enrollment: BenefitEnrollment | null;
+  enrollments: BenefitEnrollment[];
+  selectedEnrollment: BenefitEnrollment | null;
   sessionsRemaining: number;
   isCurrentlyActive: boolean;
+  selectionStrategy: BenefitProgramSelectionStrategy;
 };
 
 export type CurrentMemberBenefitSummaryResponse = {
   ok: boolean;
   summary: CurrentMemberBenefitSummary;
+};
+
+export type BenefitUsageLedger = {
+  id: string;
+  orgId: string;
+  enrollmentId: string;
+  programId: string;
+  memberMembershipId: string;
+  appointmentId: string | null;
+  eventType: BenefitUsageLedgerEventType;
+  quantity: number;
+  balanceAfter: number;
+  reason: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  createdByUserId: string | null;
+  createdByMembershipId: string | null;
+};
+
+export type BenefitUsageLedgerResponse = {
+  ok: boolean;
+  ledger: BenefitUsageLedger[];
 };
 
 export type ConsumerOrgPrivacySafeAnalytics = {

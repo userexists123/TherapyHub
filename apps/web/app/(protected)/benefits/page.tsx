@@ -8,10 +8,13 @@ import { getErrorMessage } from '@/lib/error-messages';
 import type {
   BenefitEnrollment,
   BenefitEnrollmentListResponse,
+  BenefitEnrollmentResponse,
   BenefitMemberListResponse,
   BenefitProgram,
   BenefitProgramListResponse,
   BenefitProgramResponse,
+  BenefitUsageLedger,
+  BenefitUsageLedgerResponse,
   CurrentMemberBenefitSummary,
   CurrentMemberBenefitSummaryResponse,
   CurrentOrgResponse,
@@ -23,6 +26,7 @@ type ProgramFormState = {
   name: string;
   description: string;
   sessionsAllowed: string;
+  priority: string;
   validFrom: string;
   validUntil: string;
   isActive: boolean;
@@ -32,6 +36,7 @@ const DEFAULT_PROGRAM_FORM: ProgramFormState = {
   name: '',
   description: '',
   sessionsAllowed: '6',
+  priority: '0',
   validFrom: '',
   validUntil: '',
   isActive: true,
@@ -53,13 +58,47 @@ function formatDate(value: string) {
   return new Date(value).toLocaleDateString();
 }
 
+function formatDateTime(value: string) {
+  return new Date(value).toLocaleString();
+}
+
 function sortPrograms(programs: BenefitProgram[]) {
   return [...programs].sort((a, b) => {
     if (a.isActive !== b.isActive) {
       return Number(b.isActive) - Number(a.isActive);
     }
 
-    return a.validFrom.localeCompare(b.validFrom);
+    if (a.priority !== b.priority) {
+      return b.priority - a.priority;
+    }
+
+    return a.validUntil.localeCompare(b.validUntil);
+  });
+}
+
+function sortEnrollments(enrollments: BenefitEnrollment[]) {
+  return [...enrollments].sort((a, b) => {
+    const memberCompare = (a.memberFullName ?? a.memberEmail).localeCompare(
+      b.memberFullName ?? b.memberEmail
+    );
+
+    if (memberCompare !== 0) {
+      return memberCompare;
+    }
+
+    if (a.isCurrentlyActive !== b.isCurrentlyActive) {
+      return Number(b.isCurrentlyActive) - Number(a.isCurrentlyActive);
+    }
+
+    if (a.selectedAt !== b.selectedAt) {
+      return (b.selectedAt ?? '').localeCompare(a.selectedAt ?? '');
+    }
+
+    if (a.programPriority !== b.programPriority) {
+      return b.programPriority - a.programPriority;
+    }
+
+    return a.validUntil.localeCompare(b.validUntil);
   });
 }
 
@@ -67,17 +106,15 @@ function upsertEnrollment(
   current: BenefitEnrollment[],
   nextEnrollment: BenefitEnrollment
 ) {
-  const existingIndex = current.findIndex(
-    (item) => item.memberMembershipId === nextEnrollment.memberMembershipId
-  );
+  const existingIndex = current.findIndex((item) => item.id === nextEnrollment.id);
 
   if (existingIndex === -1) {
-    return [...current, nextEnrollment];
+    return sortEnrollments([...current, nextEnrollment]);
   }
 
   const next = [...current];
   next[existingIndex] = nextEnrollment;
-  return next;
+  return sortEnrollments(next);
 }
 
 function removeEnrollment(current: BenefitEnrollment[], enrollmentId: string) {
@@ -89,6 +126,7 @@ function getProgramFormFromProgram(program: BenefitProgram): ProgramFormState {
     name: program.name,
     description: program.description ?? '',
     sessionsAllowed: String(program.sessionsAllowed),
+    priority: String(program.priority),
     validFrom: toDateInputValue(program.validFrom),
     validUntil: toDateInputValue(program.validUntil),
     isActive: program.isActive,
@@ -96,14 +134,25 @@ function getProgramFormFromProgram(program: BenefitProgram): ProgramFormState {
 }
 
 function validateProgramForm(form: ProgramFormState) {
-  if (!form.name.trim() || !form.validFrom || !form.validUntil || !form.sessionsAllowed.trim()) {
+  if (
+    !form.name.trim() ||
+    !form.validFrom ||
+    !form.validUntil ||
+    !form.sessionsAllowed.trim() ||
+    !form.priority.trim()
+  ) {
     return 'Fill in all required program fields.';
   }
 
   const parsedSessionsAllowed = Number(form.sessionsAllowed);
+  const parsedPriority = Number(form.priority);
 
   if (!Number.isInteger(parsedSessionsAllowed) || parsedSessionsAllowed <= 0) {
     return 'Sessions allowed must be a positive whole number.';
+  }
+
+  if (!Number.isInteger(parsedPriority) || parsedPriority < 0) {
+    return 'Priority must be zero or a positive whole number.';
   }
 
   if (
@@ -160,23 +209,21 @@ function ProgramForm({
       onSubmit={(e) => void onSubmit(e)}
       className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm"
     >
-      <div>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold text-[#4A4036]">{title}</h2>
-            <p className="mt-1 text-sm text-[#7B6F63]">{description}</p>
-          </div>
-
-          {isEditing ? (
-            <button
-              type="button"
-              onClick={onCancelEdit}
-              className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8]"
-            >
-              Cancel
-            </button>
-          ) : null}
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold text-[#4A4036]">{title}</h2>
+          <p className="mt-1 text-sm text-[#7B6F63]">{description}</p>
         </div>
+
+        {isEditing ? (
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8]"
+          >
+            Cancel
+          </button>
+        ) : null}
       </div>
 
       <div>
@@ -201,7 +248,7 @@ function ProgramForm({
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-4">
         <div>
           <label className="text-sm text-[#6B5F53]">Sessions allowed</label>
           <input
@@ -209,7 +256,21 @@ function ProgramForm({
             min={1}
             step={1}
             value={form.sessionsAllowed}
-            onChange={(e) => onChange({ ...form, sessionsAllowed: e.target.value })}
+            onChange={(e) =>
+              onChange({ ...form, sessionsAllowed: e.target.value })
+            }
+            className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
+          />
+        </div>
+
+        <div>
+          <label className="text-sm text-[#6B5F53]">Priority</label>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            value={form.priority}
+            onChange={(e) => onChange({ ...form, priority: e.target.value })}
             className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
           />
         </div>
@@ -234,6 +295,11 @@ function ProgramForm({
           />
         </div>
       </div>
+
+      <p className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm text-[#7B6F63]">
+        Higher priority programs are selected first for benefit-funded bookings
+        unless the member has explicitly selected another eligible program.
+      </p>
 
       <label className="flex items-center gap-3 rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-sm text-[#4A4036]">
         <input
@@ -268,6 +334,36 @@ function ProgramForm({
   );
 }
 
+function LedgerPreview({ ledger }: { ledger: BenefitUsageLedger[] }) {
+  if (ledger.length === 0) {
+    return (
+      <p className="mt-3 text-sm text-[#7B6F63]">
+        No quota events have been recorded for this enrollment yet.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-3 space-y-2">
+      {ledger.slice(0, 5).map((entry) => (
+        <div
+          key={entry.id}
+          className="rounded-xl border border-[#E5DDD2] bg-[#FFFDF9] px-3 py-2 text-sm text-[#6B5F53]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-[#4A4036]">{entry.eventType}</span>
+            <span>{formatDateTime(entry.createdAt)}</span>
+          </div>
+          <p className="mt-1">
+            Quantity {entry.quantity} · Balance after {entry.balanceAfter}
+            {entry.reason ? ` · ${entry.reason}` : ''}
+          </p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function BenefitsPage() {
   const { activeContext, orgContext } = useAuth();
   const currentContext = activeContext ?? orgContext;
@@ -278,26 +374,37 @@ export default function BenefitsPage() {
   const [programs, setPrograms] = useState<BenefitProgram[]>([]);
   const [members, setMembers] = useState<OrgBenefitMember[]>([]);
   const [enrollments, setEnrollments] = useState<BenefitEnrollment[]>([]);
-  const [memberSummary, setMemberSummary] = useState<CurrentMemberBenefitSummary | null>(null);
+  const [memberSummary, setMemberSummary] =
+    useState<CurrentMemberBenefitSummary | null>(null);
 
-  const [programForm, setProgramForm] = useState<ProgramFormState>(DEFAULT_PROGRAM_FORM);
+  const [programForm, setProgramForm] =
+    useState<ProgramFormState>(DEFAULT_PROGRAM_FORM);
   const [editingProgramId, setEditingProgramId] = useState('');
 
-  const [selectedMemberMembershipId, setSelectedMemberMembershipId] = useState('');
+  const [selectedMemberMembershipId, setSelectedMemberMembershipId] =
+    useState('');
   const [selectedProgramId, setSelectedProgramId] = useState('');
+
+  const [expandedEnrollmentId, setExpandedEnrollmentId] = useState('');
+  const [ledgerByEnrollmentId, setLedgerByEnrollmentId] = useState<
+    Record<string, BenefitUsageLedger[]>
+  >({});
 
   const [submittingProgram, setSubmittingProgram] = useState(false);
   const [submittingEnrollment, setSubmittingEnrollment] = useState(false);
+  const [selectingEnrollmentId, setSelectingEnrollmentId] = useState('');
+  const [loadingLedgerEnrollmentId, setLoadingLedgerEnrollmentId] = useState('');
   const [deletingEnrollmentId, setDeletingEnrollmentId] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
   const isOrgAdmin = capabilities.manageBenefits;
   const isMember =
-    currentContext?.kind === 'consumer_org' && currentContext.roles.includes('Member');
+    currentContext?.kind === 'consumer_org' &&
+    currentContext.roles.includes('Member');
 
+  const activeEnrollment = memberSummary?.selectedEnrollment ?? null;
   const remainingSessions = memberSummary?.sessionsRemaining ?? 0;
-  const activeEnrollment = memberSummary?.enrollment ?? null;
 
   const activePrograms = useMemo(
     () => programs.filter((program) => program.isActive),
@@ -306,13 +413,20 @@ export default function BenefitsPage() {
 
   const activeProgramCount = activePrograms.length;
 
-  const enrollmentByMemberMembershipId = useMemo(() => {
-    return new Map(enrollments.map((enrollment) => [enrollment.memberMembershipId, enrollment]));
-  }, [enrollments]);
+  const selectedMemberEnrollments = useMemo(() => {
+    if (!selectedMemberMembershipId) {
+      return [];
+    }
 
-  const selectedMemberEnrollment = selectedMemberMembershipId
-    ? enrollmentByMemberMembershipId.get(selectedMemberMembershipId) ?? null
-    : null;
+    return enrollments.filter(
+      (enrollment) =>
+        enrollment.memberMembershipId === selectedMemberMembershipId
+    );
+  }, [enrollments, selectedMemberMembershipId]);
+
+  const selectedMemberHasSelectedProgram = selectedMemberEnrollments.some(
+    (enrollment) => enrollment.programId === selectedProgramId
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -350,17 +464,16 @@ export default function BenefitsPage() {
             return;
           }
 
-          const nextPrograms = sortPrograms(programData.programs);
-
-          setPrograms(nextPrograms);
+          setPrograms(sortPrograms(programData.programs));
           setMembers(memberData.members);
-          setEnrollments(enrollmentData.enrollments);
+          setEnrollments(sortEnrollments(enrollmentData.enrollments));
         }
 
         if (isMember) {
-          const summaryData = await apiFetch<CurrentMemberBenefitSummaryResponse>(
-            '/benefits/me'
-          );
+          const summaryData =
+            await apiFetch<CurrentMemberBenefitSummaryResponse>(
+              '/benefits/me'
+            );
 
           if (cancelled) {
             return;
@@ -424,7 +537,9 @@ export default function BenefitsPage() {
       return;
     }
 
-    const selectedStillExists = programs.some((program) => program.id === selectedProgramId);
+    const selectedStillExists = programs.some(
+      (program) => program.id === selectedProgramId
+    );
 
     if (!selectedStillExists) {
       const fallbackProgram = activePrograms[0] ?? programs[0] ?? null;
@@ -449,11 +564,11 @@ export default function BenefitsPage() {
       return;
     }
 
-    const parsedSessionsAllowed = Number(programForm.sessionsAllowed);
     const payload = {
       name: programForm.name.trim(),
       description: programForm.description.trim() || null,
-      sessionsAllowed: parsedSessionsAllowed,
+      sessionsAllowed: Number(programForm.sessionsAllowed),
+      priority: Number(programForm.priority),
       validFrom: startOfDayIso(programForm.validFrom),
       validUntil: endOfDayIso(programForm.validUntil),
       isActive: programForm.isActive,
@@ -529,21 +644,22 @@ export default function BenefitsPage() {
       setError('');
       setSuccess('');
 
-      const data = await apiFetch<{ ok: boolean; enrollment: BenefitEnrollment }>(
+      const data = await apiFetch<BenefitEnrollmentResponse>(
         '/benefits/enrollments',
         {
           method: 'POST',
           body: JSON.stringify({
             memberMembershipId: selectedMemberMembershipId,
             programId: selectedProgramId,
+            selected: !selectedMemberHasSelectedProgram,
           }),
         }
       );
 
       setEnrollments((current) => upsertEnrollment(current, data.enrollment));
       setSuccess(
-        selectedMemberEnrollment
-          ? 'Benefit enrollment updated successfully.'
+        selectedMemberHasSelectedProgram
+          ? 'Benefit enrollment refreshed successfully.'
           : 'Benefit enrollment assigned successfully.'
       );
     } catch (err) {
@@ -559,6 +675,93 @@ export default function BenefitsPage() {
     }
   }
 
+  async function handleSelectEnrollment(enrollment: BenefitEnrollment) {
+    if (selectingEnrollmentId) {
+      return;
+    }
+
+    try {
+      setSelectingEnrollmentId(enrollment.id);
+      setError('');
+      setSuccess('');
+
+      const data = await apiFetch<BenefitEnrollmentResponse>(
+        `/benefits/enrollments/${enrollment.id}/select`,
+        {
+          method: 'POST',
+        }
+      );
+
+      setEnrollments((current) =>
+        sortEnrollments(
+          current.map((item) => {
+            if (item.memberMembershipId !== data.enrollment.memberMembershipId) {
+              return item;
+            }
+
+            if (item.id === data.enrollment.id) {
+              return data.enrollment;
+            }
+
+            return {
+              ...item,
+              selectedAt: null,
+            };
+          })
+        )
+      );
+
+      setSuccess('Default benefit program updated for this member.');
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(getErrorMessage(err.code, err.message));
+      } else if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError('Failed to select benefit enrollment.');
+      }
+    } finally {
+      setSelectingEnrollmentId('');
+    }
+  }
+
+  async function handleToggleLedger(enrollment: BenefitEnrollment) {
+    if (expandedEnrollmentId === enrollment.id) {
+      setExpandedEnrollmentId('');
+      return;
+    }
+
+    setExpandedEnrollmentId(enrollment.id);
+
+    if (ledgerByEnrollmentId[enrollment.id]) {
+      return;
+    }
+
+    try {
+      setLoadingLedgerEnrollmentId(enrollment.id);
+      setError('');
+
+      const data = await apiFetch<BenefitUsageLedgerResponse>(
+        `/benefits/enrollments/${enrollment.id}/ledger`
+      );
+
+      setLedgerByEnrollmentId((current) => ({
+        ...current,
+        [enrollment.id]: data.ledger,
+      }));
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(getErrorMessage(err.code, err.message));
+      } else if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError('Failed to load benefit usage ledger.');
+      }
+    } finally {
+      setLoadingLedgerEnrollmentId('');
+    }
+  }
+
   async function handleUnassignEnrollment(enrollment: BenefitEnrollment) {
     if (deletingEnrollmentId) {
       return;
@@ -566,7 +769,7 @@ export default function BenefitsPage() {
 
     const memberLabel = enrollment.memberFullName?.trim() || enrollment.memberEmail;
     const confirmed = window.confirm(
-      `Remove the current benefit assignment for ${memberLabel}?`
+      `Remove ${enrollment.programName} from ${memberLabel}? Only unused enrollments can be removed.`
     );
 
     if (!confirmed) {
@@ -638,10 +841,13 @@ export default function BenefitsPage() {
         </div>
 
         <section className="rounded-2xl border border-dashed border-[#D9CFC2] bg-[#FFFDF9] p-6 shadow-sm">
-          <h2 className="text-lg font-semibold text-[#4A4036]">Current org type: {org.type}</h2>
+          <h2 className="text-lg font-semibold text-[#4A4036]">
+            Current org type: {org.type}
+          </h2>
           <p className="mt-2 text-sm text-[#7B6F63]">
-            Provider organizations use therapist, availability, and appointment flows. Consumer
-            organizations use benefit programs and member enrollments.
+            Provider organizations use therapist, availability, and appointment
+            flows. Consumer organizations use benefit programs and member
+            enrollments.
           </p>
         </section>
       </div>
@@ -665,8 +871,8 @@ export default function BenefitsPage() {
         <h1 className="text-2xl font-semibold text-[#4A4036]">Benefits</h1>
         <p className="mt-2 text-sm text-[#7B6F63]">
           {isOrgAdmin
-            ? 'Manage company benefit programs and assign them to members.'
-            : 'Review your current benefit allowance and remaining sessions.'}
+            ? 'Manage overlapping company benefit programs, priorities, member selections, and auditable quota history.'
+            : 'Review your available benefit programs and the selected program used for benefit-funded booking.'}
         </p>
       </div>
 
@@ -696,19 +902,21 @@ export default function BenefitsPage() {
               helper="Programs currently marked as active and assignable."
             />
             <SummaryCard
-              title="Enrolled members"
+              title="Enrollment records"
               value={String(enrollments.length)}
-              helper="Members with a current enrollment record."
+              helper="Members can now hold more than one benefit enrollment."
             />
           </div>
 
           <section className="grid gap-6 lg:grid-cols-2">
             <ProgramForm
-              title={editingProgramId ? 'Edit benefit program' : 'Create benefit program'}
+              title={
+                editingProgramId ? 'Edit benefit program' : 'Create benefit program'
+              }
               description={
                 editingProgramId
-                  ? 'Update quota, validity window, or active state without recreating the program.'
-                  : 'Define the quota template company members can be assigned to.'
+                  ? 'Update quota, priority, validity window, or active state without recreating the program.'
+                  : 'Define a quota template. Members can be eligible for overlapping programs.'
               }
               form={programForm}
               onChange={setProgramForm}
@@ -724,9 +932,12 @@ export default function BenefitsPage() {
               className="space-y-4 rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm"
             >
               <div>
-                <h2 className="text-lg font-semibold text-[#4A4036]">Assign member benefit</h2>
+                <h2 className="text-lg font-semibold text-[#4A4036]">
+                  Assign member benefit
+                </h2>
                 <p className="mt-1 text-sm text-[#7B6F63]">
-                  Attach one active program to a member within this company org.
+                  Attach one or more active programs to the same member. The
+                  selected program is preferred for benefit-funded bookings.
                 </p>
               </div>
 
@@ -734,20 +945,17 @@ export default function BenefitsPage() {
                 <label className="text-sm text-[#6B5F53]">Member</label>
                 <select
                   value={selectedMemberMembershipId}
-                  onChange={(e) => setSelectedMemberMembershipId(e.target.value)}
+                  onChange={(e) =>
+                    setSelectedMemberMembershipId(e.target.value)
+                  }
                   className="mt-1 w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE]"
                 >
                   <option value="">Select member</option>
-                  {members.map((member) => {
-                    const enrollment = enrollmentByMemberMembershipId.get(member.membershipId);
-
-                    return (
-                      <option key={member.membershipId} value={member.membershipId}>
-                        {member.fullName?.trim() || member.email} · {member.email}
-                        {enrollment ? ` · Current: ${enrollment.programName}` : ''}
-                      </option>
-                    );
-                  })}
+                  {members.map((member) => (
+                    <option key={member.membershipId} value={member.membershipId}>
+                      {member.fullName?.trim() || member.email} · {member.email}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -761,44 +969,57 @@ export default function BenefitsPage() {
                   <option value="">Select program</option>
                   {activePrograms.map((program) => (
                     <option key={program.id} value={program.id}>
-                      {program.name} · {program.sessionsAllowed} sessions
+                      {program.name} · priority {program.priority} ·{' '}
+                      {program.sessionsAllowed} sessions
                     </option>
                   ))}
                 </select>
               </div>
 
-              {selectedMemberEnrollment ? (
+              {selectedMemberEnrollments.length > 0 ? (
                 <div className="rounded-2xl border border-[#E5DDD2] bg-white p-4 text-sm text-[#6B5F53]">
-                  <p className="font-medium text-[#4A4036]">Current assignment</p>
-                  <p className="mt-2">
-                    {selectedMemberEnrollment.programName} · Used {selectedMemberEnrollment.sessionsUsed}{' '}
-                    of {selectedMemberEnrollment.sessionsAllowed}
+                  <p className="font-medium text-[#4A4036]">
+                    Current enrollments for this member
                   </p>
-                  <p className="mt-1 text-[#7B6F63]">
-                    Valid {formatDate(selectedMemberEnrollment.validFrom)} to{' '}
-                    {formatDate(selectedMemberEnrollment.validUntil)}
-                  </p>
+                  <div className="mt-3 space-y-2">
+                    {selectedMemberEnrollments.map((enrollment) => (
+                      <div
+                        key={enrollment.id}
+                        className="rounded-xl border border-[#E5DDD2] bg-[#FFFDF9] px-3 py-2"
+                      >
+                        <p className="font-medium text-[#4A4036]">
+                          {enrollment.programName}
+                          {enrollment.selectedAt ? ' · selected' : ''}
+                        </p>
+                        <p className="mt-1">
+                          Used {enrollment.sessionsUsed} of{' '}
+                          {enrollment.sessionsAllowed} · remaining{' '}
+                          {enrollment.sessionsRemaining}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <p className="text-sm text-[#7B6F63]">
-                  This member does not have an active enrollment yet.
+                  This member does not have a benefit enrollment yet.
                 </p>
               )}
 
-              <p className="text-sm text-[#7B6F63]">
-                Only active programs appear here so expired or paused plans are not assigned by mistake.
-              </p>
-
               <button
                 type="submit"
-                disabled={submittingEnrollment || members.length === 0 || activePrograms.length === 0}
+                disabled={
+                  submittingEnrollment ||
+                  members.length === 0 ||
+                  activePrograms.length === 0
+                }
                 className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm font-semibold text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:opacity-60"
               >
                 {submittingEnrollment
                   ? 'Saving...'
-                  : selectedMemberEnrollment
-                    ? 'Update assignment'
-                    : 'Assign benefit'}
+                  : selectedMemberHasSelectedProgram
+                    ? 'Refresh enrollment'
+                    : 'Assign and select benefit'}
               </button>
             </form>
           </section>
@@ -806,16 +1027,21 @@ export default function BenefitsPage() {
           <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-lg font-semibold text-[#4A4036]">Programs</h2>
+                <h2 className="text-lg font-semibold text-[#4A4036]">
+                  Programs
+                </h2>
                 <p className="mt-1 text-sm text-[#7B6F63]">
-                  Review each quota template and switch any one into edit mode when policy changes.
+                  Higher priority programs are preferred after explicit member
+                  selection rules are applied.
                 </p>
               </div>
             </div>
 
             <div className="mt-4 grid gap-4">
               {programs.length === 0 ? (
-                <p className="text-sm text-[#7B6F63]">No benefit programs yet.</p>
+                <p className="text-sm text-[#7B6F63]">
+                  No benefit programs yet.
+                </p>
               ) : (
                 programs.map((program) => (
                   <article
@@ -825,13 +1051,20 @@ export default function BenefitsPage() {
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-base font-semibold text-[#4A4036]">{program.name}</h3>
+                          <h3 className="text-base font-semibold text-[#4A4036]">
+                            {program.name}
+                          </h3>
                           <span className="rounded-full bg-[#F6F1E8] px-2.5 py-1 text-xs text-[#6B5F53]">
                             {program.isActive ? 'Active' : 'Inactive'}
                           </span>
+                          <span className="rounded-full bg-[#F6F1E8] px-2.5 py-1 text-xs text-[#6B5F53]">
+                            Priority {program.priority}
+                          </span>
                         </div>
                         {program.description ? (
-                          <p className="mt-1 text-sm text-[#7B6F63]">{program.description}</p>
+                          <p className="mt-1 text-sm text-[#7B6F63]">
+                            {program.description}
+                          </p>
                         ) : null}
                       </div>
 
@@ -850,11 +1083,15 @@ export default function BenefitsPage() {
                         <p>{program.sessionsAllowed} sessions</p>
                       </div>
                       <div>
-                        <p className="font-medium text-[#4A4036]">Valid from</p>
+                        <p className="font-medium text-[#4A4036]">
+                          Valid from
+                        </p>
                         <p>{formatDate(program.validFrom)}</p>
                       </div>
                       <div>
-                        <p className="font-medium text-[#4A4036]">Valid until</p>
+                        <p className="font-medium text-[#4A4036]">
+                          Valid until
+                        </p>
                         <p>{formatDate(program.validUntil)}</p>
                       </div>
                     </div>
@@ -865,45 +1102,136 @@ export default function BenefitsPage() {
           </section>
 
           <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-[#4A4036]">Enrollments</h2>
+            <h2 className="text-lg font-semibold text-[#4A4036]">
+              Enrollments
+            </h2>
+            <p className="mt-1 text-sm text-[#7B6F63]">
+              Each member can hold multiple active or overlapping programs. Used
+              sessions are still summarized for fast reads, while the ledger
+              stores quota history.
+            </p>
+
             <div className="mt-4 grid gap-4">
               {enrollments.length === 0 ? (
-                <p className="text-sm text-[#7B6F63]">No enrolled members yet.</p>
+                <p className="text-sm text-[#7B6F63]">
+                  No enrolled members yet.
+                </p>
               ) : (
-                enrollments.map((enrollment) => (
-                  <article
-                    key={enrollment.id}
-                    className="rounded-2xl border border-[#E5DDD2] bg-white p-4"
-                  >
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-base font-semibold text-[#4A4036]">
-                            {enrollment.memberFullName?.trim() || enrollment.memberEmail}
-                          </h3>
-                          <span className="rounded-full bg-[#F6F1E8] px-2.5 py-1 text-xs text-[#6B5F53]">
-                            {enrollment.programName}
-                          </span>
+                enrollments.map((enrollment) => {
+                  const isExpanded = expandedEnrollmentId === enrollment.id;
+                  const ledger = ledgerByEnrollmentId[enrollment.id] ?? [];
+
+                  return (
+                    <article
+                      key={enrollment.id}
+                      className="rounded-2xl border border-[#E5DDD2] bg-white p-4"
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-semibold text-[#4A4036]">
+                              {enrollment.memberFullName?.trim() ||
+                                enrollment.memberEmail}
+                            </h3>
+                            <span className="rounded-full bg-[#F6F1E8] px-2.5 py-1 text-xs text-[#6B5F53]">
+                              {enrollment.programName}
+                            </span>
+                            {enrollment.selectedAt ? (
+                              <span className="rounded-full bg-[#F3F8EF] px-2.5 py-1 text-xs text-[#4E6B46]">
+                                Selected
+                              </span>
+                            ) : null}
+                            {!enrollment.isCurrentlyActive ? (
+                              <span className="rounded-full bg-[#FBECEC] px-2.5 py-1 text-xs text-[#9B4B4B]">
+                                Not bookable
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-1 text-sm text-[#7B6F63]">
+                            {enrollment.memberEmail}
+                          </p>
                         </div>
-                        <p className="mt-1 text-sm text-[#7B6F63]">{enrollment.memberEmail}</p>
+
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleSelectEnrollment(enrollment)}
+                            disabled={
+                              Boolean(enrollment.selectedAt) ||
+                              selectingEnrollmentId === enrollment.id
+                            }
+                            className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:opacity-60"
+                          >
+                            {selectingEnrollmentId === enrollment.id
+                              ? 'Selecting...'
+                              : enrollment.selectedAt
+                                ? 'Selected'
+                                : 'Set selected'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleLedger(enrollment)}
+                            disabled={loadingLedgerEnrollmentId === enrollment.id}
+                            className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:opacity-60"
+                          >
+                            {loadingLedgerEnrollmentId === enrollment.id
+                              ? 'Loading ledger...'
+                              : isExpanded
+                                ? 'Hide ledger'
+                                : 'View ledger'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleUnassignEnrollment(enrollment)
+                            }
+                            disabled={deletingEnrollmentId === enrollment.id}
+                            className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:opacity-60"
+                          >
+                            {deletingEnrollmentId === enrollment.id
+                              ? 'Removing...'
+                              : 'Unassign'}
+                          </button>
+                        </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleUnassignEnrollment(enrollment)}
-                        disabled={deletingEnrollmentId === enrollment.id}
-                        className="rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:opacity-60"
-                      >
-                        {deletingEnrollmentId === enrollment.id ? 'Removing...' : 'Unassign'}
-                      </button>
-                    </div>
+                      <div className="mt-3 grid gap-3 text-sm text-[#6B5F53] sm:grid-cols-4">
+                        <div>
+                          <p className="font-medium text-[#4A4036]">Used</p>
+                          <p>
+                            {enrollment.sessionsUsed} of{' '}
+                            {enrollment.sessionsAllowed}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="font-medium text-[#4A4036]">
+                            Remaining
+                          </p>
+                          <p>{enrollment.sessionsRemaining}</p>
+                        </div>
+                        <div>
+                          <p className="font-medium text-[#4A4036]">
+                            Priority
+                          </p>
+                          <p>{enrollment.programPriority}</p>
+                        </div>
+                        <div>
+                          <p className="font-medium text-[#4A4036]">
+                            Validity
+                          </p>
+                          <p>
+                            {formatDate(enrollment.validFrom)} to{' '}
+                            {formatDate(enrollment.validUntil)}
+                          </p>
+                        </div>
+                      </div>
 
-                    <div className="mt-3 text-sm text-[#6B5F53]">
-                      Used {enrollment.sessionsUsed} of {enrollment.sessionsAllowed} sessions ·{' '}
-                      Valid {formatDate(enrollment.validFrom)} to {formatDate(enrollment.validUntil)}
-                    </div>
-                  </article>
-                ))
+                      {isExpanded ? <LedgerPreview ledger={ledger} /> : null}
+                    </article>
+                  );
+                })
               )}
             </div>
           </section>
@@ -916,51 +1244,90 @@ export default function BenefitsPage() {
             <SummaryCard
               title="Remaining sessions"
               value={String(remainingSessions)}
-              helper="Sessions still available under your current benefit."
+              helper="Sessions still available under your selected benefit."
             />
             <SummaryCard
               title="Current status"
               value={memberSummary?.isCurrentlyActive ? 'Active' : 'Inactive'}
-              helper="Whether your benefit is currently usable."
+              helper="Whether your selected benefit is currently usable."
             />
             <SummaryCard
-              title="Program"
+              title="Selected program"
               value={activeEnrollment?.programName || 'None'}
-              helper="Your current assigned company benefit program."
+              helper="The program used first for benefit-funded booking."
             />
           </div>
 
           <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-[#4A4036]">My benefit summary</h2>
+            <h2 className="text-lg font-semibold text-[#4A4036]">
+              My benefit programs
+            </h2>
 
-            {!activeEnrollment ? (
+            {!memberSummary || memberSummary.enrollments.length === 0 ? (
               <p className="mt-4 text-sm text-[#7B6F63]">
                 You do not have an assigned benefit program yet.
               </p>
             ) : (
-              <div className="mt-4 space-y-3 text-sm text-[#6B5F53]">
-                <p>
-                  <span className="font-medium text-[#4A4036]">Program:</span>{' '}
-                  {activeEnrollment.programName}
-                </p>
-                <p>
-                  <span className="font-medium text-[#4A4036]">Used:</span>{' '}
-                  {activeEnrollment.sessionsUsed}
-                </p>
-                <p>
-                  <span className="font-medium text-[#4A4036]">Remaining:</span>{' '}
-                  {remainingSessions}
-                </p>
-                <p>
-                  <span className="font-medium text-[#4A4036]">Validity:</span>{' '}
-                  {formatDate(activeEnrollment.validFrom)} to {formatDate(activeEnrollment.validUntil)}
-                </p>
-                {activeEnrollment.programDescription ? (
-                  <p>
-                    <span className="font-medium text-[#4A4036]">Notes:</span>{' '}
-                    {activeEnrollment.programDescription}
-                  </p>
-                ) : null}
+              <div className="mt-4 space-y-4">
+                {memberSummary.enrollments.map((enrollment) => (
+                  <article
+                    key={enrollment.id}
+                    className="rounded-2xl border border-[#E5DDD2] bg-white p-4 text-sm text-[#6B5F53]"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-semibold text-[#4A4036]">
+                        {enrollment.programName}
+                      </h3>
+                      {enrollment.selectedAt ? (
+                        <span className="rounded-full bg-[#F3F8EF] px-2.5 py-1 text-xs text-[#4E6B46]">
+                          Selected for booking
+                        </span>
+                      ) : null}
+                      <span className="rounded-full bg-[#F6F1E8] px-2.5 py-1 text-xs text-[#6B5F53]">
+                        Priority {enrollment.programPriority}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                      <p>
+                        <span className="font-medium text-[#4A4036]">
+                          Used:
+                        </span>{' '}
+                        {enrollment.sessionsUsed} of{' '}
+                        {enrollment.sessionsAllowed}
+                      </p>
+                      <p>
+                        <span className="font-medium text-[#4A4036]">
+                          Remaining:
+                        </span>{' '}
+                        {enrollment.sessionsRemaining}
+                      </p>
+                      <p>
+                        <span className="font-medium text-[#4A4036]">
+                          Status:
+                        </span>{' '}
+                        {enrollment.isCurrentlyActive ? 'Active' : 'Inactive'}
+                      </p>
+                    </div>
+
+                    <p className="mt-3">
+                      <span className="font-medium text-[#4A4036]">
+                        Validity:
+                      </span>{' '}
+                      {formatDate(enrollment.validFrom)} to{' '}
+                      {formatDate(enrollment.validUntil)}
+                    </p>
+
+                    {enrollment.programDescription ? (
+                      <p className="mt-3">
+                        <span className="font-medium text-[#4A4036]">
+                          Notes:
+                        </span>{' '}
+                        {enrollment.programDescription}
+                      </p>
+                    ) : null}
+                  </article>
+                ))}
               </div>
             )}
           </section>

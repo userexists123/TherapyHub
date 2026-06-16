@@ -5,9 +5,15 @@ export type AuditAction =
   | 'invite.revoked'
   | 'invite.email_sent'
   | 'invite.email_failed'
+  | 'therapist.created'
+  | 'therapist.updated'
   | 'availability.created'
   | 'availability.updated'
   | 'availability.deleted'
+  | 'availability_rule.created'
+  | 'availability_rule.updated'
+  | 'availability_rule.deleted'
+  | 'availability_rule_exception.upserted'
   | 'appointment.created'
   | 'appointment.confirmed'
   | 'appointment.declined'
@@ -19,15 +25,24 @@ export type AuditAction =
   | 'benefit_program.created'
   | 'benefit_program.updated'
   | 'benefit_enrollment.assigned'
-  | 'benefit_enrollment.unassigned';
+  | 'benefit_enrollment.selected'
+  | 'benefit_enrollment.unassigned'
+  | 'benefit_usage.consume'
+  | 'benefit_usage.release'
+  | 'benefit_usage.adjust'
+  | 'benefit_usage.reset';
 
 export type AuditTargetType =
   | 'OrgInvite'
+  | 'Therapist'
   | 'AvailabilitySlot'
+  | 'AvailabilityRule'
+  | 'AvailabilityRuleException'
   | 'Appointment'
   | 'AppointmentRescheduleRequest'
   | 'BenefitProgram'
-  | 'EmployeeBenefitEnrollment';
+  | 'EmployeeBenefitEnrollment'
+  | 'BenefitUsageLedger';
 
 export type AuditLogEntry = {
   id: string;
