@@ -9,6 +9,7 @@ export interface CreateBenefitProgramInput {
   name: string;
   description: string | null;
   sessionsAllowed: number;
+  priority: number;
   validFrom: Date;
   validUntil: Date;
   isActive: boolean;
@@ -21,6 +22,7 @@ export interface BenefitProgramPatch {
   name?: string;
   description?: string | null;
   sessionsAllowed?: number;
+  priority?: number;
   validFrom?: Date;
   validUntil?: Date;
   isActive?: boolean;
@@ -66,6 +68,8 @@ export async function listBenefitProgramsByOrg(
 
   return scopedToOrg<BenefitProgram>(db, 'BenefitProgram', orgId).orderBy([
     { column: 'isActive', order: 'desc' },
+    { column: 'priority', order: 'desc' },
+    { column: 'validUntil', order: 'asc' },
     { column: 'validFrom', order: 'asc' },
     { column: 'createdAt', order: 'asc' },
   ]);

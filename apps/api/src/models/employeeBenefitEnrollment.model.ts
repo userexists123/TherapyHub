@@ -3,6 +3,7 @@ import { getDb } from '../db/knex';
 import { scopedToOrg } from '../utils/orgScope';
 import type {
   BenefitEnrollmentSummary,
+  BenefitProgramSelectionStrategy,
   EmployeeBenefitEnrollment,
 } from '../types/benefits';
 
@@ -16,6 +17,7 @@ export interface CreateEmployeeBenefitEnrollmentInput {
   validFrom: Date;
   validUntil: Date;
   isActive: boolean;
+  selectedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -27,6 +29,7 @@ export interface EmployeeBenefitEnrollmentPatch {
   validFrom?: Date;
   validUntil?: Date;
   isActive?: boolean;
+  selectedAt?: Date | null;
 }
 
 function getExecutor(trx?: Knex.Transaction) {
@@ -61,14 +64,60 @@ function createEnrollmentSummaryBaseQuery(db: Knex | Knex.Transaction, orgId: st
       'enrollment.validFrom',
       'enrollment.validUntil',
       'enrollment.isActive',
+      'enrollment.selectedAt',
       'enrollment.createdAt',
       'enrollment.updatedAt',
       'program.name as programName',
       'program.description as programDescription',
+      'program.priority as programPriority',
       'user.id as memberUserId',
       'user.email as memberEmail',
-      'user.fullName as memberFullName'
+      'user.fullName as memberFullName',
+      db.raw(
+        'greatest(enrollment."sessionsAllowed" - enrollment."sessionsUsed", 0) as "sessionsRemaining"'
+      ),
+      db.raw(
+        `case
+          when enrollment."isActive" = true
+           and enrollment."validFrom" <= now()
+           and enrollment."validUntil" >= now()
+           and enrollment."sessionsUsed" < enrollment."sessionsAllowed"
+           and program."isActive" = true
+          then true
+          else false
+        end as "isCurrentlyActive"`
+      )
     );
+}
+
+function orderEnrollmentSelection(
+  query: Knex.QueryBuilder,
+  strategy: BenefitProgramSelectionStrategy
+) {
+  if (strategy === 'USER_SELECTED') {
+    return query.orderBy([
+      { column: 'enrollment.selectedAt', order: 'desc', nulls: 'last' },
+      { column: 'program.priority', order: 'desc' },
+      { column: 'enrollment.validUntil', order: 'asc' },
+      { column: 'enrollment.createdAt', order: 'asc' },
+    ]);
+  }
+
+  if (strategy === 'SOONEST_EXPIRY') {
+    return query.orderBy([
+      { column: 'enrollment.validUntil', order: 'asc' },
+      { column: 'program.priority', order: 'desc' },
+      { column: 'enrollment.selectedAt', order: 'desc', nulls: 'last' },
+      { column: 'enrollment.createdAt', order: 'asc' },
+    ]);
+  }
+
+  return query.orderBy([
+    { column: 'program.priority', order: 'desc' },
+    { column: 'enrollment.validUntil', order: 'asc' },
+    { column: 'enrollment.selectedAt', order: 'desc', nulls: 'last' },
+    { column: 'enrollment.createdAt', order: 'asc' },
+  ]);
 }
 
 export async function createEmployeeBenefitEnrollment(
@@ -102,6 +151,19 @@ export async function getEmployeeBenefitEnrollmentById(
   );
 }
 
+export async function getEmployeeBenefitEnrollmentByIdForUpdate(
+  orgId: string,
+  enrollmentId: string,
+  trx: Knex.Transaction
+): Promise<EmployeeBenefitEnrollment | null> {
+  return (
+    (await trx<EmployeeBenefitEnrollment>('EmployeeBenefitEnrollment')
+      .where({ orgId, id: enrollmentId })
+      .forUpdate()
+      .first()) ?? null
+  );
+}
+
 export async function getEmployeeBenefitEnrollmentByMemberMembershipId(
   orgId: string,
   memberMembershipId: string,
@@ -116,21 +178,58 @@ export async function getEmployeeBenefitEnrollmentByMemberMembershipId(
       orgId
     )
       .andWhere({ memberMembershipId })
+      .orderBy('selectedAt', 'desc', 'last')
+      .orderBy('createdAt', 'asc')
       .first()) ?? null
   );
 }
 
-export async function getEmployeeBenefitEnrollmentByMemberMembershipIdForUpdate(
+export async function getEmployeeBenefitEnrollmentByMemberAndProgram(
   orgId: string,
   memberMembershipId: string,
-  trx: Knex.Transaction
+  programId: string,
+  trx?: Knex.Transaction
 ): Promise<EmployeeBenefitEnrollment | null> {
+  const db = getExecutor(trx);
+
   return (
-    (await trx<EmployeeBenefitEnrollment>('EmployeeBenefitEnrollment')
-      .where({ orgId, memberMembershipId })
-      .forUpdate()
+    (await scopedToOrg<EmployeeBenefitEnrollment>(
+      db,
+      'EmployeeBenefitEnrollment',
+      orgId
+    )
+      .andWhere({ memberMembershipId, programId })
       .first()) ?? null
   );
+}
+
+export async function getSelectedBookableEmployeeBenefitEnrollmentForUpdate(
+  orgId: string,
+  memberMembershipId: string,
+  strategy: BenefitProgramSelectionStrategy,
+  trx: Knex.Transaction
+): Promise<EmployeeBenefitEnrollment | null> {
+  const now = new Date();
+
+  const query = trx<EmployeeBenefitEnrollment>('EmployeeBenefitEnrollment as enrollment')
+    .join('BenefitProgram as program', function joinProgram(this: Knex.JoinClause) {
+      this.on('program.id', '=', 'enrollment.programId').andOn(
+        'program.orgId',
+        '=',
+        'enrollment.orgId'
+      );
+    })
+    .where('enrollment.orgId', orgId)
+    .andWhere('enrollment.memberMembershipId', memberMembershipId)
+    .andWhere('enrollment.isActive', true)
+    .andWhere('program.isActive', true)
+    .andWhere('enrollment.validFrom', '<=', now)
+    .andWhere('enrollment.validUntil', '>=', now)
+    .andWhereRaw('enrollment."sessionsUsed" < enrollment."sessionsAllowed"')
+    .select('enrollment.*')
+    .forUpdate();
+
+  return (await orderEnrollmentSelection(query, strategy).first()) ?? null;
 }
 
 export async function getBenefitEnrollmentSummaryById(
@@ -154,11 +253,12 @@ export async function getBenefitEnrollmentSummaryByMemberMembershipId(
 ): Promise<BenefitEnrollmentSummary | null> {
   const db = getExecutor(trx);
 
-  return (
-    (await createEnrollmentSummaryBaseQuery(db, orgId)
-      .andWhere('enrollment.memberMembershipId', memberMembershipId)
-      .first()) ?? null
+  const query = createEnrollmentSummaryBaseQuery(db, orgId).andWhere(
+    'enrollment.memberMembershipId',
+    memberMembershipId
   );
+
+  return (await orderEnrollmentSelection(query, 'USER_SELECTED').first()) ?? null;
 }
 
 export async function listBenefitEnrollmentSummariesByOrg(
@@ -170,6 +270,23 @@ export async function listBenefitEnrollmentSummariesByOrg(
   return createEnrollmentSummaryBaseQuery(db, orgId).orderBy([
     { column: 'enrollment.createdAt', order: 'asc' },
   ]);
+}
+
+export async function listBenefitEnrollmentSummariesByMemberMembershipId(
+  orgId: string,
+  memberMembershipId: string,
+  trx?: Knex.Transaction
+): Promise<BenefitEnrollmentSummary[]> {
+  const db = getExecutor(trx);
+
+  return createEnrollmentSummaryBaseQuery(db, orgId)
+    .andWhere('enrollment.memberMembershipId', memberMembershipId)
+    .orderBy([
+      { column: 'enrollment.selectedAt', order: 'desc', nulls: 'last' },
+      { column: 'program.priority', order: 'desc' },
+      { column: 'enrollment.validUntil', order: 'asc' },
+      { column: 'enrollment.createdAt', order: 'asc' },
+    ]);
 }
 
 export async function updateEmployeeBenefitEnrollment(
@@ -188,6 +305,25 @@ export async function updateEmployeeBenefitEnrollment(
     });
 
   return getEmployeeBenefitEnrollmentById(orgId, enrollmentId, trx);
+}
+
+export async function clearSelectedBenefitEnrollmentsForMember(
+  orgId: string,
+  memberMembershipId: string,
+  trx?: Knex.Transaction
+): Promise<void> {
+  const db = getExecutor(trx);
+
+  await scopedToOrg<EmployeeBenefitEnrollment>(
+    db,
+    'EmployeeBenefitEnrollment',
+    orgId
+  )
+    .andWhere({ memberMembershipId })
+    .update({
+      selectedAt: null,
+      updatedAt: new Date(),
+    });
 }
 
 export async function deleteEmployeeBenefitEnrollment(

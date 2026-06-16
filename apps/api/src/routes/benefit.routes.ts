@@ -14,6 +14,8 @@ import {
   listBenefitEnrollmentsHandler,
   listBenefitMembersHandler,
   listBenefitProgramsHandler,
+  listBenefitUsageLedgerHandler,
+  selectBenefitEnrollmentHandler,
   unassignBenefitEnrollmentHandler,
   updateBenefitProgramHandler,
 } from '../controllers/benefit.controller';
@@ -85,6 +87,23 @@ benefitRouter.post(
   requireConsumerAdmin,
   requireEmailVerified,
   assignBenefitEnrollmentHandler
+);
+
+benefitRouter.post(
+  '/enrollments/:enrollmentId/select',
+  requireAuth,
+  requireOrg,
+  requireConsumerAdmin,
+  requireEmailVerified,
+  selectBenefitEnrollmentHandler
+);
+
+benefitRouter.get(
+  '/enrollments/:enrollmentId/ledger',
+  requireAuth,
+  requireOrg,
+  requireConsumerAdmin,
+  listBenefitUsageLedgerHandler
 );
 
 benefitRouter.delete(

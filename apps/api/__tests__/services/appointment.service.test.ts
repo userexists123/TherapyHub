@@ -217,13 +217,17 @@ const consumedEnrollment = {
   validFrom: new Date(Date.now() - 60 * 60 * 1000),
   validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
   isActive: true,
+  selectedAt: new Date(Date.now() - 30 * 60 * 1000),
   createdAt: new Date(),
   updatedAt: new Date(),
   programName: 'Core plan',
   programDescription: null,
+  programPriority: 0,
   memberUserId: 'member_user_1',
   memberEmail: 'member@example.com',
   memberFullName: 'Member One',
+  sessionsRemaining: 2,
+  isCurrentlyActive: true,
 };
 
 const appointment = {

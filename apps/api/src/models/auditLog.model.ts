@@ -29,7 +29,12 @@ export type AuditAction =
   | 'benefit_program.created'
   | 'benefit_program.updated'
   | 'benefit_enrollment.assigned'
-  | 'benefit_enrollment.unassigned';
+  | 'benefit_enrollment.selected'
+  | 'benefit_enrollment.unassigned'
+  | 'benefit_usage.consume'
+  | 'benefit_usage.release'
+  | 'benefit_usage.adjust'
+  | 'benefit_usage.reset';
 
 export type AuditTargetType =
   | 'OrgInvite'
@@ -40,7 +45,8 @@ export type AuditTargetType =
   | 'Appointment'
   | 'AppointmentRescheduleRequest'
   | 'BenefitProgram'
-  | 'EmployeeBenefitEnrollment';
+  | 'EmployeeBenefitEnrollment'
+  | 'BenefitUsageLedger';
 
 export type AuditLogMetadata = Record<string, unknown>;
 

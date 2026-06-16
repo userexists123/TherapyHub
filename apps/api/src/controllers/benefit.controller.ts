@@ -14,7 +14,9 @@ import {
   getCurrentMemberBenefitSummary,
   listBenefitEnrollmentsForOrg,
   listBenefitProgramsForOrg,
+  listBenefitUsageLedgerForEnrollment,
   listConsumerOrgMembers,
+  selectBenefitEnrollmentForOrg,
   unassignBenefitEnrollmentForOrg,
   updateBenefitProgramForOrg,
 } from '../services/benefit.service';
@@ -35,6 +37,14 @@ function parseDateValue(value: unknown, code: string): Date {
 
 function parsePositiveInteger(value: unknown, code: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new Error(code);
+  }
+
+  return value;
+}
+
+function parseNonNegativeInteger(value: unknown, code: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
     throw new Error(code);
   }
 
@@ -78,6 +88,13 @@ function parseCreateBenefitProgramInput(body: Request['body']) {
         ? payload.description.trim()
         : null,
     sessionsAllowed,
+    priority:
+      'priority' in payload
+        ? parseNonNegativeInteger(
+            payload.priority,
+            'BENEFIT_PROGRAM_PRIORITY_INVALID'
+          )
+        : 0,
     validFrom,
     validUntil,
     isActive: payload.isActive === false ? false : true,
@@ -90,6 +107,7 @@ function parseUpdateBenefitProgramInput(body: Request['body']) {
     name?: string;
     description?: string | null;
     sessionsAllowed?: number;
+    priority?: number;
     validFrom?: Date;
     validUntil?: Date;
     isActive?: boolean;
@@ -114,6 +132,13 @@ function parseUpdateBenefitProgramInput(body: Request['body']) {
     patch.sessionsAllowed = parsePositiveInteger(
       payload.sessionsAllowed,
       'BENEFIT_PROGRAM_SESSIONS_ALLOWED_INVALID'
+    );
+  }
+
+  if ('priority' in payload) {
+    patch.priority = parseNonNegativeInteger(
+      payload.priority,
+      'BENEFIT_PROGRAM_PRIORITY_INVALID'
     );
   }
 
@@ -184,9 +209,14 @@ function parseAssignEnrollmentInput(body: Request['body']) {
     throw new Error('BENEFIT_PROGRAM_ID_REQUIRED');
   }
 
+  if ('selected' in payload && typeof payload.selected !== 'boolean') {
+    throw new Error('BENEFIT_ENROLLMENT_SELECTED_INVALID');
+  }
+
   return {
     memberMembershipId: payload.memberMembershipId.trim(),
     programId: payload.programId.trim(),
+    selected: payload.selected === true,
   };
 }
 
@@ -202,6 +232,12 @@ function toKnownErrorResponse(res: Response, err: Error) {
       return badRequest(
         res,
         'sessionsAllowed must be a positive integer.',
+        'VALIDATION_ERROR'
+      );
+    case 'BENEFIT_PROGRAM_PRIORITY_INVALID':
+      return badRequest(
+        res,
+        'priority must be a non-negative integer.',
         'VALIDATION_ERROR'
       );
     case 'BENEFIT_PROGRAM_VALID_FROM_INVALID':
@@ -232,6 +268,8 @@ function toKnownErrorResponse(res: Response, err: Error) {
       return badRequest(res, 'programId is required.', 'VALIDATION_ERROR');
     case 'BENEFIT_ENROLLMENT_ID_REQUIRED':
       return badRequest(res, 'enrollmentId is required.', 'VALIDATION_ERROR');
+    case 'BENEFIT_ENROLLMENT_SELECTED_INVALID':
+      return badRequest(res, 'selected must be a boolean.', 'VALIDATION_ERROR');
     case 'MEMBER_MEMBERSHIP_ID_REQUIRED':
       return badRequest(
         res,
@@ -274,6 +312,12 @@ function toKnownErrorResponse(res: Response, err: Error) {
         res,
         'Benefit enrollment not found.',
         'BENEFIT_ENROLLMENT_NOT_FOUND'
+      );
+    case 'BENEFIT_ENROLLMENT_HAS_USAGE':
+      return conflict(
+        res,
+        'This enrollment already has usage history. Deactivate it instead of deleting it.',
+        'BENEFIT_ENROLLMENT_HAS_USAGE'
       );
     default:
       return null;
@@ -432,6 +476,35 @@ export async function listBenefitEnrollmentsHandler(
   }
 }
 
+export async function listBenefitUsageLedgerHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const enrollmentId = parseEnrollmentId(req);
+    const ledger = await listBenefitUsageLedgerForEnrollment(
+      ctx.orgId,
+      enrollmentId
+    );
+
+    return res.json({
+      ok: true,
+      ledger,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('LIST BENEFIT USAGE LEDGER ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
 export async function assignBenefitEnrollmentHandler(
   req: Request,
   res: Response
@@ -457,6 +530,41 @@ export async function assignBenefitEnrollmentHandler(
     }
 
     console.error('ASSIGN BENEFIT ENROLLMENT ERROR:', err);
+    return internalServerError(res);
+  }
+}
+
+export async function selectBenefitEnrollmentHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const ctx = getActiveOrgContext(req);
+    const enrollmentId = parseEnrollmentId(req);
+    const enrollment = await selectBenefitEnrollmentForOrg(
+      ctx.orgId,
+      {
+        enrollmentId,
+      },
+      {
+        userId: ctx.userId,
+        membershipId: ctx.membershipId,
+      }
+    );
+
+    return res.json({
+      ok: true,
+      enrollment,
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const known = toKnownErrorResponse(res, err);
+      if (known) {
+        return known;
+      }
+    }
+
+    console.error('SELECT BENEFIT ENROLLMENT ERROR:', err);
     return internalServerError(res);
   }
 }
