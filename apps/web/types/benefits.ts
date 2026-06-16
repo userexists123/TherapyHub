@@ -136,13 +136,30 @@ export type BenefitEnrollmentListResponse = {
   enrollments: BenefitEnrollment[];
 };
 
+export type BenefitFundingChoiceType = 'ORG_BENEFIT' | 'PERSONAL';
+
+export type BenefitFundingChoice = {
+  type: BenefitFundingChoiceType;
+  label: string;
+  available: boolean;
+  reason: string | null;
+  enrollmentId: string | null;
+  programId: string | null;
+  programName: string | null;
+  sessionsRemaining: number | null;
+  windowStartsAt: string | null;
+  windowEndsAt: string | null;
+};
+
 export type CurrentMemberBenefitSummary = {
   enrollment: BenefitEnrollment | null;
   enrollments: BenefitEnrollment[];
+  currentWindows: BenefitEnrollment[];
   selectedEnrollment: BenefitEnrollment | null;
   sessionsRemaining: number;
   isCurrentlyActive: boolean;
   selectionStrategy: BenefitProgramSelectionStrategy;
+  fundingChoices: BenefitFundingChoice[];
 };
 
 export type CurrentMemberBenefitSummaryResponse = {
@@ -177,6 +194,7 @@ export type ConsumerOrgPrivacySafeAnalytics = {
   members: {
     totalMembers: number;
     enrolledMembers: number;
+    activeUsers: number;
     activeEnrollments: number;
     inactiveEnrollments: number;
   };
@@ -200,7 +218,39 @@ export type ConsumerOrgPrivacySafeAnalytics = {
     personalOrUnfundedAppointments: number;
     uniqueMembersWithBookings: number;
     upcomingAppointments: number;
+    cancelledVsCompletedRate: number;
   };
+  programUsage: ProgramUsageAnalytics[];
+  monthlyTrend: MonthlyUsageTrend[];
+  anonymizedCategoryTrends: AnonymizedCategoryTrend[];
+};
+
+export type ProgramUsageAnalytics = {
+  programId: string;
+  programName: string;
+  programPriority: number;
+  activeEnrollments: number;
+  totalSessionsAllowed: number;
+  totalSessionsUsed: number;
+  totalSessionsRemaining: number;
+  utilizationRate: number;
+};
+
+export type MonthlyUsageTrend = {
+  month: string;
+  totalAppointments: number;
+  completedAppointments: number;
+  cancelledAppointments: number;
+  benefitBackedAppointments: number;
+  personalOrUnfundedAppointments: number;
+};
+
+export type AnonymizedCategoryTrend = {
+  category: string;
+  value: string;
+  totalAppointments: number;
+  completedAppointments: number;
+  cancelledAppointments: number;
 };
 
 export type ConsumerOrgAnalyticsResponse = {

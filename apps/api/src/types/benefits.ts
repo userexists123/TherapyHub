@@ -90,13 +90,30 @@ export interface BenefitEnrollmentSummary extends EmployeeBenefitEnrollment {
   isCurrentlyActive: boolean;
 }
 
+export type BenefitFundingChoiceType = 'ORG_BENEFIT' | 'PERSONAL';
+
+export interface BenefitFundingChoice {
+  type: BenefitFundingChoiceType;
+  label: string;
+  available: boolean;
+  reason: string | null;
+  enrollmentId: string | null;
+  programId: string | null;
+  programName: string | null;
+  sessionsRemaining: number | null;
+  windowStartsAt: Date | null;
+  windowEndsAt: Date | null;
+}
+
 export interface CurrentMemberBenefitSummary {
   enrollment: BenefitEnrollmentSummary | null;
   enrollments: BenefitEnrollmentSummary[];
+  currentWindows: BenefitEnrollmentSummary[];
   selectedEnrollment: BenefitEnrollmentSummary | null;
   sessionsRemaining: number;
   isCurrentlyActive: boolean;
   selectionStrategy: BenefitProgramSelectionStrategy;
+  fundingChoices: BenefitFundingChoice[];
 }
 
 export interface BenefitUsageLedger {

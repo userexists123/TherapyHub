@@ -7,7 +7,7 @@ import type {
 } from '@/types/benefits';
 
 describe('benefit phase 13 frontend types', () => {
-  it('supports overlapping programs, selected enrollment, quota windows, and ledger entries', () => {
+  it('supports overlapping programs, selected enrollment, quota windows, funding choices, and ledger entries', () => {
     const program: BenefitProgram = {
       id: 'program_1',
       orgId: 'org_1',
@@ -102,13 +102,46 @@ describe('benefit phase 13 frontend types', () => {
     const summary: CurrentMemberBenefitSummary = {
       enrollment,
       enrollments: [enrollment],
+      currentWindows: [enrollment],
       selectedEnrollment: enrollment,
       sessionsRemaining: enrollment.currentWindowSessionsRemaining ?? 0,
       isCurrentlyActive: true,
       selectionStrategy: 'USER_SELECTED',
+      fundingChoices: [
+        {
+          type: 'ORG_BENEFIT',
+          label: 'Use Priority Benefit',
+          available: true,
+          reason: null,
+          enrollmentId: enrollment.id,
+          programId: program.id,
+          programName: program.name,
+          sessionsRemaining: enrollment.currentWindowSessionsRemaining,
+          windowStartsAt: quotaWindow.windowStartsAt,
+          windowEndsAt: quotaWindow.windowEndsAt,
+        },
+        {
+          type: 'PERSONAL',
+          label: 'Book personally / self-pay',
+          available: true,
+          reason: null,
+          enrollmentId: null,
+          programId: null,
+          programName: null,
+          sessionsRemaining: null,
+          windowStartsAt: null,
+          windowEndsAt: null,
+        },
+      ],
     };
 
     expect(summary.enrollments).toHaveLength(1);
+    expect(summary.currentWindows).toHaveLength(1);
+    expect(summary.fundingChoices).toHaveLength(2);
+    expect(summary.fundingChoices[0]?.type).toBe('ORG_BENEFIT');
+    expect(summary.fundingChoices[0]?.available).toBe(true);
+    expect(summary.fundingChoices[1]?.type).toBe('PERSONAL');
+    expect(summary.fundingChoices[1]?.available).toBe(true);
     expect(summary.selectedEnrollment?.programPriority).toBe(100);
     expect(summary.selectedEnrollment?.currentQuotaWindowId).toBe('window_1');
     expect(program.rolloverPolicy).toBe('NO_ROLLOVER');
