@@ -10,10 +10,11 @@
     "test": "jest"
   },
   "overrides": {
-  "lru-cache": "^11.2.2"
+    "lru-cache": "^11.2.2"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1053.0",
+    "@socket.io/redis-adapter": "^8.3.0",
     "bcrypt": "^6.0.0",
     "connect-redis": "^7.1.1",
     "cors": "^2.8.5",
@@ -23,7 +24,8 @@
     "jsonwebtoken": "^9.0.3",
     "knex": "^3.1.0",
     "pg": "^8.17.2",
-    "redis": "^5.11.0"
+    "redis": "^5.11.0",
+    "socket.io": "^4.8.1"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",

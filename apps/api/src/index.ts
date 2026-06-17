@@ -2,6 +2,7 @@ import dns from 'dns';
 dns.setDefaultResultOrder('ipv4first');
 
 import 'dotenv/config';
+import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import session from 'express-session';
@@ -22,11 +23,13 @@ import { sessionExpiry } from './middleware/sessionExpiry';
 import { requestTiming } from './middleware/requestTiming';
 import { validateEnv } from './config/env';
 import { createMailService } from './services/mail';
+import { setupRealtimeServer } from './realtime/socket';
 
 const env = validateEnv();
 createMailService(env);
 
 const app = express();
+const httpServer = http.createServer(app);
 
 app.set('trust proxy', 1);
 
@@ -52,27 +55,26 @@ async function start() {
       console.error('RedisStore error:', err);
     });
 
-    app.use(
-      session({
-        store,
-        name: 'sid',
-        secret: env.SESSION_SECRET,
-        resave: false,
-        saveUninitialized: false,
-        proxy: true,
-        rolling: true,
-        unset: 'destroy',
-        cookie: {
-          httpOnly: true,
-          secure: env.COOKIE_SECURE,
-          sameSite: env.COOKIE_SAME_SITE,
-          domain: env.COOKIE_DOMAIN,
-          path: '/',
-          maxAge: 1000 * 60 * 60 * 24 * 7,
-        },
-      })
-    );
+    const sessionMiddleware = session({
+      store,
+      name: 'sid',
+      secret: env.SESSION_SECRET,
+      resave: false,
+      saveUninitialized: false,
+      proxy: true,
+      rolling: true,
+      unset: 'destroy',
+      cookie: {
+        httpOnly: true,
+        secure: env.COOKIE_SECURE,
+        sameSite: env.COOKIE_SAME_SITE,
+        domain: env.COOKIE_DOMAIN,
+        path: '/',
+        maxAge: 1000 * 60 * 60 * 24 * 7,
+      },
+    });
 
+    app.use(sessionMiddleware);
     app.use(sessionExpiry);
     app.use(requestTiming);
 
@@ -96,7 +98,13 @@ async function start() {
     app.use('/audit-logs', auditLogRouter);
     app.use('/internal', observabilityRouter);
 
-    app.listen(env.PORT, '0.0.0.0', () => {
+    await setupRealtimeServer({
+      httpServer,
+      sessionMiddleware,
+      env,
+    });
+
+    httpServer.listen(env.PORT, '0.0.0.0', () => {
       console.log(`API server listening on port ${env.PORT}`);
     });
   } catch (err) {
