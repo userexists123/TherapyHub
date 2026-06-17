@@ -25,7 +25,12 @@ import {
   findOverlappingBlockingAppointmentForTherapist,
   findSlotBlockingAppointmentByAvailabilitySlotId,
 } from '../models/appointment.model';
-import { createCacheKey, deleteCacheByPattern, getJsonCache, setJsonCache } from '../lib/cache';
+import {
+  createCacheKey,
+  deleteCacheByPattern,
+  getJsonCache,
+  setJsonCache,
+} from '../lib/cache';
 import type { SessionMode } from '../types/booking';
 import { writeAuditLog } from './auditLog.service';
 import {
@@ -33,6 +38,7 @@ import {
   listGeneratedAvailabilityForTherapistsGlobal,
   type AvailabilityOccurrenceSlot,
 } from './availabilityRule.service';
+import { publishAvailabilityChanged } from '../realtime/publishers';
 
 export type TherapistProfileInput = {
   fullName: string;
@@ -55,7 +61,10 @@ export type AvailabilitySlotRangeInput = {
   endsAt?: Date;
 };
 
-export type TherapistDiscoverySort = 'relevance' | 'earliest_availability' | 'name';
+export type TherapistDiscoverySort =
+  | 'relevance'
+  | 'earliest_availability'
+  | 'name';
 
 export type TherapistDiscoveryTimeOfDay = 'morning' | 'afternoon' | 'evening';
 
@@ -192,7 +201,10 @@ function slotMatchesTimeOfDay(
   return hour >= 17 && hour < 23;
 }
 
-function slotMatchesSessionMode(slot: AvailabilityOccurrenceSlot, sessionMode?: SessionMode) {
+function slotMatchesSessionMode(
+  slot: AvailabilityOccurrenceSlot,
+  sessionMode?: SessionMode,
+) {
   if (!sessionMode) {
     return true;
   }
@@ -237,7 +249,10 @@ function dedupeAvailabilitySlots(slots: AvailabilityOccurrenceSlot[]) {
   );
 }
 
-function therapistRelevanceScore(therapist: DiscoverableTherapistRecord, query?: string) {
+function therapistRelevanceScore(
+  therapist: DiscoverableTherapistRecord,
+  query?: string,
+) {
   if (!query) {
     return 0;
   }
@@ -246,7 +261,9 @@ function therapistRelevanceScore(therapist: DiscoverableTherapistRecord, query?:
   const fullName = normalizeSearchValue(therapist.fullName);
   const organizationName = normalizeSearchValue(therapist.organizationName);
   const city = therapist.city ? normalizeSearchValue(therapist.city) : '';
-  const location = therapist.location ? normalizeSearchValue(therapist.location) : '';
+  const location = therapist.location
+    ? normalizeSearchValue(therapist.location)
+    : '';
 
   if (fullName === normalizedQuery) return 0;
   if (fullName.startsWith(normalizedQuery)) return 1;
@@ -311,7 +328,9 @@ function sortDiscoverableTherapists(
   const sort = filters.sort ?? 'relevance';
 
   if (sort === 'name') {
-    return therapists.sort((left, right) => left.fullName.localeCompare(right.fullName));
+    return therapists.sort((left, right) =>
+      left.fullName.localeCompare(right.fullName),
+    );
   }
 
   if (sort === 'earliest_availability') {
@@ -352,20 +371,13 @@ async function invalidateCurrentTherapistAvailabilityCache(
   membershipId: string,
 ): Promise<void> {
   await deleteCacheByPattern(
-    `${THERAPIST_AVAILABILITY_CACHE_PREFIX}:${encodeURIComponent(orgId)}:${encodeURIComponent(
-      membershipId,
-    )}:*`,
+    `${THERAPIST_AVAILABILITY_CACHE_PREFIX}:${encodeURIComponent(
+      orgId,
+    )}:${encodeURIComponent(membershipId)}:*`,
   );
 }
 
-export async function getCurrentTherapistProfile(
-  orgId: string,
-  membershipId: string,
-): Promise<Therapist | null> {
-  return getTherapistByMembershipId(orgId, membershipId);
-}
-
-export async function createCurrentTherapistProfile(
+export async function createTherapistProfile(
   orgId: string,
   membershipId: string,
   input: TherapistProfileInput,
@@ -377,7 +389,6 @@ export async function createCurrentTherapistProfile(
   }
 
   const now = new Date();
-
   const therapist = await createTherapist({
     id: randomUUID(),
     orgId,
@@ -410,6 +421,7 @@ export async function createCurrentTherapistProfile(
       sessionMode: therapist.sessionMode,
       city: therapist.city,
       location: therapist.location,
+      isActive: therapist.isActive,
     },
   });
 
@@ -418,10 +430,25 @@ export async function createCurrentTherapistProfile(
   return therapist;
 }
 
+export async function createCurrentTherapistProfile(
+  orgId: string,
+  membershipId: string,
+  input: TherapistProfileInput,
+): Promise<Therapist> {
+  return createTherapistProfile(orgId, membershipId, input);
+}
+
+export async function getCurrentTherapistProfile(
+  orgId: string,
+  membershipId: string,
+): Promise<Therapist | null> {
+  return getTherapistByMembershipId(orgId, membershipId);
+}
+
 export async function updateCurrentTherapistProfile(
   orgId: string,
   membershipId: string,
-  input: Partial<TherapistProfileInput>,
+  input: Partial<TherapistProfileInput> & { isActive?: boolean },
 ): Promise<Therapist> {
   const existing = await getTherapistByMembershipId(orgId, membershipId);
 
@@ -429,15 +456,20 @@ export async function updateCurrentTherapistProfile(
     throw new Error('THERAPIST_PROFILE_NOT_FOUND');
   }
 
-  const patch: TherapistProfilePatch = {};
-
-  if (input.fullName !== undefined) patch.fullName = input.fullName;
-  if (input.bio !== undefined) patch.bio = input.bio;
-  if (input.specialties !== undefined) patch.specialties = input.specialties;
-  if (input.languages !== undefined) patch.languages = input.languages;
-  if (input.sessionMode !== undefined) patch.sessionMode = input.sessionMode;
-  if (input.city !== undefined) patch.city = input.city;
-  if (input.location !== undefined) patch.location = input.location;
+  const patch: TherapistProfilePatch = {
+    ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+    ...(input.bio !== undefined ? { bio: input.bio } : {}),
+    ...(input.specialties !== undefined
+      ? { specialties: input.specialties }
+      : {}),
+    ...(input.languages !== undefined ? { languages: input.languages } : {}),
+    ...(input.sessionMode !== undefined
+      ? { sessionMode: input.sessionMode }
+      : {}),
+    ...(input.city !== undefined ? { city: input.city } : {}),
+    ...(input.location !== undefined ? { location: input.location } : {}),
+    ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+  };
 
   const updated = await updateTherapist(orgId, existing.id, patch);
 
@@ -509,17 +541,26 @@ async function ensureNoAvailabilityOverlap(
     throw new Error('AVAILABILITY_SLOT_OVERLAP');
   }
 
-  const generatedSlots = await listGeneratedAvailabilityForTherapist(orgId, therapistId, {
-    startsAt: input.startsAt,
-    endsAt: input.endsAt,
-  });
+  const generatedSlots = await listGeneratedAvailabilityForTherapist(
+    orgId,
+    therapistId,
+    {
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+    },
+  );
 
   const overlappingGeneratedSlot = generatedSlots.find((slot) => {
     if (excludeSlotId && slot.id === excludeSlotId) {
       return false;
     }
 
-    return slotRangesOverlap(input.startsAt, input.endsAt, slot.startsAt, slot.endsAt);
+    return slotRangesOverlap(
+      input.startsAt,
+      input.endsAt,
+      slot.startsAt,
+      slot.endsAt,
+    );
   });
 
   if (overlappingGeneratedSlot) {
@@ -543,7 +584,11 @@ export async function listCurrentTherapistAvailabilitySlots(
   membershipId: string,
   range: AvailabilitySlotRangeInput = {},
 ): Promise<AvailabilityOccurrenceSlot[]> {
-  const cacheKey = createTherapistAvailabilityCacheKey(orgId, membershipId, range);
+  const cacheKey = createTherapistAvailabilityCacheKey(
+    orgId,
+    membershipId,
+    range,
+  );
   const cachedSlots = await getJsonCache<AvailabilityOccurrenceSlot[]>(cacheKey);
 
   if (cachedSlots) {
@@ -605,6 +650,14 @@ export async function createCurrentTherapistAvailabilitySlot(
     invalidateTherapistDiscoveryCache(),
   ]);
 
+  publishAvailabilityChanged({
+    providerOrgId: orgId,
+    therapistId: therapist.id,
+    availabilitySlotId: slot.id,
+    change: 'created',
+    actor: { membershipId, orgId },
+  });
+
   return slot;
 }
 
@@ -658,6 +711,14 @@ export async function updateCurrentTherapistAvailabilitySlot(
     invalidateTherapistDiscoveryCache(),
   ]);
 
+  publishAvailabilityChanged({
+    providerOrgId: orgId,
+    therapistId: therapist.id,
+    availabilitySlotId: updated.id,
+    change: 'updated',
+    actor: { membershipId, orgId },
+  });
+
   return updated;
 }
 
@@ -700,6 +761,14 @@ export async function deleteCurrentTherapistAvailabilitySlot(
     invalidateCurrentTherapistAvailabilityCache(orgId, membershipId),
     invalidateTherapistDiscoveryCache(),
   ]);
+
+  publishAvailabilityChanged({
+    providerOrgId: orgId,
+    therapistId: therapist.id,
+    availabilitySlotId: existing.id,
+    change: 'deleted',
+    actor: { membershipId, orgId },
+  });
 }
 
 async function getAvailableDiscoverySlots(
@@ -708,7 +777,12 @@ async function getAvailableDiscoverySlots(
 ) {
   const range = getDiscoveryAvailabilityRange(filters);
 
-  if (!range.startsAt && !range.endsAt && !filters.timeOfDay && !filters.sessionMode) {
+  if (
+    !range.startsAt &&
+    !range.endsAt &&
+    !filters.timeOfDay &&
+    !filters.sessionMode
+  ) {
     return new Map<string, AvailabilityOccurrenceSlot[]>();
   }
 
@@ -739,10 +813,11 @@ async function getAvailableDiscoverySlots(
         return null;
       }
 
-      const blockingAppointment = await findSlotBlockingAppointmentByAvailabilitySlotId(
-        slot.orgId,
-        slot.id,
-      );
+      const blockingAppointment =
+        await findSlotBlockingAppointmentByAvailabilitySlotId(
+          slot.orgId,
+          slot.id,
+        );
 
       return blockingAppointment ? null : slot;
     }),
@@ -761,7 +836,9 @@ async function getAvailableDiscoverySlots(
   }
 
   for (const slotsForTherapist of slotsByTherapistId.values()) {
-    slotsForTherapist.sort((left, right) => left.startsAt.getTime() - right.startsAt.getTime());
+    slotsForTherapist.sort(
+      (left, right) => left.startsAt.getTime() - right.startsAt.getTime(),
+    );
   }
 
   return slotsByTherapistId;
@@ -796,7 +873,10 @@ export async function discoverTherapists(
     offset: 0,
   });
 
-  const slotsByTherapistId = await getAvailableDiscoverySlots(therapists, normalizedFilters);
+  const slotsByTherapistId = await getAvailableDiscoverySlots(
+    therapists,
+    normalizedFilters,
+  );
 
   const shouldRequireAvailability =
     Boolean(normalizedFilters.availabilityOnly) ||
@@ -805,19 +885,26 @@ export async function discoverTherapists(
 
   const enrichedTherapists = therapists
     .map((therapist) => {
-      const matchingAvailabilitySlots = slotsByTherapistId.get(therapist.id) ?? [];
+      const matchingAvailabilitySlots =
+        slotsByTherapistId.get(therapist.id) ?? [];
 
       return {
         ...therapist,
         matchingAvailabilitySlots,
-        earliestAvailabilityAt: matchingAvailabilitySlots[0]?.startsAt.toISOString() ?? null,
+        earliestAvailabilityAt:
+          matchingAvailabilitySlots[0]?.startsAt.toISOString() ?? null,
       };
     })
     .filter(
-      (therapist) => !shouldRequireAvailability || therapist.matchingAvailabilitySlots.length > 0,
+      (therapist) =>
+        !shouldRequireAvailability ||
+        therapist.matchingAvailabilitySlots.length > 0,
     );
 
-  const sortedTherapists = sortDiscoverableTherapists(enrichedTherapists, normalizedFilters);
+  const sortedTherapists = sortDiscoverableTherapists(
+    enrichedTherapists,
+    normalizedFilters,
+  );
   const paginatedTherapists = paginateDiscoverableTherapists(
     sortedTherapists,
     normalizedFilters,

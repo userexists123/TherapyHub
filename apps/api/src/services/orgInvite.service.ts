@@ -30,6 +30,7 @@ import { hashPassword } from '../utils/password';
 import type { User } from '../types/user';
 import { writeAuditLog } from './auditLog.service';
 import { getMailService } from './mail';
+import { publishInviteChanged, publishNotification } from '../realtime/publishers';
 
 type InviteableRole = Extract<OrgRole, 'OrgAdmin' | 'Therapist' | 'Member'>;
 
@@ -550,6 +551,32 @@ export async function createInvite(input: {
     actorMembershipId: input.invitedByMembershipId ?? null,
   });
 
+  publishInviteChanged({
+    orgId: invite.orgId,
+    inviteId: invite.id,
+    email: invite.email,
+    status: deriveInviteLifecycleStatus(invite),
+    roles: invite.roles,
+    actor: {
+      userId: input.invitedByUserId,
+      membershipId: input.invitedByMembershipId ?? null,
+      orgId: input.orgId,
+    },
+  });
+
+  publishNotification({
+    orgId: invite.orgId,
+    title: 'Invite created',
+    message: `Invite sent to ${invite.email}.`,
+    tone: emailSent ? 'success' : 'warning',
+    href: '/invites',
+    actor: {
+      userId: input.invitedByUserId,
+      membershipId: input.invitedByMembershipId ?? null,
+      orgId: input.orgId,
+    },
+  });
+
   return {
     inviteId: invite.id,
     email: invite.email,
@@ -760,6 +787,32 @@ export async function resendInvite(input: {
     actorMembershipId: input.actorMembershipId ?? null,
   });
 
+  publishInviteChanged({
+    orgId: updatedInvite.orgId,
+    inviteId: updatedInvite.id,
+    email: updatedInvite.email,
+    status: deriveInviteLifecycleStatus(updatedInvite),
+    roles: updatedInvite.roles,
+    actor: {
+      userId: input.actorUserId,
+      membershipId: input.actorMembershipId ?? null,
+      orgId: input.orgId,
+    },
+  });
+
+  publishNotification({
+    orgId: updatedInvite.orgId,
+    title: 'Invite resent',
+    message: `Invite resent to ${updatedInvite.email}.`,
+    tone: emailSent ? 'success' : 'warning',
+    href: '/invites',
+    actor: {
+      userId: input.actorUserId,
+      membershipId: input.actorMembershipId ?? null,
+      orgId: input.orgId,
+    },
+  });
+
   return {
     inviteId: updatedInvite.id,
     email: updatedInvite.email,
@@ -835,6 +888,32 @@ export async function revokeInvite(input: {
     updatedAt: now,
   };
 
+  publishInviteChanged({
+    orgId: revokedInvite.orgId,
+    inviteId: revokedInvite.id,
+    email: revokedInvite.email,
+    status: deriveInviteLifecycleStatus(revokedInvite),
+    roles: revokedInvite.roles,
+    actor: {
+      userId: input.actorUserId,
+      membershipId: input.actorMembershipId ?? null,
+      orgId: input.orgId,
+    },
+  });
+
+  publishNotification({
+    orgId: revokedInvite.orgId,
+    title: 'Invite revoked',
+    message: `Invite for ${revokedInvite.email} was revoked.`,
+    tone: 'warning',
+    href: '/invites',
+    actor: {
+      userId: input.actorUserId,
+      membershipId: input.actorMembershipId ?? null,
+      orgId: input.orgId,
+    },
+  });
+
   return {
     inviteId: revokedInvite.id,
     email: revokedInvite.email,
@@ -908,6 +987,33 @@ export async function acceptInvite(input: {
     return membership;
   });
 
+  publishInviteChanged({
+    orgId: invite.orgId,
+    inviteId: invite.id,
+    email: invite.email,
+    status: 'accepted',
+    roles: invite.roles,
+    actor: {
+      userId: user.id,
+      membershipId: acceptedMembership.membershipId,
+      orgId: invite.orgId,
+    },
+  });
+
+  publishNotification({
+    orgId: invite.orgId,
+    userId: user.id,
+    title: 'Invite accepted',
+    message: `${user.email} joined the organization.`,
+    tone: 'success',
+    href: '/dashboard',
+    actor: {
+      userId: user.id,
+      membershipId: acceptedMembership.membershipId,
+      orgId: invite.orgId,
+    },
+  });
+
   return buildAcceptedInviteUser({
     user,
     invite,
@@ -968,6 +1074,33 @@ export async function acceptInviteForExistingUser(input: {
     );
 
     return membership;
+  });
+
+  publishInviteChanged({
+    orgId: invite.orgId,
+    inviteId: invite.id,
+    email: invite.email,
+    status: 'accepted',
+    roles: invite.roles,
+    actor: {
+      userId: user.id,
+      membershipId: acceptedMembership.membershipId,
+      orgId: invite.orgId,
+    },
+  });
+
+  publishNotification({
+    orgId: invite.orgId,
+    userId: user.id,
+    title: 'Invite accepted',
+    message: `${user.email} joined the organization.`,
+    tone: 'success',
+    href: '/dashboard',
+    actor: {
+      userId: user.id,
+      membershipId: acceptedMembership.membershipId,
+      orgId: invite.orgId,
+    },
   });
 
   return buildAcceptedInviteUser({

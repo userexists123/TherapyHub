@@ -179,6 +179,19 @@ export async function getAppointmentById(
   );
 }
 
+export async function getAppointmentByIdGlobal(
+  appointmentId: string,
+  trx?: Knex.Transaction
+): Promise<Appointment | null> {
+  const db = getExecutor(trx);
+
+  return (
+    (await db<Appointment>('Appointment')
+      .where({ id: appointmentId })
+      .first()) ?? null
+  );
+}
+
 export async function getAppointmentByIdForUpdate(
   orgId: string,
   appointmentId: string,

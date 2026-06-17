@@ -50,6 +50,10 @@ import type { BookingFundingType } from '../types/booking';
 import { invalidateTherapistDiscoveryCache } from './therapist.service';
 import { writeAuditLog } from './auditLog.service';
 import { materializeGeneratedAvailabilitySlot } from './availabilityRule.service';
+import {
+  publishAppointmentEvent,
+  publishNotification,
+} from '../realtime/publishers';
 
 const MEMBER_CANCELLABLE_STATUSES = new Set(['pending', 'confirmed']);
 const RESCHEDULABLE_APPOINTMENT_STATUSES = new Set(['pending', 'confirmed']);
@@ -169,6 +173,32 @@ async function assertRequestedSlotCanReceiveReschedule(
   }
 
   return requestedSlot;
+}
+
+function publishRescheduleNotification(input: {
+  appointment: Appointment;
+  title: string;
+  message: string;
+  tone?: 'info' | 'success' | 'warning' | 'error';
+  actorUserId?: string | null;
+  actorMembershipId?: string | null;
+  actorOrgId?: string | null;
+}) {
+  publishNotification({
+    userId: input.appointment.recipientUserId,
+    providerOrgId: input.appointment.orgId,
+    therapistId: input.appointment.therapistId,
+    appointmentId: input.appointment.id,
+    title: input.title,
+    message: input.message,
+    tone: input.tone ?? 'info',
+    href: `/appointments/${input.appointment.id}`,
+    actor: {
+      userId: input.actorUserId ?? null,
+      membershipId: input.actorMembershipId ?? null,
+      orgId: input.actorOrgId ?? null,
+    },
+  });
 }
 
 export type RequestAppointmentInput = {
@@ -292,7 +322,7 @@ export async function requestAppointment(
           {
             orgId: createdAppointment.orgId,
             actor: {
-              userId: null,
+              userId: memberMembership.userId,
               membershipId: memberMembershipId,
             },
             action: 'appointment.created',
@@ -329,6 +359,16 @@ export async function requestAppointment(
 
     await invalidateTherapistDiscoveryCache();
 
+    publishAppointmentEvent({
+      type: 'appointment.requested',
+      appointment,
+      actor: {
+        userId: appointment.recipientUserId,
+        membershipId: memberMembershipId,
+        orgId: memberOrgId,
+      },
+    });
+
     return appointment;
   } finally {
     await releaseRedisLock(lock);
@@ -356,117 +396,132 @@ async function createRescheduleRequestForAppointment(input: {
   }
 
   try {
-    const request = await getDb().transaction(async (trx: Knex.Transaction) => {
-      const appointment = await getAppointmentByIdForUpdate(
-        input.orgId,
-        input.appointmentId,
-        trx
-      );
-
-      if (!appointment) {
-        throw new Error('APPOINTMENT_NOT_FOUND');
-      }
-
-      if (!RESCHEDULABLE_APPOINTMENT_STATUSES.has(appointment.status)) {
-        throw new Error('APPOINTMENT_STATUS_INVALID');
-      }
-
-      if (input.requesterKind === 'member') {
-        if (!isAppointmentRequester(appointment, input.requesterMembershipId)) {
-          throw new Error('FORBIDDEN');
-        }
-      } else {
-        const therapist = await getTherapistByMembershipId(
+    const result = await getDb().transaction(
+      async (trx: Knex.Transaction): Promise<{
+        request: AppointmentRescheduleRequest;
+        appointment: Appointment;
+      }> => {
+        const appointment = await getAppointmentByIdForUpdate(
           input.orgId,
-          input.requesterMembershipId,
+          input.appointmentId,
           trx
         );
 
-        if (!therapist) {
-          throw new Error('THERAPIST_PROFILE_NOT_FOUND');
+        if (!appointment) {
+          throw new Error('APPOINTMENT_NOT_FOUND');
         }
 
-        if (appointment.therapistId !== therapist.id) {
-          throw new Error('FORBIDDEN');
+        if (!RESCHEDULABLE_APPOINTMENT_STATUSES.has(appointment.status)) {
+          throw new Error('APPOINTMENT_STATUS_INVALID');
         }
-      }
 
-      const existingRequest = await findOpenRescheduleRequestForAppointment(
-        input.orgId,
-        input.appointmentId,
-        trx
-      );
+        if (input.requesterKind === 'member') {
+          if (!isAppointmentRequester(appointment, input.requesterMembershipId)) {
+            throw new Error('FORBIDDEN');
+          }
+        } else {
+          const therapist = await getTherapistByMembershipId(
+            input.orgId,
+            input.requesterMembershipId,
+            trx
+          );
 
-      if (existingRequest) {
-        throw new Error('RESCHEDULE_REQUEST_ALREADY_OPEN');
-      }
+          if (!therapist) {
+            throw new Error('THERAPIST_PROFILE_NOT_FOUND');
+          }
 
-      const requestedSlot = await assertRequestedSlotCanReceiveReschedule(
-        appointment,
-        input.requestedAvailabilitySlotId,
-        trx
-      );
+          if (appointment.therapistId !== therapist.id) {
+            throw new Error('FORBIDDEN');
+          }
+        }
 
-      const now = new Date();
-
-      try {
-        const created = await createAppointmentRescheduleRequest(
-          {
-            id: randomUUID(),
-            orgId: appointment.orgId,
-            appointmentId: appointment.id,
-            oldAvailabilitySlotId: appointment.availabilitySlotId,
-            requestedAvailabilitySlotId: requestedSlot.id,
-            oldStartsAt: appointment.startsAt,
-            oldEndsAt: appointment.endsAt,
-            requestedStartsAt: requestedSlot.startsAt,
-            requestedEndsAt: requestedSlot.endsAt,
-            requestedSessionMode: requestedSlot.sessionMode,
-            requestedByUserId: input.userId,
-            requestedByMembershipId: input.requesterMembershipId,
-            status: 'requested',
-            createdAt: now,
-            updatedAt: now,
-          },
+        const existingRequest = await findOpenRescheduleRequestForAppointment(
+          input.orgId,
+          input.appointmentId,
           trx
         );
 
-        await writeAuditLog(
-          {
-            orgId: appointment.orgId,
-            actor: {
-              userId: input.userId,
-              membershipId: input.requesterMembershipId,
-            },
-            action: 'appointment_reschedule.requested',
-            targetType: 'AppointmentRescheduleRequest',
-            targetId: created.id,
-            metadata: {
-              appointmentId: appointment.id,
-              oldAvailabilitySlotId: appointment.availabilitySlotId,
-              requestedAvailabilitySlotId: requestedSlot.id,
-              requestedBy: input.requesterKind,
-              oldStartsAt: appointment.startsAt.toISOString(),
-              oldEndsAt: appointment.endsAt.toISOString(),
-              requestedStartsAt: requestedSlot.startsAt.toISOString(),
-              requestedEndsAt: requestedSlot.endsAt.toISOString(),
-              requestedSessionMode: requestedSlot.sessionMode,
-            },
-          },
-          trx
-        );
-
-        return created;
-      } catch (err) {
-        if (isOpenRescheduleUniqueViolation(err)) {
+        if (existingRequest) {
           throw new Error('RESCHEDULE_REQUEST_ALREADY_OPEN');
         }
 
-        throw err;
+        const requestedSlot = await assertRequestedSlotCanReceiveReschedule(
+          appointment,
+          input.requestedAvailabilitySlotId,
+          trx
+        );
+
+        const now = new Date();
+
+        try {
+          const created = await createAppointmentRescheduleRequest(
+            {
+              id: randomUUID(),
+              orgId: appointment.orgId,
+              appointmentId: appointment.id,
+              oldAvailabilitySlotId: appointment.availabilitySlotId,
+              requestedAvailabilitySlotId: requestedSlot.id,
+              oldStartsAt: appointment.startsAt,
+              oldEndsAt: appointment.endsAt,
+              requestedStartsAt: requestedSlot.startsAt,
+              requestedEndsAt: requestedSlot.endsAt,
+              requestedSessionMode: requestedSlot.sessionMode,
+              requestedByUserId: input.userId,
+              requestedByMembershipId: input.requesterMembershipId,
+              status: 'requested',
+              createdAt: now,
+              updatedAt: now,
+            },
+            trx
+          );
+
+          await writeAuditLog(
+            {
+              orgId: appointment.orgId,
+              actor: {
+                userId: input.userId,
+                membershipId: input.requesterMembershipId,
+              },
+              action: 'appointment_reschedule.requested',
+              targetType: 'AppointmentRescheduleRequest',
+              targetId: created.id,
+              metadata: {
+                appointmentId: appointment.id,
+                oldAvailabilitySlotId: appointment.availabilitySlotId,
+                requestedAvailabilitySlotId: requestedSlot.id,
+                requestedBy: input.requesterKind,
+                oldStartsAt: appointment.startsAt.toISOString(),
+                oldEndsAt: appointment.endsAt.toISOString(),
+                requestedStartsAt: requestedSlot.startsAt.toISOString(),
+                requestedEndsAt: requestedSlot.endsAt.toISOString(),
+                requestedSessionMode: requestedSlot.sessionMode,
+              },
+            },
+            trx
+          );
+
+          return { request: created, appointment };
+        } catch (err) {
+          if (isOpenRescheduleUniqueViolation(err)) {
+            throw new Error('RESCHEDULE_REQUEST_ALREADY_OPEN');
+          }
+
+          throw err;
+        }
       }
+    );
+
+    publishRescheduleNotification({
+      appointment: result.appointment,
+      title: 'Reschedule requested',
+      message: 'A reschedule request was created for an appointment.',
+      tone: 'info',
+      actorUserId: input.userId,
+      actorMembershipId: input.requesterMembershipId,
+      actorOrgId: input.orgId,
     });
 
-    return request;
+    return result.request;
   } finally {
     await releaseRedisLock(lock);
   }
@@ -538,209 +593,263 @@ async function completeRescheduleRequest(input: {
   actorKind: 'member' | 'therapist';
   reason?: string | null;
 }): Promise<AppointmentRescheduleRequest> {
-  const trxResult = await getDb().transaction(async (trx: Knex.Transaction) => {
-    const request = await getAppointmentRescheduleRequestByIdForUpdate(
-      input.orgId,
-      input.requestId,
-      trx
-    );
-
-    if (!request || request.appointmentId !== input.appointmentId) {
-      throw new Error('RESCHEDULE_REQUEST_NOT_FOUND');
-    }
-
-    if (request.status !== 'requested') {
-      throw new Error('RESCHEDULE_REQUEST_STATUS_INVALID');
-    }
-
-    const appointment = await getAppointmentByIdForUpdate(
-      input.orgId,
-      input.appointmentId,
-      trx
-    );
-
-    if (!appointment) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
-
-    if (!RESCHEDULABLE_APPOINTMENT_STATUSES.has(appointment.status)) {
-      throw new Error('APPOINTMENT_STATUS_INVALID');
-    }
-
-    await resolveRescheduleParticipant({
-      orgId: input.orgId,
-      membershipId: input.membershipId,
-      appointment,
-      expectedActor: input.actorKind,
-    });
-
-    const isRequester = request.requestedByMembershipId === input.membershipId;
-
-    if (input.action === 'cancel') {
-      if (!isRequester) {
-        throw new Error('FORBIDDEN');
-      }
-    } else if (isRequester) {
-      throw new Error('RESCHEDULE_REQUEST_SELF_RESPONSE_FORBIDDEN');
-    }
-
-    const now = new Date();
-    const reason = input.reason?.trim() || null;
-
-    if (input.action === 'decline') {
-      const updatedRequest = await updateAppointmentRescheduleRequest(
+  const trxResult = await getDb().transaction(
+    async (
+      trx: Knex.Transaction
+    ): Promise<{
+      request: AppointmentRescheduleRequest;
+      appointment: Appointment;
+      updatedAppointment: Appointment | null;
+    }> => {
+      const request = await getAppointmentRescheduleRequestByIdForUpdate(
         input.orgId,
         input.requestId,
-        {
-          status: 'declined',
-          responderUserId: input.userId,
-          responderMembershipId: input.membershipId,
-          responseReason: reason,
-          declinedAt: now,
-        },
         trx
       );
 
-      if (!updatedRequest) {
+      if (!request || request.appointmentId !== input.appointmentId) {
         throw new Error('RESCHEDULE_REQUEST_NOT_FOUND');
       }
 
-      await writeAuditLog(
-        {
-          orgId: input.orgId,
-          actor: { userId: input.userId, membershipId: input.membershipId },
-          action: 'appointment_reschedule.declined',
-          targetType: 'AppointmentRescheduleRequest',
-          targetId: input.requestId,
-          metadata: {
-            appointmentId: appointment.id,
-            requestedAvailabilitySlotId: request.requestedAvailabilitySlotId,
-            responseReason: reason,
-          },
-        },
-        trx
-      );
-
-      return updatedRequest;
-    }
-
-    if (input.action === 'cancel') {
-      const updatedRequest = await updateAppointmentRescheduleRequest(
-        input.orgId,
-        input.requestId,
-        {
-          status: 'cancelled',
-          responderUserId: input.userId,
-          responderMembershipId: input.membershipId,
-          responseReason: reason,
-          cancelledAt: now,
-        },
-        trx
-      );
-
-      if (!updatedRequest) {
-        throw new Error('RESCHEDULE_REQUEST_NOT_FOUND');
+      if (request.status !== 'requested') {
+        throw new Error('RESCHEDULE_REQUEST_STATUS_INVALID');
       }
 
-      await writeAuditLog(
-        {
-          orgId: input.orgId,
-          actor: { userId: input.userId, membershipId: input.membershipId },
-          action: 'appointment_reschedule.cancelled',
-          targetType: 'AppointmentRescheduleRequest',
-          targetId: input.requestId,
-          metadata: {
-            appointmentId: appointment.id,
-            requestedAvailabilitySlotId: request.requestedAvailabilitySlotId,
-            responseReason: reason,
-          },
-        },
-        trx
-      );
-
-      return updatedRequest;
-    }
-
-    const requestedSlot = await assertRequestedSlotCanReceiveReschedule(
-      appointment,
-      request.requestedAvailabilitySlotId,
-      trx
-    );
-
-    let updatedAppointment: Appointment | null;
-
-    try {
-      updatedAppointment = await updateAppointment(
+      const appointment = await getAppointmentByIdForUpdate(
         input.orgId,
-        appointment.id,
-        {
-          availabilitySlotId: requestedSlot.id,
-          startsAt: requestedSlot.startsAt,
-          endsAt: requestedSlot.endsAt,
-          sessionMode: requestedSlot.sessionMode,
-        },
+        input.appointmentId,
         trx
       );
-    } catch (err) {
-      if (isUniqueViolationForActiveSlot(err)) {
-        throw new Error('APPOINTMENT_SLOT_ALREADY_RESERVED');
+
+      if (!appointment) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
       }
 
-      throw err;
-    }
+      if (!RESCHEDULABLE_APPOINTMENT_STATUSES.has(appointment.status)) {
+        throw new Error('APPOINTMENT_STATUS_INVALID');
+      }
 
-    if (!updatedAppointment) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
-
-    const updatedRequest = await updateAppointmentRescheduleRequest(
-      input.orgId,
-      input.requestId,
-      {
-        status: 'accepted',
-        responderUserId: input.userId,
-        responderMembershipId: input.membershipId,
-        responseReason: reason,
-        acceptedAt: now,
-      },
-      trx
-    );
-
-    if (!updatedRequest) {
-      throw new Error('RESCHEDULE_REQUEST_NOT_FOUND');
-    }
-
-    await writeAuditLog(
-      {
+      await resolveRescheduleParticipant({
         orgId: input.orgId,
-        actor: { userId: input.userId, membershipId: input.membershipId },
-        action: 'appointment_reschedule.accepted',
-        targetType: 'AppointmentRescheduleRequest',
-        targetId: input.requestId,
-        metadata: {
-          appointmentId: appointment.id,
-          previousAvailabilitySlotId: appointment.availabilitySlotId,
-          requestedAvailabilitySlotId: requestedSlot.id,
-          previousStartsAt: appointment.startsAt.toISOString(),
-          previousEndsAt: appointment.endsAt.toISOString(),
-          newStartsAt: requestedSlot.startsAt.toISOString(),
-          newEndsAt: requestedSlot.endsAt.toISOString(),
-          sessionMode: requestedSlot.sessionMode,
-          benefitEnrollmentId: appointment.benefitEnrollmentId,
-          bookingFundingType: appointment.bookingFundingType,
+        membershipId: input.membershipId,
+        appointment,
+        expectedActor: input.actorKind,
+      });
+
+      const isRequester = request.requestedByMembershipId === input.membershipId;
+
+      if (input.action === 'cancel') {
+        if (!isRequester) {
+          throw new Error('FORBIDDEN');
+        }
+      } else if (isRequester) {
+        throw new Error('RESCHEDULE_REQUEST_SELF_RESPONSE_FORBIDDEN');
+      }
+
+      const now = new Date();
+      const reason = input.reason?.trim() || null;
+
+      if (input.action === 'decline') {
+        const updatedRequest = await updateAppointmentRescheduleRequest(
+          input.orgId,
+          input.requestId,
+          {
+            status: 'declined',
+            responderUserId: input.userId,
+            responderMembershipId: input.membershipId,
+            responseReason: reason,
+            declinedAt: now,
+          },
+          trx
+        );
+
+        if (!updatedRequest) {
+          throw new Error('RESCHEDULE_REQUEST_NOT_FOUND');
+        }
+
+        await writeAuditLog(
+          {
+            orgId: input.orgId,
+            actor: { userId: input.userId, membershipId: input.membershipId },
+            action: 'appointment_reschedule.declined',
+            targetType: 'AppointmentRescheduleRequest',
+            targetId: input.requestId,
+            metadata: {
+              appointmentId: appointment.id,
+              requestedAvailabilitySlotId: request.requestedAvailabilitySlotId,
+              responseReason: reason,
+            },
+          },
+          trx
+        );
+
+        return {
+          request: updatedRequest,
+          appointment,
+          updatedAppointment: null,
+        };
+      }
+
+      if (input.action === 'cancel') {
+        const updatedRequest = await updateAppointmentRescheduleRequest(
+          input.orgId,
+          input.requestId,
+          {
+            status: 'cancelled',
+            responderUserId: input.userId,
+            responderMembershipId: input.membershipId,
+            responseReason: reason,
+            cancelledAt: now,
+          },
+          trx
+        );
+
+        if (!updatedRequest) {
+          throw new Error('RESCHEDULE_REQUEST_NOT_FOUND');
+        }
+
+        await writeAuditLog(
+          {
+            orgId: input.orgId,
+            actor: { userId: input.userId, membershipId: input.membershipId },
+            action: 'appointment_reschedule.cancelled',
+            targetType: 'AppointmentRescheduleRequest',
+            targetId: input.requestId,
+            metadata: {
+              appointmentId: appointment.id,
+              requestedAvailabilitySlotId: request.requestedAvailabilitySlotId,
+              responseReason: reason,
+            },
+          },
+          trx
+        );
+
+        return {
+          request: updatedRequest,
+          appointment,
+          updatedAppointment: null,
+        };
+      }
+
+      const requestedSlot = await assertRequestedSlotCanReceiveReschedule(
+        appointment,
+        request.requestedAvailabilitySlotId,
+        trx
+      );
+
+      let updatedAppointment: Appointment | null;
+
+      try {
+        updatedAppointment = await updateAppointment(
+          input.orgId,
+          appointment.id,
+          {
+            availabilitySlotId: requestedSlot.id,
+            startsAt: requestedSlot.startsAt,
+            endsAt: requestedSlot.endsAt,
+            sessionMode: requestedSlot.sessionMode,
+          },
+          trx
+        );
+      } catch (err) {
+        if (isUniqueViolationForActiveSlot(err)) {
+          throw new Error('APPOINTMENT_SLOT_ALREADY_RESERVED');
+        }
+
+        throw err;
+      }
+
+      if (!updatedAppointment) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
+
+      const updatedRequest = await updateAppointmentRescheduleRequest(
+        input.orgId,
+        input.requestId,
+        {
+          status: 'accepted',
+          responderUserId: input.userId,
+          responderMembershipId: input.membershipId,
+          responseReason: reason,
+          acceptedAt: now,
         },
-      },
-      trx
-    );
+        trx
+      );
 
-    return updatedRequest;
-  });
+      if (!updatedRequest) {
+        throw new Error('RESCHEDULE_REQUEST_NOT_FOUND');
+      }
 
-  if (input.action === 'accept') {
+      await writeAuditLog(
+        {
+          orgId: input.orgId,
+          actor: { userId: input.userId, membershipId: input.membershipId },
+          action: 'appointment_reschedule.accepted',
+          targetType: 'AppointmentRescheduleRequest',
+          targetId: input.requestId,
+          metadata: {
+            appointmentId: appointment.id,
+            previousAvailabilitySlotId: appointment.availabilitySlotId,
+            requestedAvailabilitySlotId: requestedSlot.id,
+            previousStartsAt: appointment.startsAt.toISOString(),
+            previousEndsAt: appointment.endsAt.toISOString(),
+            newStartsAt: requestedSlot.startsAt.toISOString(),
+            newEndsAt: requestedSlot.endsAt.toISOString(),
+            sessionMode: requestedSlot.sessionMode,
+            benefitEnrollmentId: appointment.benefitEnrollmentId,
+            bookingFundingType: appointment.bookingFundingType,
+          },
+        },
+        trx
+      );
+
+      return {
+        request: updatedRequest,
+        appointment,
+        updatedAppointment,
+      };
+    }
+  );
+
+  if (input.action === 'accept' && trxResult.updatedAppointment) {
     await invalidateTherapistDiscoveryCache();
+
+    publishAppointmentEvent({
+      type: 'appointment.rescheduled',
+      appointment: trxResult.updatedAppointment,
+      actor: {
+        userId: input.userId,
+        membershipId: input.membershipId,
+        orgId: input.orgId,
+      },
+    });
   }
 
-  return trxResult;
+  if (input.action === 'decline') {
+    publishRescheduleNotification({
+      appointment: trxResult.appointment,
+      title: 'Reschedule declined',
+      message: 'A reschedule request was declined.',
+      tone: 'warning',
+      actorUserId: input.userId,
+      actorMembershipId: input.membershipId,
+      actorOrgId: input.orgId,
+    });
+  }
+
+  if (input.action === 'cancel') {
+    publishRescheduleNotification({
+      appointment: trxResult.appointment,
+      title: 'Reschedule cancelled',
+      message: 'A reschedule request was cancelled.',
+      tone: 'info',
+      actorUserId: input.userId,
+      actorMembershipId: input.membershipId,
+      actorOrgId: input.orgId,
+    });
+  }
+
+  return trxResult.request;
 }
 
 export async function acceptCurrentMemberAppointmentReschedule(input: {
@@ -923,74 +1032,96 @@ export async function confirmCurrentTherapistAppointment(
   membershipId: string,
   appointmentId: string
 ): Promise<AppointmentDashboardItem> {
-  return getDb().transaction(async (trx: Knex.Transaction) => {
-    const therapist = await getTherapistByMembershipId(orgId, membershipId, trx);
+  const result = await getDb().transaction(
+    async (
+      trx: Knex.Transaction
+    ): Promise<{
+      dashboardItem: AppointmentDashboardItem;
+      updatedAppointment: Appointment;
+    }> => {
+      const therapist = await getTherapistByMembershipId(orgId, membershipId, trx);
 
-    if (!therapist) {
-      throw new Error('THERAPIST_PROFILE_NOT_FOUND');
-    }
+      if (!therapist) {
+        throw new Error('THERAPIST_PROFILE_NOT_FOUND');
+      }
 
-    const appointment = await getAppointmentById(orgId, appointmentId, trx);
+      const appointment = await getAppointmentById(orgId, appointmentId, trx);
 
-    if (!appointment) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
+      if (!appointment) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
 
-    if (appointment.therapistId !== therapist.id) {
-      throw new Error('FORBIDDEN');
-    }
+      if (appointment.therapistId !== therapist.id) {
+        throw new Error('FORBIDDEN');
+      }
 
-    if (appointment.status !== 'pending') {
-      throw new Error('APPOINTMENT_STATUS_INVALID');
-    }
+      if (appointment.status !== 'pending') {
+        throw new Error('APPOINTMENT_STATUS_INVALID');
+      }
 
-    const updated = await updateAppointment(
-      orgId,
-      appointmentId,
-      {
-        status: 'confirmed',
-      },
-      trx
-    );
-
-    if (!updated) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
-
-    await writeAuditLog(
-      {
+      const updated = await updateAppointment(
         orgId,
-        actor: {
-          userId: null,
-          membershipId,
+        appointmentId,
+        {
+          status: 'confirmed',
         },
-        action: 'appointment.confirmed',
-        targetType: 'Appointment',
-        targetId: appointmentId,
-        metadata: {
-          therapistId: appointment.therapistId,
-          memberMembershipId: appointment.memberMembershipId,
-          recipientMembershipId: appointment.recipientMembershipId,
-          availabilitySlotId: appointment.availabilitySlotId,
-          previousStatus: appointment.status,
-          status: updated.status,
+        trx
+      );
+
+      if (!updated) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
+
+      await writeAuditLog(
+        {
+          orgId,
+          actor: {
+            userId: null,
+            membershipId,
+          },
+          action: 'appointment.confirmed',
+          targetType: 'Appointment',
+          targetId: appointmentId,
+          metadata: {
+            therapistId: appointment.therapistId,
+            memberMembershipId: appointment.memberMembershipId,
+            recipientMembershipId: appointment.recipientMembershipId,
+            availabilitySlotId: appointment.availabilitySlotId,
+            previousStatus: appointment.status,
+            status: updated.status,
+          },
         },
-      },
-      trx
-    );
+        trx
+      );
 
-    const dashboardItem = await getAppointmentDashboardItemById(
-      orgId,
-      appointmentId,
-      trx
-    );
+      const dashboardItem = await getAppointmentDashboardItemById(
+        orgId,
+        appointmentId,
+        trx
+      );
 
-    if (!dashboardItem) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
+      if (!dashboardItem) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
+
+      return {
+        dashboardItem,
+        updatedAppointment: updated,
+      };
     }
+  );
 
-    return dashboardItem;
+  publishAppointmentEvent({
+    type: 'appointment.confirmed',
+    appointment: result.updatedAppointment,
+    actor: {
+      userId: null,
+      membershipId,
+      orgId,
+    },
   });
+
+  return result.dashboardItem;
 }
 
 export async function declineCurrentTherapistAppointment(
@@ -998,87 +1129,107 @@ export async function declineCurrentTherapistAppointment(
   membershipId: string,
   appointmentId: string
 ): Promise<AppointmentDashboardItem> {
-  const dashboardItem = await getDb().transaction(async (trx: Knex.Transaction) => {
-    const therapist = await getTherapistByMembershipId(orgId, membershipId, trx);
+  const result = await getDb().transaction(
+    async (
+      trx: Knex.Transaction
+    ): Promise<{
+      dashboardItem: AppointmentDashboardItem;
+      updatedAppointment: Appointment;
+    }> => {
+      const therapist = await getTherapistByMembershipId(orgId, membershipId, trx);
 
-    if (!therapist) {
-      throw new Error('THERAPIST_PROFILE_NOT_FOUND');
-    }
+      if (!therapist) {
+        throw new Error('THERAPIST_PROFILE_NOT_FOUND');
+      }
 
-    const appointment = await getAppointmentById(orgId, appointmentId, trx);
+      const appointment = await getAppointmentById(orgId, appointmentId, trx);
 
-    if (!appointment) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
+      if (!appointment) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
 
-    if (appointment.therapistId !== therapist.id) {
-      throw new Error('FORBIDDEN');
-    }
+      if (appointment.therapistId !== therapist.id) {
+        throw new Error('FORBIDDEN');
+      }
 
-    if (appointment.status !== 'pending') {
-      throw new Error('APPOINTMENT_STATUS_INVALID');
-    }
+      if (appointment.status !== 'pending') {
+        throw new Error('APPOINTMENT_STATUS_INVALID');
+      }
 
-    await releaseConsumedBenefitEnrollmentById(
-      appointment.benefitEnrollmentId,
-      trx,
-      appointment.id
-    );
+      await releaseConsumedBenefitEnrollmentById(
+        appointment.benefitEnrollmentId,
+        trx,
+        appointment.id
+      );
 
-    const updated = await updateAppointment(
-      orgId,
-      appointmentId,
-      {
-        status: 'declined',
-      },
-      trx
-    );
-
-    if (!updated) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
-
-    await writeAuditLog(
-      {
+      const updated = await updateAppointment(
         orgId,
-        actor: {
-          userId: null,
-          membershipId,
+        appointmentId,
+        {
+          status: 'declined',
         },
-        action: 'appointment.declined',
-        targetType: 'Appointment',
-        targetId: appointmentId,
-        metadata: {
-          therapistId: appointment.therapistId,
-          memberMembershipId: appointment.memberMembershipId,
-          recipientMembershipId: appointment.recipientMembershipId,
-          availabilitySlotId: appointment.availabilitySlotId,
-          benefitEnrollmentId: appointment.benefitEnrollmentId,
-          bookingFundingType: appointment.bookingFundingType,
-          sponsorOrgId: appointment.sponsorOrgId,
-          previousStatus: appointment.status,
-          status: updated.status,
+        trx
+      );
+
+      if (!updated) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
+
+      await writeAuditLog(
+        {
+          orgId,
+          actor: {
+            userId: null,
+            membershipId,
+          },
+          action: 'appointment.declined',
+          targetType: 'Appointment',
+          targetId: appointmentId,
+          metadata: {
+            therapistId: appointment.therapistId,
+            memberMembershipId: appointment.memberMembershipId,
+            recipientMembershipId: appointment.recipientMembershipId,
+            availabilitySlotId: appointment.availabilitySlotId,
+            benefitEnrollmentId: appointment.benefitEnrollmentId,
+            bookingFundingType: appointment.bookingFundingType,
+            sponsorOrgId: appointment.sponsorOrgId,
+            previousStatus: appointment.status,
+            status: updated.status,
+          },
         },
-      },
-      trx
-    );
+        trx
+      );
 
-    const dashboardItem = await getAppointmentDashboardItemById(
-      orgId,
-      appointmentId,
-      trx
-    );
+      const dashboardItem = await getAppointmentDashboardItemById(
+        orgId,
+        appointmentId,
+        trx
+      );
 
-    if (!dashboardItem) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
+      if (!dashboardItem) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
+
+      return {
+        dashboardItem,
+        updatedAppointment: updated,
+      };
     }
-
-    return dashboardItem;
-  });
+  );
 
   await invalidateTherapistDiscoveryCache();
 
-  return dashboardItem;
+  publishAppointmentEvent({
+    type: 'appointment.declined',
+    appointment: result.updatedAppointment,
+    actor: {
+      userId: null,
+      membershipId,
+      orgId,
+    },
+  });
+
+  return result.dashboardItem;
 }
 
 export async function cancelCurrentMemberAppointment(
@@ -1086,86 +1237,106 @@ export async function cancelCurrentMemberAppointment(
   memberMembershipId: string,
   appointmentId: string
 ): Promise<AppointmentDashboardItem> {
-  const dashboardItem = await getDb().transaction(async (trx: Knex.Transaction) => {
-    const appointment = await getAppointmentByIdForMemberMembership(
-      memberMembershipId,
-      appointmentId,
-      trx
-    );
+  const result = await getDb().transaction(
+    async (
+      trx: Knex.Transaction
+    ): Promise<{
+      dashboardItem: AppointmentDashboardItem;
+      updatedAppointment: Appointment;
+    }> => {
+      const appointment = await getAppointmentByIdForMemberMembership(
+        memberMembershipId,
+        appointmentId,
+        trx
+      );
 
-    if (!appointment) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
+      if (!appointment) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
 
-    if (appointment.recipientMembershipId !== memberMembershipId) {
-      throw new Error('FORBIDDEN');
-    }
+      if (appointment.recipientMembershipId !== memberMembershipId) {
+        throw new Error('FORBIDDEN');
+      }
 
-    if (!MEMBER_CANCELLABLE_STATUSES.has(appointment.status)) {
-      throw new Error('APPOINTMENT_STATUS_INVALID');
-    }
+      if (!MEMBER_CANCELLABLE_STATUSES.has(appointment.status)) {
+        throw new Error('APPOINTMENT_STATUS_INVALID');
+      }
 
-    await releaseConsumedBenefitEnrollmentById(
-      appointment.benefitEnrollmentId,
-      trx,
-      appointment.id
-    );
+      await releaseConsumedBenefitEnrollmentById(
+        appointment.benefitEnrollmentId,
+        trx,
+        appointment.id
+      );
 
-    const updated = await updateAppointmentForMemberMembership(
-      memberMembershipId,
-      appointmentId,
-      {
-        status: 'cancelled',
-        cancelledAt: new Date(),
-        cancellationReason: 'Cancelled by member',
-      },
-      trx
-    );
-
-    if (!updated) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
-
-    await writeAuditLog(
-      {
-        orgId: appointment.orgId,
-        actor: {
-          userId: null,
-          membershipId: memberMembershipId,
-        },
-        action: 'appointment.cancelled',
-        targetType: 'Appointment',
-        targetId: appointmentId,
-        metadata: {
-          therapistId: appointment.therapistId,
-          memberMembershipId: appointment.memberMembershipId,
-          recipientMembershipId: appointment.recipientMembershipId,
-          availabilitySlotId: appointment.availabilitySlotId,
-          benefitEnrollmentId: appointment.benefitEnrollmentId,
-          bookingFundingType: appointment.bookingFundingType,
-          sponsorOrgId: appointment.sponsorOrgId,
-          previousStatus: appointment.status,
-          status: updated.status,
+      const updated = await updateAppointmentForMemberMembership(
+        memberMembershipId,
+        appointmentId,
+        {
+          status: 'cancelled',
+          cancelledAt: new Date(),
           cancellationReason: 'Cancelled by member',
         },
-      },
-      trx
-    );
+        trx
+      );
 
-    const dashboardItem = await getAppointmentDashboardItemByIdForMemberMembership(
-      memberMembershipId,
-      appointmentId,
-      trx
-    );
+      if (!updated) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
 
-    if (!dashboardItem) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
+      await writeAuditLog(
+        {
+          orgId: appointment.orgId,
+          actor: {
+            userId: appointment.recipientUserId,
+            membershipId: memberMembershipId,
+          },
+          action: 'appointment.cancelled',
+          targetType: 'Appointment',
+          targetId: appointmentId,
+          metadata: {
+            therapistId: appointment.therapistId,
+            memberMembershipId: appointment.memberMembershipId,
+            recipientMembershipId: appointment.recipientMembershipId,
+            availabilitySlotId: appointment.availabilitySlotId,
+            benefitEnrollmentId: appointment.benefitEnrollmentId,
+            bookingFundingType: appointment.bookingFundingType,
+            sponsorOrgId: appointment.sponsorOrgId,
+            previousStatus: appointment.status,
+            status: updated.status,
+            cancellationReason: 'Cancelled by member',
+          },
+        },
+        trx
+      );
+
+      const dashboardItem = await getAppointmentDashboardItemByIdForMemberMembership(
+        memberMembershipId,
+        appointmentId,
+        trx
+      );
+
+      if (!dashboardItem) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
+
+      return {
+        dashboardItem,
+        updatedAppointment: updated,
+      };
     }
-
-    return dashboardItem;
-  });
+  );
 
   await invalidateTherapistDiscoveryCache();
 
-  return dashboardItem;
+  publishAppointmentEvent({
+    type: 'appointment.cancelled',
+    appointment: result.updatedAppointment,
+    actor: {
+      userId: result.updatedAppointment.recipientUserId,
+      membershipId: memberMembershipId,
+      orgId: _memberOrgId,
+    },
+  });
+
+  return result.dashboardItem;
 }

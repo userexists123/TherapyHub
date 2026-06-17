@@ -1,7 +1,11 @@
 import { randomUUID } from 'crypto';
 import type { Knex } from 'knex';
 import { getDb } from '../db/knex';
-import { getAppointmentById, updateAppointment } from '../models/appointment.model';
+import {
+  getAppointmentById,
+  updateAppointment,
+  type Appointment,
+} from '../models/appointment.model';
 import {
   createAppointmentNote,
   createAppointmentOutcome,
@@ -20,6 +24,11 @@ import {
 import { getTherapistByMembershipId } from '../models/therapist.model';
 import { writeAuditLog } from './auditLog.service';
 import { invalidateTherapistDiscoveryCache } from './therapist.service';
+import { publishAppointmentEvent } from '../realtime/publishers';
+
+type TherapistRecord = NonNullable<
+  Awaited<ReturnType<typeof getTherapistByMembershipId>>
+>;
 
 const DOCUMENTABLE_APPOINTMENT_STATUSES = new Set(['completed']);
 const COMPLETABLE_APPOINTMENT_STATUSES = new Set(['confirmed']);
@@ -47,7 +56,11 @@ export type CreateTherapistAppointmentOutcomeInput = {
   recommendation?: string | null;
 };
 
-function normalizeText(value: string, maxLength: number, errorCode: string) {
+function normalizeText(
+  value: string,
+  maxLength: number,
+  errorCode: string
+): string {
   const trimmed = value.trim();
 
   if (!trimmed) {
@@ -66,7 +79,10 @@ async function assertTherapistOwnsAppointment(input: {
   therapistMembershipId: string;
   appointmentId: string;
   trx?: Knex.Transaction;
-}) {
+}): Promise<{
+  therapist: TherapistRecord;
+  appointment: Appointment;
+}> {
   const therapist = await getTherapistByMembershipId(
     input.providerOrgId,
     input.therapistMembershipId,
@@ -99,56 +115,68 @@ export async function completeCurrentTherapistAppointment(
   therapistMembershipId: string,
   authorUserId: string,
   appointmentId: string
-) {
-  const appointment = await getDb().transaction(async (trx: Knex.Transaction) => {
-    const { therapist, appointment: currentAppointment } =
-      await assertTherapistOwnsAppointment({
+): Promise<Appointment> {
+  const appointment = await getDb().transaction(
+    async (trx: Knex.Transaction): Promise<Appointment> => {
+      const { therapist, appointment: currentAppointment } =
+        await assertTherapistOwnsAppointment({
+          providerOrgId,
+          therapistMembershipId,
+          appointmentId,
+          trx,
+        });
+
+      if (!COMPLETABLE_APPOINTMENT_STATUSES.has(currentAppointment.status)) {
+        throw new Error('APPOINTMENT_STATUS_INVALID');
+      }
+
+      const updated = await updateAppointment(
         providerOrgId,
-        therapistMembershipId,
         appointmentId,
-        trx,
-      });
-
-    if (!COMPLETABLE_APPOINTMENT_STATUSES.has(currentAppointment.status)) {
-      throw new Error('APPOINTMENT_STATUS_INVALID');
-    }
-
-    const updated = await updateAppointment(
-      providerOrgId,
-      appointmentId,
-      {
-        status: 'completed',
-      },
-      trx
-    );
-
-    if (!updated) {
-      throw new Error('APPOINTMENT_NOT_FOUND');
-    }
-
-    await writeAuditLog(
-      {
-        orgId: providerOrgId,
-        actor: {
-          userId: authorUserId,
-          membershipId: therapistMembershipId,
+        {
+          status: 'completed',
         },
-        action: 'appointment.completed',
-        targetType: 'Appointment',
-        targetId: appointmentId,
-        metadata: {
-          therapistId: therapist.id,
-          previousStatus: currentAppointment.status,
-          status: updated.status,
-        },
-      },
-      trx
-    );
+        trx
+      );
 
-    return updated;
-  });
+      if (!updated) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
+
+      await writeAuditLog(
+        {
+          orgId: providerOrgId,
+          actor: {
+            userId: authorUserId,
+            membershipId: therapistMembershipId,
+          },
+          action: 'appointment.completed',
+          targetType: 'Appointment',
+          targetId: appointmentId,
+          metadata: {
+            therapistId: therapist.id,
+            previousStatus: currentAppointment.status,
+            status: updated.status,
+          },
+        },
+        trx
+      );
+
+      return updated;
+    }
+  );
 
   await invalidateTherapistDiscoveryCache();
+
+  publishAppointmentEvent({
+    type: 'appointment.completed',
+    appointment,
+    actor: {
+      userId: authorUserId,
+      membershipId: therapistMembershipId,
+      orgId: providerOrgId,
+    },
+  });
 
   return appointment;
 }
@@ -167,57 +195,59 @@ export async function createTherapistAppointmentNote(
     throw new Error('APPOINTMENT_NOTE_VISIBILITY_INVALID');
   }
 
-  return getDb().transaction(async (trx: Knex.Transaction) => {
-    const { therapist, appointment } = await assertTherapistOwnsAppointment({
-      providerOrgId: input.providerOrgId,
-      therapistMembershipId: input.therapistMembershipId,
-      appointmentId: input.appointmentId,
-      trx,
-    });
+  return getDb().transaction(
+    async (trx: Knex.Transaction): Promise<AppointmentNote> => {
+      const { therapist, appointment } = await assertTherapistOwnsAppointment({
+        providerOrgId: input.providerOrgId,
+        therapistMembershipId: input.therapistMembershipId,
+        appointmentId: input.appointmentId,
+        trx,
+      });
 
-    if (!DOCUMENTABLE_APPOINTMENT_STATUSES.has(appointment.status)) {
-      throw new Error('APPOINTMENT_NOT_COMPLETED');
-    }
+      if (!DOCUMENTABLE_APPOINTMENT_STATUSES.has(appointment.status)) {
+        throw new Error('APPOINTMENT_NOT_COMPLETED');
+      }
 
-    const now = new Date();
+      const now = new Date();
 
-    const note = await createAppointmentNote(
-      {
-        id: randomUUID(),
-        appointmentId: appointment.id,
-        providerOrgId: appointment.orgId,
-        therapistId: therapist.id,
-        authorUserId: input.authorUserId,
-        authorMembershipId: input.therapistMembershipId,
-        visibility,
-        content,
-        createdAt: now,
-        updatedAt: now,
-      },
-      trx
-    );
-
-    await writeAuditLog(
-      {
-        orgId: appointment.orgId,
-        actor: {
-          userId: input.authorUserId,
-          membershipId: input.therapistMembershipId,
-        },
-        action: 'appointment_note.created',
-        targetType: 'AppointmentNote',
-        targetId: note.id,
-        metadata: {
+      const note = await createAppointmentNote(
+        {
+          id: randomUUID(),
           appointmentId: appointment.id,
+          providerOrgId: appointment.orgId,
           therapistId: therapist.id,
-          visibility: note.visibility,
+          authorUserId: input.authorUserId,
+          authorMembershipId: input.therapistMembershipId,
+          visibility,
+          content,
+          createdAt: now,
+          updatedAt: now,
         },
-      },
-      trx
-    );
+        trx
+      );
 
-    return note;
-  });
+      await writeAuditLog(
+        {
+          orgId: appointment.orgId,
+          actor: {
+            userId: input.authorUserId,
+            membershipId: input.therapistMembershipId,
+          },
+          action: 'appointment_note.created',
+          targetType: 'AppointmentNote',
+          targetId: note.id,
+          metadata: {
+            appointmentId: appointment.id,
+            therapistId: therapist.id,
+            visibility: note.visibility,
+          },
+        },
+        trx
+      );
+
+      return note;
+    }
+  );
 }
 
 export async function listCurrentTherapistAppointmentNotes(
@@ -274,58 +304,60 @@ export async function createTherapistAppointmentOutcome(
     throw new Error('APPOINTMENT_OUTCOME_VISIBILITY_INVALID');
   }
 
-  return getDb().transaction(async (trx: Knex.Transaction) => {
-    const { therapist, appointment } = await assertTherapistOwnsAppointment({
-      providerOrgId: input.providerOrgId,
-      therapistMembershipId: input.therapistMembershipId,
-      appointmentId: input.appointmentId,
-      trx,
-    });
+  return getDb().transaction(
+    async (trx: Knex.Transaction): Promise<AppointmentOutcome> => {
+      const { therapist, appointment } = await assertTherapistOwnsAppointment({
+        providerOrgId: input.providerOrgId,
+        therapistMembershipId: input.therapistMembershipId,
+        appointmentId: input.appointmentId,
+        trx,
+      });
 
-    if (!DOCUMENTABLE_APPOINTMENT_STATUSES.has(appointment.status)) {
-      throw new Error('APPOINTMENT_NOT_COMPLETED');
-    }
+      if (!DOCUMENTABLE_APPOINTMENT_STATUSES.has(appointment.status)) {
+        throw new Error('APPOINTMENT_NOT_COMPLETED');
+      }
 
-    const now = new Date();
+      const now = new Date();
 
-    const outcome = await createAppointmentOutcome(
-      {
-        id: randomUUID(),
-        appointmentId: appointment.id,
-        providerOrgId: appointment.orgId,
-        therapistId: therapist.id,
-        authorUserId: input.authorUserId,
-        authorMembershipId: input.therapistMembershipId,
-        visibility,
-        summary,
-        recommendation,
-        createdAt: now,
-        updatedAt: now,
-      },
-      trx
-    );
-
-    await writeAuditLog(
-      {
-        orgId: appointment.orgId,
-        actor: {
-          userId: input.authorUserId,
-          membershipId: input.therapistMembershipId,
-        },
-        action: 'appointment_outcome.created',
-        targetType: 'AppointmentOutcome',
-        targetId: outcome.id,
-        metadata: {
+      const outcome = await createAppointmentOutcome(
+        {
+          id: randomUUID(),
           appointmentId: appointment.id,
+          providerOrgId: appointment.orgId,
           therapistId: therapist.id,
-          visibility: outcome.visibility,
+          authorUserId: input.authorUserId,
+          authorMembershipId: input.therapistMembershipId,
+          visibility,
+          summary,
+          recommendation,
+          createdAt: now,
+          updatedAt: now,
         },
-      },
-      trx
-    );
+        trx
+      );
 
-    return outcome;
-  });
+      await writeAuditLog(
+        {
+          orgId: appointment.orgId,
+          actor: {
+            userId: input.authorUserId,
+            membershipId: input.therapistMembershipId,
+          },
+          action: 'appointment_outcome.created',
+          targetType: 'AppointmentOutcome',
+          targetId: outcome.id,
+          metadata: {
+            appointmentId: appointment.id,
+            therapistId: therapist.id,
+            visibility: outcome.visibility,
+          },
+        },
+        trx
+      );
+
+      return outcome;
+    }
+  );
 }
 
 export async function listCurrentTherapistAppointmentOutcomes(
@@ -356,7 +388,10 @@ export async function listCurrentProviderOrgAppointmentOutcomes(
     throw new Error('APPOINTMENT_NOT_FOUND');
   }
 
-  return listProviderOrgVisibleAppointmentOutcomes(providerOrgId, appointmentId);
+  return listProviderOrgVisibleAppointmentOutcomes(
+    providerOrgId,
+    appointmentId
+  );
 }
 
 export async function listCurrentMemberAppointmentOutcomes(

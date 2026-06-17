@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import AuthGate from './_components/AuthGate';
 import EmailVerificationBanner from './_components/EmailVerificationBanner';
 import { useAuth } from '@/context/AuthContext';
+import { RealtimeProvider } from '@/components/Realtime/RealtimeProvider';
 import {
   canAccessProtectedPath,
   getContextCapabilities,
@@ -185,13 +186,15 @@ export default function ProtectedLayout({
 }) {
   return (
     <AuthGate>
-      <div className="min-h-screen bg-[#F6F1E8] text-[#4A4036]">
-        <ProtectedNav />
-        <EmailVerificationBanner />
-        <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-          {children}
-        </main>
-      </div>
+      <RealtimeProvider>
+        <div className="min-h-screen bg-[#F6F1E8] text-[#4A4036]">
+          <ProtectedNav />
+          <EmailVerificationBanner />
+          <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+            {children}
+          </main>
+        </div>
+      </RealtimeProvider>
     </AuthGate>
   );
 }

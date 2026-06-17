@@ -1,6 +1,6 @@
-import { randomUUID } from 'crypto';
-import type { Knex } from 'knex';
-import { getDb } from '../db/knex';
+import { randomUUID } from "crypto";
+import type { Knex } from "knex";
+import { getDb } from "../db/knex";
 import {
   createAvailabilityRule,
   deleteAvailabilityRule,
@@ -14,18 +14,17 @@ import {
   upsertAvailabilityRuleException,
   type AvailabilityRule,
   type AvailabilityRuleException,
-} from '../models/availabilityRule.model';
+} from "../models/availabilityRule.model";
 import {
   createAvailabilitySlot,
   findOverlappingAvailabilitySlot,
   type AvailabilitySlot,
-} from '../models/availabilitySlot.model';
-import {
-  findOverlappingBlockingAppointmentForTherapist,
-} from '../models/appointment.model';
-import type { SessionMode } from '../types/booking';
-import { writeAuditLog } from './auditLog.service';
-import { deleteCacheByPattern } from '../lib/cache';
+} from "../models/availabilitySlot.model";
+import { findOverlappingBlockingAppointmentForTherapist } from "../models/appointment.model";
+import type { SessionMode } from "../types/booking";
+import { writeAuditLog } from "./auditLog.service";
+import { deleteCacheByPattern } from "../lib/cache";
+import { publishAvailabilityChanged } from "../realtime/publishers";
 
 export type AvailabilityRuleInput = {
   weekdays: number[];
@@ -40,7 +39,7 @@ export type AvailabilityRuleInput = {
 
 export type AvailabilityRuleExceptionInput = {
   occurrenceDate: string;
-  exceptionType: 'cancelled' | 'edited';
+  exceptionType: "cancelled" | "edited";
   replacementStartsAt?: Date;
   replacementEndsAt?: Date;
   replacementSessionMode?: SessionMode;
@@ -52,10 +51,12 @@ export type GeneratedAvailabilitySlot = AvailabilitySlot & {
   occurrenceDate: string;
 };
 
-export type AvailabilityOccurrenceSlot = AvailabilitySlot | GeneratedAvailabilitySlot;
+export type AvailabilityOccurrenceSlot =
+  | AvailabilitySlot
+  | GeneratedAvailabilitySlot;
 
-const GENERATED_SLOT_PREFIX = 'recurring';
-const THERAPIST_DISCOVERY_CACHE_PREFIX = 'cache:therapist-discovery';
+const GENERATED_SLOT_PREFIX = "recurring";
+const THERAPIST_DISCOVERY_CACHE_PREFIX = "cache:therapist-discovery";
 const DEFAULT_GENERATION_DAYS = 30;
 const MAX_GENERATION_DAYS = 120;
 const SAFETY_LOOKAHEAD_DAYS = 120;
@@ -77,58 +78,76 @@ function addDays(date: Date, days: number) {
 }
 
 function daysBetween(start: Date, end: Date) {
-  return Math.ceil((Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) - Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate())) / 86400000);
+  return Math.ceil(
+    (Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) -
+      Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate())) /
+      86400000,
+  );
 }
 
-function normalizeDateOnly(value: string, fieldName: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new Error(`${fieldName}_INVALID`);
+function normalizeWeekdays(weekdays: number[]) {
+  const uniqueWeekdays = [...new Set(weekdays)].sort((left, right) => left - right);
+
+  if (uniqueWeekdays.length === 0) {
+    throw new Error("AVAILABILITY_RULE_WEEKDAYS_REQUIRED");
   }
 
-  const date = new Date(`${value}T00:00:00.000Z`);
-
-  if (Number.isNaN(date.getTime()) || ymd(date) !== value) {
-    throw new Error(`${fieldName}_INVALID`);
+  for (const weekday of uniqueWeekdays) {
+    if (!WEEKDAY_VALUES.has(weekday)) {
+      throw new Error("AVAILABILITY_RULE_WEEKDAY_INVALID");
+    }
   }
 
-  return value;
+  return uniqueWeekdays;
 }
 
-function assertValidTime(value: string, fieldName: string) {
+function assertTime(value: string, field: string) {
   if (!TIME_PATTERN.test(value)) {
-    throw new Error(`${fieldName}_INVALID`);
+    throw new Error(`${field}_INVALID`);
   }
 }
 
 function assertValidTimezone(timezone: string) {
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date());
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format(new Date());
   } catch {
-    throw new Error('TIMEZONE_INVALID');
+    throw new Error("AVAILABILITY_RULE_TIMEZONE_INVALID");
   }
 }
 
-function normalizeRuleInput(input: AvailabilityRuleInput): Required<AvailabilityRuleInput> {
-  const weekdays = [...new Set(input.weekdays)].sort((left, right) => left - right);
-
-  if (weekdays.length === 0 || weekdays.some((day) => !WEEKDAY_VALUES.has(day))) {
-    throw new Error('WEEKDAYS_INVALID');
+function normalizeDateOnly(value: string, field: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error(`${field}_INVALID`);
   }
 
-  assertValidTime(input.startTime, 'START_TIME');
-  assertValidTime(input.endTime, 'END_TIME');
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+
+  if (Number.isNaN(parsed.getTime()) || ymd(parsed) !== value) {
+    throw new Error(`${field}_INVALID`);
+  }
+
+  return value;
+}
+
+function normalizeRuleInput(input: AvailabilityRuleInput): Required<AvailabilityRuleInput> {
+  const weekdays = normalizeWeekdays(input.weekdays);
+
+  assertTime(input.startTime, "START_TIME");
+  assertTime(input.endTime, "END_TIME");
 
   if (input.endTime <= input.startTime) {
-    throw new Error('INVALID_TIME_RANGE');
+    throw new Error("INVALID_TIME_RANGE");
   }
 
   assertValidTimezone(input.timezone);
 
-  const validFrom = normalizeDateOnly(input.validFrom, 'VALID_FROM');
-  const validUntil = input.validUntil ? normalizeDateOnly(input.validUntil, 'VALID_UNTIL') : null;
+  const validFrom = normalizeDateOnly(input.validFrom, "VALID_FROM");
+  const validUntil = input.validUntil
+    ? normalizeDateOnly(input.validUntil, "VALID_UNTIL")
+    : null;
 
   if (validUntil && validUntil < validFrom) {
-    throw new Error('INVALID_VALIDITY_RANGE');
+    throw new Error("INVALID_VALIDITY_RANGE");
   }
 
   return {
@@ -144,19 +163,19 @@ function normalizeRuleInput(input: AvailabilityRuleInput): Required<Availability
 }
 
 function localDateTimeToUtc(localDate: string, localTime: string, timezone: string) {
-  const [year, month, day] = localDate.split('-').map(Number);
-  const [hour, minute] = localTime.split(':').map(Number);
+  const [year, month, day] = localDate.split("-").map(Number);
+  const [hour, minute] = localTime.split(":").map(Number);
   const utcGuess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0, 0));
 
-  const formatter = new Intl.DateTimeFormat('en-US', {
+  const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
   });
 
   const parts = Object.fromEntries(
@@ -167,7 +186,7 @@ function localDateTimeToUtc(localDate: string, localTime: string, timezone: stri
     Number(parts.year),
     Number(parts.month) - 1,
     Number(parts.day),
-    Number(parts.hour === '24' ? '0' : parts.hour),
+    Number(parts.hour === "24" ? "0" : parts.hour),
     Number(parts.minute),
     Number(parts.second),
   );
@@ -185,7 +204,7 @@ function createGeneratedSlotId(ruleId: string, occurrenceDate: string) {
 }
 
 export function parseGeneratedAvailabilitySlotId(slotId: string) {
-  const parts = slotId.split(':');
+  const parts = slotId.split(":");
 
   if (parts.length !== 3 || parts[0] !== GENERATED_SLOT_PREFIX) {
     return null;
@@ -204,9 +223,10 @@ function getGenerationRange(range: { startsAt?: Date; endsAt?: Date }) {
   const now = new Date();
   const startsAt = range.startsAt ?? now;
   const rawEndsAt = range.endsAt ?? addDays(startsAt, DEFAULT_GENERATION_DAYS);
-  const limitedEndsAt = daysBetween(startsAt, rawEndsAt) > MAX_GENERATION_DAYS
-    ? addDays(startsAt, MAX_GENERATION_DAYS)
-    : rawEndsAt;
+  const limitedEndsAt =
+    daysBetween(startsAt, rawEndsAt) > MAX_GENERATION_DAYS
+      ? addDays(startsAt, MAX_GENERATION_DAYS)
+      : rawEndsAt;
 
   return { startsAt, endsAt: limitedEndsAt };
 }
@@ -238,65 +258,97 @@ export function generateAvailabilitySlotsFromRules(
     const firstDate = new Date(`${rule.validFrom}T00:00:00.000Z`);
     const lastDate = rule.validUntil
       ? new Date(`${rule.validUntil}T00:00:00.000Z`)
-      : addDays(startsAt, MAX_GENERATION_DAYS);
-    const cursor = new Date(Math.max(firstDate.getTime(), new Date(`${ymd(startsAt)}T00:00:00.000Z`).getTime()));
-    const finalDate = new Date(Math.min(lastDate.getTime(), new Date(`${ymd(endsAt)}T00:00:00.000Z`).getTime()));
+      : endsAt;
 
-    while (cursor <= finalDate) {
+    const cursor = new Date(
+      Math.max(
+        Date.UTC(
+          startsAt.getUTCFullYear(),
+          startsAt.getUTCMonth(),
+          startsAt.getUTCDate(),
+        ),
+        firstDate.getTime(),
+      ),
+    );
+
+    const maxDate = new Date(
+      Math.min(
+        Date.UTC(
+          endsAt.getUTCFullYear(),
+          endsAt.getUTCMonth(),
+          endsAt.getUTCDate(),
+        ),
+        lastDate.getTime(),
+      ),
+    );
+
+    while (cursor <= maxDate) {
       const occurrenceDate = ymd(cursor);
+      const localWeekday = getUtcWeekdayForLocalDate(occurrenceDate);
 
-      if (rule.weekdays.includes(getUtcWeekdayForLocalDate(occurrenceDate))) {
-        const exception = exceptionsByRuleAndDate.get(`${rule.id}:${occurrenceDate}`);
+      if (!rule.weekdays.includes(localWeekday)) {
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+        continue;
+      }
 
-        if (exception?.exceptionType !== 'cancelled') {
-          const startsAtForOccurrence = exception?.exceptionType === 'edited' && exception.replacementStartsAt
-            ? exception.replacementStartsAt
-            : localDateTimeToUtc(occurrenceDate, rule.startTime, rule.timezone);
-          const endsAtForOccurrence = exception?.exceptionType === 'edited' && exception.replacementEndsAt
-            ? exception.replacementEndsAt
-            : localDateTimeToUtc(occurrenceDate, rule.endTime, rule.timezone);
-          const sessionMode = exception?.exceptionType === 'edited' && exception.replacementSessionMode
-            ? exception.replacementSessionMode
-            : rule.sessionMode;
+      const exception = exceptionsByRuleAndDate.get(
+        `${rule.id}:${occurrenceDate}`,
+      );
 
-          if (startsAtForOccurrence < endsAt && endsAtForOccurrence > startsAt) {
-            generatedSlots.push({
-              id: exception?.replacementAvailabilitySlotId ?? createGeneratedSlotId(rule.id, occurrenceDate),
-              orgId: rule.orgId,
-              therapistId: rule.therapistId,
-              startsAt: startsAtForOccurrence,
-              endsAt: endsAtForOccurrence,
-              sessionMode,
-              createdAt: rule.createdAt,
-              updatedAt: exception?.updatedAt ?? rule.updatedAt,
-              isGenerated: true,
-              availabilityRuleId: rule.id,
-              occurrenceDate,
-            });
-          }
-        }
+      if (exception?.exceptionType === "cancelled") {
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+        continue;
+      }
+
+      const startsAtForOccurrence =
+        exception?.exceptionType === "edited" && exception.replacementStartsAt
+          ? exception.replacementStartsAt
+          : localDateTimeToUtc(occurrenceDate, rule.startTime, rule.timezone);
+
+      const endsAtForOccurrence =
+        exception?.exceptionType === "edited" && exception.replacementEndsAt
+          ? exception.replacementEndsAt
+          : localDateTimeToUtc(occurrenceDate, rule.endTime, rule.timezone);
+
+      const sessionMode =
+        exception?.exceptionType === "edited" && exception.replacementSessionMode
+          ? exception.replacementSessionMode
+          : rule.sessionMode;
+
+      if (startsAtForOccurrence < endsAt && endsAtForOccurrence > startsAt) {
+        generatedSlots.push({
+          id:
+            exception?.replacementAvailabilitySlotId ??
+            createGeneratedSlotId(rule.id, occurrenceDate),
+          orgId: rule.orgId,
+          therapistId: rule.therapistId,
+          startsAt: startsAtForOccurrence,
+          endsAt: endsAtForOccurrence,
+          sessionMode,
+          createdAt: rule.createdAt,
+          updatedAt: exception?.updatedAt ?? rule.updatedAt,
+          isGenerated: true,
+          availabilityRuleId: rule.id,
+          occurrenceDate,
+        });
       }
 
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
   }
 
-  return generatedSlots.sort((left, right) => left.startsAt.getTime() - right.startsAt.getTime());
+  return generatedSlots.sort(
+    (left, right) => left.startsAt.getTime() - right.startsAt.getTime(),
+  );
 }
 
 function rangesOverlap(
-  leftStart: string,
-  leftEnd: string,
-  rightStart: string,
-  rightEnd: string,
+  leftStartsAt: Date,
+  leftEndsAt: Date,
+  rightStartsAt: Date,
+  rightEndsAt: Date,
 ) {
-  return leftStart < rightEnd && leftEnd > rightStart;
-}
-
-function validityRangesOverlap(left: AvailabilityRuleInput, right: AvailabilityRule) {
-  const leftEnd = left.validUntil ?? '9999-12-31';
-  const rightEnd = right.validUntil ?? '9999-12-31';
-  return left.validFrom <= rightEnd && right.validFrom <= leftEnd;
+  return leftStartsAt < rightEndsAt && leftEndsAt > rightStartsAt;
 }
 
 async function ensureRuleDoesNotOverlapExistingRules(
@@ -306,24 +358,72 @@ async function ensureRuleDoesNotOverlapExistingRules(
   excludeRuleId?: string,
   trx?: Knex.Transaction,
 ) {
-  const existingRules = await listAvailabilityRulesForTherapist(orgId, therapistId, {}, trx);
+  const existingRules = await listAvailabilityRulesForTherapist(
+    orgId,
+    therapistId,
+    {
+      startsAt: new Date(`${input.validFrom}T00:00:00.000Z`),
+      endsAt: addDays(
+        new Date(`${input.validFrom}T00:00:00.000Z`),
+        SAFETY_LOOKAHEAD_DAYS,
+      ),
+    },
+    trx,
+  );
 
-  const overlappingRule = existingRules.find((rule) => {
-    if (!rule.isActive || rule.id === excludeRuleId) {
-      return false;
-    }
+  const candidateRule: AvailabilityRule = {
+    id: "candidate-rule",
+    orgId,
+    therapistId,
+    weekdays: input.weekdays,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    timezone: input.timezone,
+    validFrom: input.validFrom,
+    validUntil: input.validUntil,
+    sessionMode: input.sessionMode,
+    isActive: input.isActive,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
 
-    if (!validityRangesOverlap(input, rule)) {
-      return false;
-    }
+  const candidateSlots = generateAvailabilitySlotsFromRules(
+    [candidateRule],
+    [],
+    {
+      startsAt: new Date(`${input.validFrom}T00:00:00.000Z`),
+      endsAt: addDays(
+        new Date(`${input.validFrom}T00:00:00.000Z`),
+        SAFETY_LOOKAHEAD_DAYS,
+      ),
+    },
+  );
 
-    const sharesWeekday = input.weekdays.some((weekday) => rule.weekdays.includes(weekday));
+  const comparableRules = existingRules.filter(
+    (rule) => rule.id !== excludeRuleId,
+  );
 
-    return sharesWeekday && rangesOverlap(input.startTime, input.endTime, rule.startTime, rule.endTime);
+  const existingSlots = generateAvailabilitySlotsFromRules(comparableRules, [], {
+    startsAt: new Date(`${input.validFrom}T00:00:00.000Z`),
+    endsAt: addDays(
+      new Date(`${input.validFrom}T00:00:00.000Z`),
+      SAFETY_LOOKAHEAD_DAYS,
+    ),
   });
 
-  if (overlappingRule) {
-    throw new Error('AVAILABILITY_RULE_OVERLAP');
+  for (const candidateSlot of candidateSlots) {
+    const overlappingRuleSlot = existingSlots.find((existingSlot) =>
+      rangesOverlap(
+        candidateSlot.startsAt,
+        candidateSlot.endsAt,
+        existingSlot.startsAt,
+        existingSlot.endsAt,
+      ),
+    );
+
+    if (overlappingRuleSlot) {
+      throw new Error("AVAILABILITY_RULE_OVERLAP");
+    }
   }
 }
 
@@ -345,19 +445,20 @@ async function ensureConcreteRangeIsFree(
   );
 
   if (overlappingSlot) {
-    throw new Error('AVAILABILITY_SLOT_OVERLAP');
+    throw new Error("AVAILABILITY_SLOT_OVERLAP");
   }
 
-  const overlappingAppointment = await findOverlappingBlockingAppointmentForTherapist(
-    orgId,
-    therapistId,
-    startsAt,
-    endsAt,
-    trx,
-  );
+  const overlappingAppointment =
+    await findOverlappingBlockingAppointmentForTherapist(
+      orgId,
+      therapistId,
+      startsAt,
+      endsAt,
+      trx,
+    );
 
   if (overlappingAppointment) {
-    throw new Error('AVAILABILITY_APPOINTMENT_OVERLAP');
+    throw new Error("AVAILABILITY_APPOINTMENT_OVERLAP");
   }
 }
 
@@ -369,10 +470,13 @@ async function ensureRuleDoesNotOverlapConcreteAvailability(
 ) {
   const safetyRange = {
     startsAt: new Date(`${input.validFrom}T00:00:00.000Z`),
-    endsAt: addDays(new Date(`${input.validFrom}T00:00:00.000Z`), SAFETY_LOOKAHEAD_DAYS),
+    endsAt: addDays(
+      new Date(`${input.validFrom}T00:00:00.000Z`),
+      SAFETY_LOOKAHEAD_DAYS,
+    ),
   };
   const syntheticRule: AvailabilityRule = {
-    id: 'candidate-rule',
+    id: "candidate-rule",
     orgId,
     therapistId,
     weekdays: input.weekdays,
@@ -386,10 +490,21 @@ async function ensureRuleDoesNotOverlapConcreteAvailability(
     createdAt: new Date(),
     updatedAt: new Date(),
   };
-  const candidateSlots = generateAvailabilitySlotsFromRules([syntheticRule], [], safetyRange);
+  const candidateSlots = generateAvailabilitySlotsFromRules(
+    [syntheticRule],
+    [],
+    safetyRange,
+  );
 
   for (const slot of candidateSlots) {
-    await ensureConcreteRangeIsFree(orgId, therapistId, slot.startsAt, slot.endsAt, undefined, trx);
+    await ensureConcreteRangeIsFree(
+      orgId,
+      therapistId,
+      slot.startsAt,
+      slot.endsAt,
+      undefined,
+      trx,
+    );
   }
 }
 
@@ -402,8 +517,19 @@ export async function createRecurringAvailabilityRule(
   const normalized = normalizeRuleInput(input);
 
   const rule = await getDb().transaction(async (trx) => {
-    await ensureRuleDoesNotOverlapExistingRules(orgId, therapistId, normalized, undefined, trx);
-    await ensureRuleDoesNotOverlapConcreteAvailability(orgId, therapistId, normalized, trx);
+    await ensureRuleDoesNotOverlapExistingRules(
+      orgId,
+      therapistId,
+      normalized,
+      undefined,
+      trx,
+    );
+    await ensureRuleDoesNotOverlapConcreteAvailability(
+      orgId,
+      therapistId,
+      normalized,
+      trx,
+    );
 
     const now = new Date();
     const createdRule = await createAvailabilityRule(
@@ -422,8 +548,8 @@ export async function createRecurringAvailabilityRule(
       {
         orgId,
         actor: { userId: null, membershipId: actorMembershipId },
-        action: 'availability_rule.created',
-        targetType: 'AvailabilityRule',
+        action: "availability_rule.created",
+        targetType: "AvailabilityRule",
         targetId: createdRule.id,
         metadata: {
           therapistId,
@@ -443,6 +569,15 @@ export async function createRecurringAvailabilityRule(
   });
 
   await invalidateTherapistDiscoveryCache();
+
+  publishAvailabilityChanged({
+    providerOrgId: orgId,
+    therapistId,
+    availabilityRuleId: rule.id,
+    change: "created",
+    actor: { membershipId: actorMembershipId, orgId },
+  });
+
   return rule;
 }
 
@@ -466,23 +601,29 @@ export async function updateRecurringAvailabilityRule(
     const existing = await getAvailabilityRuleByIdForUpdate(orgId, ruleId, trx);
 
     if (!existing || existing.therapistId !== therapistId) {
-      throw new Error('AVAILABILITY_RULE_NOT_FOUND');
+      throw new Error("AVAILABILITY_RULE_NOT_FOUND");
     }
 
-    await ensureRuleDoesNotOverlapExistingRules(orgId, therapistId, normalized, ruleId, trx);
+    await ensureRuleDoesNotOverlapExistingRules(
+      orgId,
+      therapistId,
+      normalized,
+      ruleId,
+      trx,
+    );
 
     const updated = await updateAvailabilityRule(orgId, ruleId, normalized, trx);
 
     if (!updated) {
-      throw new Error('AVAILABILITY_RULE_NOT_FOUND');
+      throw new Error("AVAILABILITY_RULE_NOT_FOUND");
     }
 
     await writeAuditLog(
       {
         orgId,
         actor: { userId: null, membershipId: actorMembershipId },
-        action: 'availability_rule.updated',
-        targetType: 'AvailabilityRule',
+        action: "availability_rule.updated",
+        targetType: "AvailabilityRule",
         targetId: updated.id,
         metadata: {
           therapistId,
@@ -497,6 +638,15 @@ export async function updateRecurringAvailabilityRule(
   });
 
   await invalidateTherapistDiscoveryCache();
+
+  publishAvailabilityChanged({
+    providerOrgId: orgId,
+    therapistId,
+    availabilityRuleId: rule.id,
+    change: "updated",
+    actor: { membershipId: actorMembershipId, orgId },
+  });
+
   return rule;
 }
 
@@ -510,21 +660,21 @@ export async function deleteRecurringAvailabilityRule(
     const existing = await getAvailabilityRuleByIdForUpdate(orgId, ruleId, trx);
 
     if (!existing || existing.therapistId !== therapistId) {
-      throw new Error('AVAILABILITY_RULE_NOT_FOUND');
+      throw new Error("AVAILABILITY_RULE_NOT_FOUND");
     }
 
     const deletedCount = await deleteAvailabilityRule(orgId, ruleId, trx);
 
     if (!deletedCount) {
-      throw new Error('AVAILABILITY_RULE_NOT_FOUND');
+      throw new Error("AVAILABILITY_RULE_NOT_FOUND");
     }
 
     await writeAuditLog(
       {
         orgId,
         actor: { userId: null, membershipId: actorMembershipId },
-        action: 'availability_rule.deleted',
-        targetType: 'AvailabilityRule',
+        action: "availability_rule.deleted",
+        targetType: "AvailabilityRule",
         targetId: existing.id,
         metadata: { therapistId, rule: existing },
       },
@@ -533,6 +683,14 @@ export async function deleteRecurringAvailabilityRule(
   });
 
   await invalidateTherapistDiscoveryCache();
+
+  publishAvailabilityChanged({
+    providerOrgId: orgId,
+    therapistId,
+    availabilityRuleId: ruleId,
+    change: "deleted",
+    actor: { membershipId: actorMembershipId, orgId },
+  });
 }
 
 export async function listGeneratedAvailabilityForTherapist(
@@ -541,8 +699,17 @@ export async function listGeneratedAvailabilityForTherapist(
   range: { startsAt?: Date; endsAt?: Date } = {},
   trx?: Knex.Transaction,
 ): Promise<GeneratedAvailabilitySlot[]> {
-  const rules = await listAvailabilityRulesForTherapist(orgId, therapistId, range, trx);
-  const exceptions = await listAvailabilityRuleExceptionsForRules(rules.map((rule) => rule.id), range, trx);
+  const rules = await listAvailabilityRulesForTherapist(
+    orgId,
+    therapistId,
+    range,
+    trx,
+  );
+  const exceptions = await listAvailabilityRuleExceptionsForRules(
+    rules.map((rule) => rule.id),
+    range,
+    trx,
+  );
   return generateAvailabilitySlotsFromRules(rules, exceptions, range);
 }
 
@@ -551,8 +718,16 @@ export async function listGeneratedAvailabilityForTherapistsGlobal(
   range: { startsAt?: Date; endsAt?: Date } = {},
   trx?: Knex.Transaction,
 ): Promise<GeneratedAvailabilitySlot[]> {
-  const rules = await listAvailabilityRulesForTherapistsGlobal(therapistIds, range, trx);
-  const exceptions = await listAvailabilityRuleExceptionsForRules(rules.map((rule) => rule.id), range, trx);
+  const rules = await listAvailabilityRulesForTherapistsGlobal(
+    therapistIds,
+    range,
+    trx,
+  );
+  const exceptions = await listAvailabilityRuleExceptionsForRules(
+    rules.map((rule) => rule.id),
+    range,
+    trx,
+  );
   return generateAvailabilitySlotsFromRules(rules, exceptions, range);
 }
 
@@ -563,26 +738,33 @@ export async function upsertRecurringAvailabilityException(
   ruleId: string,
   input: AvailabilityRuleExceptionInput,
 ): Promise<AvailabilityRuleException> {
-  const occurrenceDate = normalizeDateOnly(input.occurrenceDate, 'OCCURRENCE_DATE');
+  const occurrenceDate = normalizeDateOnly(
+    input.occurrenceDate,
+    "OCCURRENCE_DATE",
+  );
 
   const exception = await getDb().transaction(async (trx) => {
     const rule = await getAvailabilityRuleByIdForUpdate(orgId, ruleId, trx);
 
     if (!rule || rule.therapistId !== therapistId) {
-      throw new Error('AVAILABILITY_RULE_NOT_FOUND');
+      throw new Error("AVAILABILITY_RULE_NOT_FOUND");
     }
 
     if (!rule.weekdays.includes(getUtcWeekdayForLocalDate(occurrenceDate))) {
-      throw new Error('AVAILABILITY_RULE_OCCURRENCE_NOT_FOUND');
+      throw new Error("AVAILABILITY_RULE_OCCURRENCE_NOT_FOUND");
     }
 
-    if (input.exceptionType === 'edited') {
-      if (!input.replacementStartsAt || !input.replacementEndsAt || !input.replacementSessionMode) {
-        throw new Error('REPLACEMENT_SLOT_REQUIRED');
+    if (input.exceptionType === "edited") {
+      if (
+        !input.replacementStartsAt ||
+        !input.replacementEndsAt ||
+        !input.replacementSessionMode
+      ) {
+        throw new Error("REPLACEMENT_SLOT_REQUIRED");
       }
 
       if (input.replacementEndsAt <= input.replacementStartsAt) {
-        throw new Error('INVALID_TIME_RANGE');
+        throw new Error("INVALID_TIME_RANGE");
       }
 
       await ensureConcreteRangeIsFree(
@@ -596,7 +778,11 @@ export async function upsertRecurringAvailabilityException(
     }
 
     const now = new Date();
-    const existing = await getAvailabilityRuleExceptionByDateForUpdate(ruleId, occurrenceDate, trx);
+    const existing = await getAvailabilityRuleExceptionByDateForUpdate(
+      ruleId,
+      occurrenceDate,
+      trx,
+    );
     const upserted = await upsertAvailabilityRuleException(
       {
         id: existing?.id ?? randomUUID(),
@@ -605,10 +791,16 @@ export async function upsertRecurringAvailabilityException(
         therapistId,
         occurrenceDate,
         exceptionType: input.exceptionType,
-        replacementStartsAt: input.exceptionType === 'edited' ? input.replacementStartsAt! : null,
-        replacementEndsAt: input.exceptionType === 'edited' ? input.replacementEndsAt! : null,
-        replacementSessionMode: input.exceptionType === 'edited' ? input.replacementSessionMode! : null,
-        replacementAvailabilitySlotId: existing?.replacementAvailabilitySlotId ?? null,
+        replacementStartsAt:
+          input.exceptionType === "edited" ? input.replacementStartsAt! : null,
+        replacementEndsAt:
+          input.exceptionType === "edited" ? input.replacementEndsAt! : null,
+        replacementSessionMode:
+          input.exceptionType === "edited"
+            ? input.replacementSessionMode!
+            : null,
+        replacementAvailabilitySlotId:
+          existing?.replacementAvailabilitySlotId ?? null,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       },
@@ -619,10 +811,15 @@ export async function upsertRecurringAvailabilityException(
       {
         orgId,
         actor: { userId: null, membershipId: actorMembershipId },
-        action: 'availability_rule_exception.upserted',
-        targetType: 'AvailabilityRuleException',
+        action: "availability_rule_exception.upserted",
+        targetType: "AvailabilityRuleException",
         targetId: upserted.id,
-        metadata: { therapistId, ruleId, occurrenceDate, exceptionType: input.exceptionType },
+        metadata: {
+          therapistId,
+          ruleId,
+          occurrenceDate,
+          exceptionType: input.exceptionType,
+        },
       },
       trx,
     );
@@ -631,6 +828,15 @@ export async function upsertRecurringAvailabilityException(
   });
 
   await invalidateTherapistDiscoveryCache();
+
+  publishAvailabilityChanged({
+    providerOrgId: orgId,
+    therapistId,
+    availabilityRuleId: ruleId,
+    change: "exception_upserted",
+    actor: { membershipId: actorMembershipId, orgId },
+  });
+
   return exception;
 }
 
@@ -650,10 +856,14 @@ export async function materializeGeneratedAvailabilitySlot(
     return null;
   }
 
-  const exceptions = await listAvailabilityRuleExceptionsForRules([rule.id], {
-    startsAt: new Date(`${parsed.occurrenceDate}T00:00:00.000Z`),
-    endsAt: addDays(new Date(`${parsed.occurrenceDate}T00:00:00.000Z`), 1),
-  }, trx);
+  const exceptions = await listAvailabilityRuleExceptionsForRules(
+    [rule.id],
+    {
+      startsAt: new Date(`${parsed.occurrenceDate}T00:00:00.000Z`),
+      endsAt: addDays(new Date(`${parsed.occurrenceDate}T00:00:00.000Z`), 1),
+    },
+    trx,
+  );
   const [generated] = generateAvailabilitySlotsFromRules([rule], exceptions, {
     startsAt: new Date(`${parsed.occurrenceDate}T00:00:00.000Z`),
     endsAt: addDays(new Date(`${parsed.occurrenceDate}T00:00:00.000Z`), 1),
@@ -694,7 +904,7 @@ export async function materializeGeneratedAvailabilitySlot(
       orgId: rule.orgId,
       therapistId: rule.therapistId,
       occurrenceDate: parsed.occurrenceDate,
-      exceptionType: 'edited',
+      exceptionType: "edited",
       replacementStartsAt: materialized.startsAt,
       replacementEndsAt: materialized.endsAt,
       replacementSessionMode: materialized.sessionMode,
