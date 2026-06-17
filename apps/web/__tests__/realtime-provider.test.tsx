@@ -25,9 +25,7 @@ const disconnect = jest.fn<void, []>();
 const removeAllListeners = jest.fn<void, []>();
 const emit = jest.fn<void, [string, string]>();
 
-let socket: MockSocket;
-
-socket = {
+const socket: MockSocket = {
   connected: false,
   connect,
   disconnect,
@@ -87,7 +85,7 @@ function renderRealtimeProvider(): void {
   render(
     <RealtimeProvider>
       <RealtimeProbe />
-    </RealtimeProvider>
+    </RealtimeProvider>,
   );
 }
 

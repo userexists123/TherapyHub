@@ -1,31 +1,48 @@
-const fakeSocket = {
-  emit: jest.fn(),
-  disconnect: jest.fn(),
-  removeAllListeners: jest.fn(),
+import { io } from 'socket.io-client';
+import {
+  closeRealtimeSocket,
+  getRealtimeSocket,
+  joinAppointmentRoom,
+  leaveAppointmentRoom,
+} from '@/lib/realtime';
+
+const connect = jest.fn<void, []>();
+const disconnect = jest.fn<void, []>();
+const removeAllListeners = jest.fn<void, []>();
+const emit = jest.fn<void, [string, string]>();
+
+const socket = {
+  connect,
+  disconnect,
+  removeAllListeners,
+  emit,
 };
 
-const ioMock = jest.fn(
-  (_url?: string, _options?: Record<string, unknown>) => fakeSocket
-);
-
 jest.mock('socket.io-client', () => ({
-  io: (url?: string, options?: Record<string, unknown>) =>
-    ioMock(url, options),
+  io: jest.fn(() => socket),
 }));
 
-describe('realtime client', () => {
+describe('realtime socket client', () => {
+  const originalApiUrl = process.env.NEXT_PUBLIC_API_URL;
+
   beforeEach(() => {
-    jest.resetModules();
     jest.clearAllMocks();
     process.env.NEXT_PUBLIC_API_URL = 'https://api.example.com';
+    closeRealtimeSocket();
   });
 
-  it('creates a credentialed Socket.IO client with the API URL', async () => {
-    const { getRealtimeSocket } = await import('@/lib/realtime');
+  afterEach(() => {
+    closeRealtimeSocket();
+    process.env.NEXT_PUBLIC_API_URL = originalApiUrl;
+  });
 
-    getRealtimeSocket();
+  it('creates a singleton socket with production-safe options', () => {
+    const firstSocket = getRealtimeSocket();
+    const secondSocket = getRealtimeSocket();
 
-    expect(ioMock).toHaveBeenCalledWith('https://api.example.com', {
+    expect(firstSocket).toBe(secondSocket);
+    expect(io).toHaveBeenCalledTimes(1);
+    expect(io).toHaveBeenCalledWith('https://api.example.com', {
       path: '/socket.io',
       withCredentials: true,
       autoConnect: false,
@@ -37,31 +54,58 @@ describe('realtime client', () => {
     });
   });
 
-  it('reuses the same socket instance', async () => {
-    const { getRealtimeSocket } = await import('@/lib/realtime');
+  it('recreates the singleton when the API URL changes', () => {
+    getRealtimeSocket();
 
-    const first = getRealtimeSocket();
-    const second = getRealtimeSocket();
+    process.env.NEXT_PUBLIC_API_URL = 'https://api-two.example.com';
 
-    expect(first).toBe(second);
-    expect(ioMock).toHaveBeenCalledTimes(1);
+    getRealtimeSocket();
+
+    expect(removeAllListeners).toHaveBeenCalledTimes(1);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(io).toHaveBeenCalledTimes(2);
+    expect(io).toHaveBeenLastCalledWith('https://api-two.example.com', {
+      path: '/socket.io',
+      withCredentials: true,
+      autoConnect: false,
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 750,
+      reconnectionDelayMax: 5000,
+    });
   });
 
-  it('emits appointment room join and leave events', async () => {
-    const { joinAppointmentRoom, leaveAppointmentRoom } = await import(
-      '@/lib/realtime'
-    );
+  it('throws a clear error when NEXT_PUBLIC_API_URL is missing', () => {
+    delete process.env.NEXT_PUBLIC_API_URL;
 
+    expect(() => getRealtimeSocket()).toThrow(
+      'NEXT_PUBLIC_API_URL is required for realtime connections.',
+    );
+  });
+
+  it('closes and resets the singleton socket', () => {
+    getRealtimeSocket();
+
+    closeRealtimeSocket();
+
+    expect(removeAllListeners).toHaveBeenCalledTimes(1);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('emits appointment room join and leave events', () => {
     joinAppointmentRoom('appointment_1');
     leaveAppointmentRoom('appointment_1');
 
-    expect(fakeSocket.emit).toHaveBeenCalledWith(
+    expect(emit).toHaveBeenNthCalledWith(
+      1,
       'appointment:join',
-      'appointment_1'
+      'appointment_1',
     );
-    expect(fakeSocket.emit).toHaveBeenCalledWith(
+    expect(emit).toHaveBeenNthCalledWith(
+      2,
       'appointment:leave',
-      'appointment_1'
+      'appointment_1',
     );
   });
 });

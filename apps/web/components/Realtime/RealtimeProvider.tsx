@@ -1,211 +1,356 @@
 'use client';
 
-import {
+import React, {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useState,
+  type ReactNode,
 } from 'react';
 import { Toast } from '@/app/(protected)/_components/Polish';
 import { useAuth } from '@/context/AuthContext';
-import { closeRealtimeSocket, getRealtimeSocket } from '@/lib/realtime';
-import type {
-  PlatformRealtimeEvent,
-  RealtimeConnectionState,
-} from '@/types/realtime';
+import {
+  closeRealtimeSocket,
+  getRealtimeSocket,
+  joinAppointmentRoom,
+  leaveAppointmentRoom,
+} from '@/lib/realtime';
+import type { PlatformRealtimeEvent } from '@/types/realtime';
 
-type ToastState = {
-  id: string;
-  tone: 'info' | 'success' | 'warning' | 'error';
+type RealtimeConnectionState =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'disconnected';
+
+type RealtimeToast = {
+  tone: 'success' | 'info' | 'warning' | 'error';
   message: string;
+};
+
+type StoredRealtimeEvent = {
+  sessionKey: string;
+  event: PlatformRealtimeEvent;
+};
+
+type RealtimeConnectionSnapshot = {
+  sessionKey: string | null;
+  state: Exclude<RealtimeConnectionState, 'idle'>;
 };
 
 type RealtimeContextValue = {
   state: RealtimeConnectionState;
-  lastEvent: PlatformRealtimeEvent | null;
   events: PlatformRealtimeEvent[];
+  lastEvent: PlatformRealtimeEvent | null;
   clearEvents: () => void;
+  joinAppointment: (appointmentId: string) => void;
+  leaveAppointment: (appointmentId: string) => void;
 };
 
-const RealtimeContext = createContext<RealtimeContextValue | null>(null);
+const RealtimeContext = createContext<RealtimeContextValue | undefined>(
+  undefined,
+);
 
-function getEventToast(event: PlatformRealtimeEvent): ToastState | null {
+function getRealtimeSessionKey(input: {
+  userId: string;
+  orgId: string;
+  membershipId: string;
+}): string {
+  return `${input.userId}:${input.orgId}:${input.membershipId}`;
+}
+
+function getEventToast(event: PlatformRealtimeEvent): RealtimeToast {
   switch (event.type) {
-    case 'notification.created': {
-      const payload = event.payload as {
-        message: string;
-        tone?: ToastState['tone'];
-      };
-
-      return {
-        id: event.id,
-        tone: payload.tone ?? 'info',
-        message: payload.message,
-      };
-    }
-
     case 'appointment.requested':
       return {
-        id: event.id,
-        tone: 'success',
-        message: 'Appointment request sent.',
+        tone: 'info',
+        message: 'New appointment request received.',
       };
 
     case 'appointment.confirmed':
       return {
-        id: event.id,
         tone: 'success',
         message: 'Appointment confirmed.',
       };
 
     case 'appointment.declined':
       return {
-        id: event.id,
         tone: 'warning',
         message: 'Appointment declined.',
       };
 
     case 'appointment.cancelled':
       return {
-        id: event.id,
-        tone: 'info',
+        tone: 'warning',
         message: 'Appointment cancelled.',
-      };
-
-    case 'appointment.completed':
-      return {
-        id: event.id,
-        tone: 'success',
-        message: 'Appointment marked complete.',
       };
 
     case 'appointment.rescheduled':
       return {
-        id: event.id,
         tone: 'info',
         message: 'Appointment rescheduled.',
       };
 
+    case 'appointment.completed':
+      return {
+        tone: 'success',
+        message: 'Appointment completed.',
+      };
+
     case 'availability.changed':
       return {
-        id: event.id,
         tone: 'info',
-        message: 'Availability changed.',
+        message: 'Availability updated.',
       };
 
     case 'benefit.changed':
       return {
-        id: event.id,
         tone: 'info',
-        message: 'Benefit information updated.',
+        message: 'Benefit updated.',
       };
 
     case 'payment.changed':
       return {
-        id: event.id,
         tone: 'info',
-        message: 'Payment status updated.',
+        message: 'Payment updated.',
       };
 
     case 'invite.changed':
       return {
-        id: event.id,
         tone: 'info',
-        message: 'Invite status updated.',
+        message: 'Invite updated.',
       };
 
+    case 'notification.created': {
+      const payload = event.payload;
+
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'message' in payload &&
+        typeof payload.message === 'string' &&
+        payload.message.trim()
+      ) {
+        return {
+          tone: 'info',
+          message: payload.message,
+        };
+      }
+
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'title' in payload &&
+        typeof payload.title === 'string' &&
+        payload.title.trim()
+      ) {
+        return {
+          tone: 'info',
+          message: payload.title,
+        };
+      }
+
+      return {
+        tone: 'info',
+        message: 'New notification received.',
+      };
+    }
+
     default:
-      return null;
+      return {
+        tone: 'info',
+        message: 'TherapyHub updated in realtime.',
+      };
   }
 }
 
-export function RealtimeProvider({ children }: { children: React.ReactNode }) {
-  const { user, activeContext, loading } = useAuth();
-  const [state, setState] = useState<RealtimeConnectionState>('idle');
-  const [events, setEvents] = useState<PlatformRealtimeEvent[]>([]);
-  const [toast, setToast] = useState<ToastState | null>(null);
+export function RealtimeProvider({
+  children,
+}: {
+  children: ReactNode;
+}): React.ReactElement {
+  const { user, activeContext } = useAuth();
+  const [connectionSnapshot, setConnectionSnapshot] =
+    useState<RealtimeConnectionSnapshot>({
+      sessionKey: null,
+      state: 'connecting',
+    });
+  const [storedEvents, setStoredEvents] = useState<StoredRealtimeEvent[]>([]);
+  const [toast, setToast] = useState<RealtimeToast | null>(null);
 
-  const clearEvents = useCallback(() => {
-    setEvents([]);
-  }, []);
+  const sessionKey =
+    user && activeContext
+      ? getRealtimeSessionKey({
+          userId: user.id,
+          orgId: activeContext.orgId,
+          membershipId: activeContext.membershipId,
+        })
+      : null;
+
+  const visibleEvents = useMemo(() => {
+    if (!sessionKey) {
+      return [];
+    }
+
+    return storedEvents
+      .filter((storedEvent) => storedEvent.sessionKey === sessionKey)
+      .map((storedEvent) => storedEvent.event);
+  }, [sessionKey, storedEvents]);
+
+  const state: RealtimeConnectionState = useMemo(() => {
+    if (!sessionKey) {
+      return 'idle';
+    }
+
+    if (connectionSnapshot.sessionKey !== sessionKey) {
+      return 'connecting';
+    }
+
+    return connectionSnapshot.state;
+  }, [connectionSnapshot, sessionKey]);
 
   useEffect(() => {
-    if (loading) {
-      return;
-    }
-
-    if (!user || !activeContext) {
+    if (!user || !activeContext || !sessionKey) {
       closeRealtimeSocket();
-      setState('idle');
-      setEvents([]);
       return;
     }
 
+    const currentSessionKey = sessionKey;
     const socket = getRealtimeSocket();
 
     function handleConnect(): void {
-      setState('connected');
+      setConnectionSnapshot({
+        sessionKey: currentSessionKey,
+        state: 'connected',
+      });
     }
 
     function handleDisconnect(): void {
-      setState('disconnected');
+      setConnectionSnapshot({
+        sessionKey: currentSessionKey,
+        state: 'disconnected',
+      });
     }
 
     function handleConnectError(): void {
-      setState('error');
+      setConnectionSnapshot({
+        sessionKey: currentSessionKey,
+        state: 'disconnected',
+      });
     }
 
     function handleEvent(event: PlatformRealtimeEvent): void {
-      setEvents((current) => [event, ...current].slice(0, 25));
+      setStoredEvents((current) =>
+        [
+          {
+            sessionKey: currentSessionKey,
+            event,
+          },
+          ...current,
+        ].slice(0, 50),
+      );
       setToast(getEventToast(event));
 
       window.dispatchEvent(
         new CustomEvent('therapyhub:realtime-event', {
           detail: event,
-        })
+        }),
       );
+    }
+
+    function handleAppointmentJoinError(payload: {
+      appointmentId: string;
+      code: 'APPOINTMENT_ROOM_FORBIDDEN' | 'APPOINTMENT_ROOM_NOT_FOUND';
+    }): void {
+      setToast({
+        tone: 'warning',
+        message:
+          payload.code === 'APPOINTMENT_ROOM_NOT_FOUND'
+            ? 'That appointment could not be found.'
+            : 'You do not have access to that appointment room.',
+      });
     }
 
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
     socket.on('connect_error', handleConnectError);
     socket.on('platform:event', handleEvent);
+    socket.on('appointment:join:error', handleAppointmentJoinError);
 
-    setState(socket.connected ? 'connected' : 'connecting');
-    socket.connect();
+    if (socket.connected) {
+      handleConnect();
+    } else {
+      socket.connect();
+    }
 
     return () => {
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
       socket.off('connect_error', handleConnectError);
       socket.off('platform:event', handleEvent);
+      socket.off('appointment:join:error', handleAppointmentJoinError);
     };
-  }, [activeContext, activeContext?.membershipId, loading, user]);
+  }, [activeContext, sessionKey, user]);
 
   useEffect(() => {
     if (!toast) {
       return;
     }
 
-    const timer = window.setTimeout(() => {
+    const timeoutId = window.setTimeout(() => {
       setToast(null);
     }, 5000);
 
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(timeoutId);
     };
   }, [toast]);
+
+  const clearEvents = useCallback(() => {
+    if (!sessionKey) {
+      setStoredEvents([]);
+      return;
+    }
+
+    setStoredEvents((current) =>
+      current.filter((storedEvent) => storedEvent.sessionKey !== sessionKey),
+    );
+  }, [sessionKey]);
+
+  const joinAppointment = useCallback(
+    (appointmentId: string) => {
+      if (!sessionKey) {
+        return;
+      }
+
+      joinAppointmentRoom(appointmentId);
+    },
+    [sessionKey],
+  );
+
+  const leaveAppointment = useCallback(
+    (appointmentId: string) => {
+      if (!sessionKey) {
+        return;
+      }
+
+      leaveAppointmentRoom(appointmentId);
+    },
+    [sessionKey],
+  );
 
   const value = useMemo<RealtimeContextValue>(
     () => ({
       state,
-      lastEvent: events[0] ?? null,
-      events,
+      events: visibleEvents,
+      lastEvent: visibleEvents[0] ?? null,
       clearEvents,
+      joinAppointment,
+      leaveAppointment,
     }),
-    [clearEvents, events, state]
+    [clearEvents, joinAppointment, leaveAppointment, state, visibleEvents],
   );
 
   return (
@@ -224,11 +369,11 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function useRealtime(): RealtimeContextValue {
-  const value = useContext(RealtimeContext);
+  const context = useContext(RealtimeContext);
 
-  if (!value) {
-    throw new Error('useRealtime must be used inside RealtimeProvider');
+  if (!context) {
+    throw new Error('useRealtime must be used within RealtimeProvider.');
   }
 
-  return value;
+  return context;
 }
