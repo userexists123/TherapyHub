@@ -4,6 +4,7 @@ type RawEnv = NodeJS.ProcessEnv;
 
 export type MailProvider = 'aws_ses';
 export type CookieSameSite = 'lax' | 'none' | 'strict';
+export type PaymentGatewayProvider = 'razorpay_test' | 'razorpay_live';
 
 export type ValidatedEnv = {
   NODE_ENV: string;
@@ -28,6 +29,15 @@ export type ValidatedEnv = {
   AWS_REGION: string;
   AWS_ACCESS_KEY_ID: string;
   AWS_SECRET_ACCESS_KEY: string;
+
+  PAYMENT_GATEWAY_PROVIDER: PaymentGatewayProvider;
+  PAYMENT_CURRENCY: string;
+  SELF_PAY_APPOINTMENT_AMOUNT_MINOR: number;
+  RAZORPAY_KEY_ID: string;
+  RAZORPAY_KEY_SECRET: string;
+  RAZORPAY_WEBHOOK_SECRET: string;
+  PAYMENT_CHECKOUT_SUCCESS_URL: string;
+  PAYMENT_CHECKOUT_CANCEL_URL: string;
 };
 
 function readString(env: RawEnv, key: string): string | undefined {
@@ -176,6 +186,56 @@ function parseCookieSameSite(env: RawEnv, errors: string[]): CookieSameSite {
   return 'lax';
 }
 
+function parsePaymentGatewayProvider(
+  env: RawEnv,
+  errors: string[]
+): PaymentGatewayProvider {
+  const provider = readString(env, 'PAYMENT_GATEWAY_PROVIDER') ?? 'razorpay_test';
+
+  if (provider === 'razorpay_test' || provider === 'razorpay_live') {
+    return provider;
+  }
+
+  errors.push('PAYMENT_GATEWAY_PROVIDER must be razorpay_test or razorpay_live.');
+  return 'razorpay_test';
+}
+
+function parsePositiveInteger(
+  env: RawEnv,
+  key: string,
+  errors: string[]
+): number {
+  const raw = requireString(env, key, errors);
+  const value = Number(raw);
+
+  if (!Number.isInteger(value) || value <= 0) {
+    errors.push(`${key} must be a positive integer.`);
+    return 1;
+  }
+
+  return value;
+}
+
+function validateCurrency(value: string, key: string, errors: string[]): void {
+  if (!/^[A-Z]{3}$/.test(value)) {
+    errors.push(`${key} must be a 3-letter uppercase ISO currency code.`);
+  }
+}
+
+function validateRazorpayKeyMode(input: {
+  provider: PaymentGatewayProvider;
+  keyId: string;
+  errors: string[];
+}): void {
+  if (input.provider === 'razorpay_test' && !input.keyId.startsWith('rzp_test_')) {
+    input.errors.push('RAZORPAY_KEY_ID must be a test key when PAYMENT_GATEWAY_PROVIDER=razorpay_test.');
+  }
+
+  if (input.provider === 'razorpay_live' && !input.keyId.startsWith('rzp_live_')) {
+    input.errors.push('RAZORPAY_KEY_ID must be a live key when PAYMENT_GATEWAY_PROVIDER=razorpay_live.');
+  }
+}
+
 export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
   const errors: string[] = [];
 
@@ -206,6 +266,31 @@ export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
   const awsAccessKeyId = requireString(env, 'AWS_ACCESS_KEY_ID', errors);
   const awsSecretAccessKey = requireString(env, 'AWS_SECRET_ACCESS_KEY', errors);
 
+  const paymentGatewayProvider = parsePaymentGatewayProvider(env, errors);
+  const paymentCurrency = readString(env, 'PAYMENT_CURRENCY') ?? 'INR';
+  const selfPayAppointmentAmountMinor = parsePositiveInteger(
+    env,
+    'SELF_PAY_APPOINTMENT_AMOUNT_MINOR',
+    errors
+  );
+  const razorpayKeyId = requireString(env, 'RAZORPAY_KEY_ID', errors);
+  const razorpayKeySecret = requireString(env, 'RAZORPAY_KEY_SECRET', errors);
+  const razorpayWebhookSecret = requireString(
+    env,
+    'RAZORPAY_WEBHOOK_SECRET',
+    errors
+  );
+  const paymentCheckoutSuccessUrl = requireString(
+    env,
+    'PAYMENT_CHECKOUT_SUCCESS_URL',
+    errors
+  );
+  const paymentCheckoutCancelUrl = requireString(
+    env,
+    'PAYMENT_CHECKOUT_CANCEL_URL',
+    errors
+  );
+
   if (apiBaseUrl) {
     validateHttpUrl(apiBaseUrl, 'API_BASE_URL', errors);
   }
@@ -228,6 +313,34 @@ export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
 
   if (awsRegion) {
     validateAwsRegion(awsRegion, errors);
+  }
+
+  if (paymentCurrency) {
+    validateCurrency(paymentCurrency, 'PAYMENT_CURRENCY', errors);
+  }
+
+  if (razorpayKeyId) {
+    validateRazorpayKeyMode({
+      provider: paymentGatewayProvider,
+      keyId: razorpayKeyId,
+      errors,
+    });
+  }
+
+  if (paymentCheckoutSuccessUrl) {
+    validateHttpUrl(
+      paymentCheckoutSuccessUrl,
+      'PAYMENT_CHECKOUT_SUCCESS_URL',
+      errors
+    );
+  }
+
+  if (paymentCheckoutCancelUrl) {
+    validateHttpUrl(
+      paymentCheckoutCancelUrl,
+      'PAYMENT_CHECKOUT_CANCEL_URL',
+      errors
+    );
   }
 
   if (nodeEnv === 'production' && sessionSecret.length < 32) {
@@ -262,6 +375,14 @@ export function validateEnv(env: RawEnv = process.env): ValidatedEnv {
     AWS_REGION: awsRegion,
     AWS_ACCESS_KEY_ID: awsAccessKeyId,
     AWS_SECRET_ACCESS_KEY: awsSecretAccessKey,
+    PAYMENT_GATEWAY_PROVIDER: paymentGatewayProvider,
+    PAYMENT_CURRENCY: paymentCurrency,
+    SELF_PAY_APPOINTMENT_AMOUNT_MINOR: selfPayAppointmentAmountMinor,
+    RAZORPAY_KEY_ID: razorpayKeyId,
+    RAZORPAY_KEY_SECRET: razorpayKeySecret,
+    RAZORPAY_WEBHOOK_SECRET: razorpayWebhookSecret,
+    PAYMENT_CHECKOUT_SUCCESS_URL: paymentCheckoutSuccessUrl,
+    PAYMENT_CHECKOUT_CANCEL_URL: paymentCheckoutCancelUrl,
   };
 }
 

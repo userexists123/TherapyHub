@@ -37,6 +37,15 @@ const env: ValidatedEnv = {
   AWS_REGION: 'ap-south-1',
   AWS_ACCESS_KEY_ID: 'AKIATESTKEY123456',
   AWS_SECRET_ACCESS_KEY: 'test-secret-key',
+
+  PAYMENT_GATEWAY_PROVIDER: 'razorpay_test',
+  PAYMENT_CURRENCY: 'INR',
+  SELF_PAY_APPOINTMENT_AMOUNT_MINOR: 250000,
+  RAZORPAY_KEY_ID: 'rzp_test_1234567890abcdef',
+  RAZORPAY_KEY_SECRET: 'test-razorpay-secret',
+  RAZORPAY_WEBHOOK_SECRET: 'test-webhook-secret',
+  PAYMENT_CHECKOUT_SUCCESS_URL: 'https://www.therapyhut.in/payments/success',
+  PAYMENT_CHECKOUT_CANCEL_URL: 'https://www.therapyhut.in/payments/cancelled',
 };
 
 function getFirstMockArg<TArgs extends unknown[], TResult>(
@@ -70,11 +79,13 @@ describe('TransactionalMailService', () => {
   });
 
   it('sends verification, invite, password, and notification emails through one adapter interface', async () => {
-    const send = jest.fn<Promise<MailSendResult>, [MailMessage]>(async (message) => ({
-      provider: 'aws_ses',
-      messageId: `${message.purpose}_1`,
-      acceptedAt: '2026-05-18T00:00:00.000Z',
-    }));
+    const send = jest.fn<Promise<MailSendResult>, [MailMessage]>(
+      async (message) => ({
+        provider: 'aws_ses',
+        messageId: `${message.purpose}_1`,
+        acceptedAt: '2026-05-18T00:00:00.000Z',
+      })
+    );
 
     const service = createMailService(env);
     Reflect.set(service, 'adapter', { provider: 'aws_ses', send });
