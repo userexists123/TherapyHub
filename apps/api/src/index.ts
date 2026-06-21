@@ -18,6 +18,7 @@ import { benefitRouter } from './routes/benefit.routes';
 import { auditLogRouter } from './routes/auditLog.routes';
 import { observabilityRouter } from './routes/observability.routes';
 import { paymentRouter } from './routes/payment.routes';
+import { razorpayWebhookHandler } from './controllers/payment.controller';
 import { connectRedis, redisClient } from './lib/redis';
 import { authFloodLimiter } from './middleware/authRateLimits';
 import { sessionExpiry } from './middleware/sessionExpiry';
@@ -39,6 +40,15 @@ app.use(
     origin: env.WEB_ORIGIN,
     credentials: true,
   })
+);
+
+app.post(
+  '/payments/webhooks/razorpay',
+  express.raw({
+    type: 'application/json',
+    limit: '1mb',
+  }),
+  razorpayWebhookHandler
 );
 
 app.use(express.json());

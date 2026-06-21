@@ -8,6 +8,7 @@ import {
 } from '../utils/authResponses';
 import { getActiveOrgContext } from '../utils/orgContext';
 import { createSelfPayCheckoutForAppointment } from '../services/payment.service';
+import { storeVerifiedRazorpayWebhook } from '../services/paymentWebhook.service';
 
 function parseAppointmentId(req: Request) {
   const appointmentId = req.params.appointmentId;
@@ -106,6 +107,71 @@ function handlePaymentError(res: Response, err: unknown) {
   }
 }
 
+function getRawWebhookBody(req: Request) {
+  if (Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+
+  throw new Error('RAZORPAY_WEBHOOK_RAW_BODY_REQUIRED');
+}
+
+function getRazorpaySignature(req: Request) {
+  const header = req.header('x-razorpay-signature');
+
+  return header?.trim();
+}
+
+function handleWebhookError(res: Response, err: unknown) {
+  const message = err instanceof Error ? err.message : 'UNKNOWN_ERROR';
+
+  switch (message) {
+    case 'RAZORPAY_WEBHOOK_RAW_BODY_REQUIRED':
+      return badRequest(
+        res,
+        'Webhook raw body is required.',
+        'RAZORPAY_WEBHOOK_RAW_BODY_REQUIRED'
+      );
+
+    case 'RAZORPAY_WEBHOOK_SIGNATURE_REQUIRED':
+      return badRequest(
+        res,
+        'Razorpay webhook signature is required.',
+        'RAZORPAY_WEBHOOK_SIGNATURE_REQUIRED'
+      );
+
+    case 'RAZORPAY_WEBHOOK_SIGNATURE_INVALID':
+      return forbidden(
+        res,
+        [],
+        'Razorpay webhook signature is invalid.',
+        'RAZORPAY_WEBHOOK_SIGNATURE_INVALID'
+      );
+
+    case 'RAZORPAY_WEBHOOK_JSON_INVALID':
+      return badRequest(
+        res,
+        'Razorpay webhook payload must be valid JSON.',
+        'RAZORPAY_WEBHOOK_JSON_INVALID'
+      );
+
+    case 'RAZORPAY_WEBHOOK_PAYLOAD_INVALID':
+      return badRequest(
+        res,
+        'Razorpay webhook payload is invalid.',
+        'RAZORPAY_WEBHOOK_PAYLOAD_INVALID'
+      );
+
+    default:
+      console.error('RAZORPAY_WEBHOOK_ERROR:', err);
+
+      return internalServerError(
+        res,
+        'Unable to store Razorpay webhook.',
+        'RAZORPAY_WEBHOOK_STORE_FAILED'
+      );
+  }
+}
+
 export async function createSelfPayCheckoutHandler(req: Request, res: Response) {
   try {
     const activeContext = getActiveOrgContext(req);
@@ -148,5 +214,26 @@ export async function createSelfPayCheckoutHandler(req: Request, res: Response) 
     });
   } catch (err) {
     return handlePaymentError(res, err);
+  }
+}
+
+export async function razorpayWebhookHandler(req: Request, res: Response) {
+  try {
+    const result = await storeVerifiedRazorpayWebhook({
+      rawBody: getRawWebhookBody(req),
+      signatureHeader: getRazorpaySignature(req),
+    });
+
+    return res.status(200).json({
+      ok: true,
+      data: {
+        eventId: result.event.eventId,
+        eventType: result.event.eventType,
+        status: result.event.status,
+        duplicate: result.duplicate,
+      },
+    });
+  } catch (err) {
+    return handleWebhookError(res, err);
   }
 }
