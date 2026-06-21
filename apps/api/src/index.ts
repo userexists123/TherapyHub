@@ -17,6 +17,7 @@ import { appointmentRouter } from './routes/appointment.routes';
 import { benefitRouter } from './routes/benefit.routes';
 import { auditLogRouter } from './routes/auditLog.routes';
 import { observabilityRouter } from './routes/observability.routes';
+import { paymentRouter } from './routes/payment.routes';
 import { connectRedis, redisClient } from './lib/redis';
 import { authFloodLimiter } from './middleware/authRateLimits';
 import { sessionExpiry } from './middleware/sessionExpiry';
@@ -95,6 +96,7 @@ async function start() {
     app.use('/therapists', therapistRouter);
     app.use('/appointments', appointmentRouter);
     app.use('/benefits', benefitRouter);
+    app.use('/payments', paymentRouter);
     app.use('/audit-logs', auditLogRouter);
     app.use('/internal', observabilityRouter);
 
