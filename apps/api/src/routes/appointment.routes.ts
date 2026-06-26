@@ -46,6 +46,16 @@ import {
 export const appointmentRouter = Router();
 
 appointmentRouter.post(
+  '/',
+  bookingRequestIpLimiter,
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  bookingRequestMemberLimiter,
+  requestAppointmentHandler
+);
+
+appointmentRouter.post(
   '/request',
   bookingRequestIpLimiter,
   requireAuth,
