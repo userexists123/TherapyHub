@@ -50,6 +50,11 @@ function getVisibleNavItems(activeContext: ActiveContext | null) {
       visible: capabilities.manageTherapistAvailability,
     },
     {
+      href: '/payments',
+      label: 'Payments',
+      visible: capabilities.viewPayments,
+    },
+    {
       href: '/invites',
       label: 'Invites',
       visible: capabilities.manageInvites,

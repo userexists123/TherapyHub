@@ -37,7 +37,13 @@ export type AuditAction =
   | 'benefit_usage.consume'
   | 'benefit_usage.release'
   | 'benefit_usage.adjust'
-  | 'benefit_usage.reset';
+  | 'benefit_usage.reset'
+  | 'payment.order_created'
+  | 'payment.checkout_created'
+  | 'payment.authorized'
+  | 'payment.captured'
+  | 'payment.failed'
+  | 'payment.refunded';
 
 export type AuditTargetType =
   | 'OrgInvite'
@@ -51,7 +57,11 @@ export type AuditTargetType =
   | 'AppointmentRescheduleRequest'
   | 'BenefitProgram'
   | 'EmployeeBenefitEnrollment'
-  | 'BenefitUsageLedger';
+  | 'BenefitUsageLedger'
+  | 'Invoice'
+  | 'Payment'
+  | 'Transaction'
+  | 'WebhookEvent';
 
 export type AuditLogMetadata = Record<string, unknown>;
 

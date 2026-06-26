@@ -43,6 +43,11 @@ export type Appointment = {
   sponsorOrgId: string | null;
   recipientUserId: string;
   paymentStatus: PaymentStatus;
+  invoiceId?: string | null;
+  paymentId?: string | null;
+  paymentRequiredAt?: string | null;
+  paymentCompletedAt?: string | null;
+  paymentFailedAt?: string | null;
   status: AppointmentStatus;
   startsAt: string;
   endsAt: string;

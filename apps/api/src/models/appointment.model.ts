@@ -21,6 +21,11 @@ export interface Appointment {
   sponsorOrgId: string | null;
   recipientUserId: string;
   paymentStatus: PaymentStatus;
+  invoiceId?: string | null;
+  paymentId?: string | null;
+  paymentRequiredAt?: Date | null;
+  paymentCompletedAt?: Date | null;
+  paymentFailedAt?: Date | null;
   status: AppointmentStatus;
   startsAt: Date;
   endsAt: Date;
@@ -43,6 +48,11 @@ export interface AppointmentPatch {
   sponsorOrgId?: string | null;
   recipientUserId?: string;
   paymentStatus?: PaymentStatus;
+  invoiceId?: string | null;
+  paymentId?: string | null;
+  paymentRequiredAt?: Date | null;
+  paymentCompletedAt?: Date | null;
+  paymentFailedAt?: Date | null;
   status?: AppointmentStatus;
   cancelledAt?: Date | null;
   cancellationReason?: string | null;
@@ -60,6 +70,11 @@ export type CreateAppointmentInput = {
   sponsorOrgId: string | null;
   recipientUserId: string;
   paymentStatus: PaymentStatus;
+  invoiceId?: string | null;
+  paymentId?: string | null;
+  paymentRequiredAt?: Date | null;
+  paymentCompletedAt?: Date | null;
+  paymentFailedAt?: Date | null;
   status: AppointmentStatus;
   startsAt: Date;
   endsAt: Date;
@@ -135,6 +150,11 @@ function createAppointmentDashboardBaseQuery(db: Knex | Knex.Transaction) {
       'appointment.sponsorOrgId',
       'appointment.recipientUserId',
       'appointment.paymentStatus',
+      'appointment.invoiceId',
+      'appointment.paymentId',
+      'appointment.paymentRequiredAt',
+      'appointment.paymentCompletedAt',
+      'appointment.paymentFailedAt',
       'appointment.status',
       'appointment.startsAt',
       'appointment.endsAt',
@@ -192,6 +212,18 @@ export async function getAppointmentByIdGlobal(
   );
 }
 
+export async function getAppointmentByIdGlobalForUpdate(
+  appointmentId: string,
+  trx: Knex.Transaction
+): Promise<Appointment | null> {
+  return (
+    (await trx<Appointment>('Appointment')
+      .where({ id: appointmentId })
+      .forUpdate()
+      .first()) ?? null
+  );
+}
+
 export async function getAppointmentByIdForUpdate(
   orgId: string,
   appointmentId: string,
@@ -215,6 +247,19 @@ export async function getAppointmentByIdForMemberMembership(
   return (
     (await db<Appointment>('Appointment')
       .where({ id: appointmentId, recipientMembershipId: memberMembershipId })
+      .first()) ?? null
+  );
+}
+
+export async function getAppointmentByIdForMemberMembershipForUpdate(
+  memberMembershipId: string,
+  appointmentId: string,
+  trx: Knex.Transaction
+): Promise<Appointment | null> {
+  return (
+    (await trx<Appointment>('Appointment')
+      .where({ id: appointmentId, recipientMembershipId: memberMembershipId })
+      .forUpdate()
       .first()) ?? null
   );
 }
@@ -475,6 +520,23 @@ export async function updateAppointment(
     });
 
   return getAppointmentById(orgId, appointmentId, trx);
+}
+
+export async function updateAppointmentGlobal(
+  appointmentId: string,
+  patch: AppointmentPatch,
+  trx?: Knex.Transaction
+): Promise<Appointment | null> {
+  const db = getExecutor(trx);
+
+  await db<Appointment>('Appointment')
+    .where({ id: appointmentId })
+    .update({
+      ...patch,
+      updatedAt: new Date(),
+    });
+
+  return getAppointmentByIdGlobal(appointmentId, trx);
 }
 
 export async function updateAppointmentForMemberMembership(
