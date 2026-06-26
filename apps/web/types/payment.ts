@@ -153,3 +153,75 @@ export type RazorpayCheckoutResult =
   | {
       status: 'dismissed';
     };
+
+export type CentralPaymentLedgerEntry = {
+  paymentId: string;
+  invoiceId: string;
+  appointmentId: string;
+  providerOrgId: string;
+  recipientUserId: string;
+  recipientMembershipId: string;
+  provider: PaymentGatewayProvider;
+  paymentStatus: PaymentRecordStatus;
+  amountMinor: number;
+  currency: string;
+  razorpayOrderId: string | null;
+  razorpayPaymentId: string | null;
+  checkoutExpiresAt: string | null;
+  authorizedAt: string | null;
+  capturedAt: string | null;
+  paidAt: string | null;
+  failedAt: string | null;
+  cancelledAt: string | null;
+  refundedAt: string | null;
+  failureCode: string | null;
+  failureMessage: string | null;
+  paymentCreatedAt: string;
+  paymentUpdatedAt: string;
+
+  invoiceNumber: string;
+  invoiceStatus: InvoiceStatus;
+  invoiceTotalAmountMinor: number;
+  invoiceAmountPaidMinor: number;
+  invoicePaidAt: string | null;
+
+  appointmentStatus: Appointment['status'];
+  appointmentPaymentStatus: Appointment['paymentStatus'];
+  bookingFundingType: Appointment['bookingFundingType'];
+  startsAt: string;
+  endsAt: string;
+  sessionMode: Appointment['sessionMode'];
+  paymentRequiredAt: string | null;
+  paymentCompletedAt: string | null;
+  paymentFailedAt: string | null;
+
+  therapistId: string;
+  therapistName: string | null;
+
+  memberEmail: string | null;
+  memberName: string | null;
+
+  latestTransactionId: string | null;
+  latestTransactionType: TransactionType | null;
+  latestTransactionStatus: TransactionStatus | null;
+  latestTransactionProcessedAt: string | null;
+  latestTransactionFailureCode: string | null;
+  latestTransactionFailureMessage: string | null;
+};
+
+export type CentralPaymentLedgerSummary = {
+  totalCount: number;
+  totalAmountMinor: number;
+  paidAmountMinor: number;
+  pendingAmountMinor: number;
+  failedAmountMinor: number;
+  refundedAmountMinor: number;
+};
+
+export type CentralPaymentLedgerResponse = {
+  ok: boolean;
+  data: {
+    rows: CentralPaymentLedgerEntry[];
+    summary: CentralPaymentLedgerSummary;
+  };
+};

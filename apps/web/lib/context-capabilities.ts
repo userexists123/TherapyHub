@@ -18,6 +18,7 @@ export type ContextCapability =
   | 'manageTherapistAvailability'
   | 'manageInvites'
   | 'viewAuditLogs'
+  | 'viewPayments'
   | 'manageOrgSettings';
 
 export type ContextCapabilities = Record<ContextCapability, boolean>;
@@ -32,6 +33,7 @@ const EMPTY_CAPABILITIES: ContextCapabilities = {
   manageTherapistAvailability: false,
   manageInvites: false,
   viewAuditLogs: false,
+  viewPayments: false,
   manageOrgSettings: false,
 };
 
@@ -119,6 +121,7 @@ export function getContextCapabilities(context: ContextLike): ContextCapabilitie
     manageTherapistAvailability: isProviderContext && isTherapist,
     manageInvites: isTeamManagedContext && isOrgAdmin,
     viewAuditLogs: isTeamManagedContext && isOrgAdmin,
+    viewPayments: isProviderContext && isOrgAdmin,
     manageOrgSettings: isTeamManagedContext && isOrgAdmin,
   };
 }
@@ -154,6 +157,10 @@ export function canAccessProtectedPath(pathname: string, context: ContextLike) {
     return capabilities.viewAuditLogs;
   }
 
+  if (pathname === '/payments') {
+    return capabilities.viewPayments;
+  }
+
   if (pathname === '/org/settings') {
     return capabilities.manageOrgSettings;
   }
@@ -178,6 +185,7 @@ export function getPrimaryDashboardMode(
     capabilities.manageBenefits ||
     capabilities.manageInvites ||
     capabilities.viewAuditLogs ||
+    capabilities.viewPayments ||
     capabilities.manageOrgSettings
   ) {
     return 'admin';
@@ -198,10 +206,24 @@ export function getContextKindLabel(kind: OrganizationKind) {
 }
 
 export function getRolesLabel(roles: readonly OrgRole[]) {
-  return roles.length > 0 ? roles.join(' + ') : 'No role';
+  if (!roles.length) {
+    return 'No role';
+  }
+
+  return roles.join(', ');
 }
 
-export function getContextLabel(context: UserContext) {
-  const name = context.orgName?.trim() || getContextKindLabel(context.kind);
-  return `${name} · ${getContextKindLabel(context.kind)} · ${getRolesLabel(context.roles)}`;
+export function getContextLabel(context: ActiveContext | OrgContext | UserContext) {
+  const roles = getContextRoles(context);
+  const kind = getContextKind(context);
+
+  if ('orgName' in context && context.orgName) {
+    return `${context.orgName} · ${roles.join(', ')}`;
+  }
+
+  if ('organizationName' in context && context.organizationName) {
+    return `${context.organizationName} · ${roles.join(', ')}`;
+  }
+
+  return `${kind ? getContextKindLabel(kind) : 'Organization'} · ${roles.join(', ')}`;
 }

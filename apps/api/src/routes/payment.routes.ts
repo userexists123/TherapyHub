@@ -7,8 +7,17 @@ import {
   createSelfPayCheckoutHandler,
   getSelfPayPaymentStatusHandler,
 } from '../controllers/payment.controller';
+import { listProviderPaymentLedgerHandler } from '../controllers/paymentLedger.controller';
 
 export const paymentRouter = Router();
+
+paymentRouter.get(
+  '/provider/ledger',
+  requireAuth,
+  requireOrg,
+  requireEmailVerified,
+  listProviderPaymentLedgerHandler
+);
 
 paymentRouter.get(
   '/appointments/:appointmentId/status',
