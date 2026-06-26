@@ -19,6 +19,22 @@ export type PaymentRecordStatus =
   | 'CANCELLED'
   | 'REFUNDED';
 
+export type TransactionType =
+  | 'ORDER_CREATED'
+  | 'CHECKOUT_OPENED'
+  | 'PAYMENT_AUTHORIZED'
+  | 'PAYMENT_CAPTURED'
+  | 'PAYMENT_FAILED'
+  | 'PAYMENT_CANCELLED'
+  | 'REFUND_CREATED'
+  | 'REFUND_PROCESSED';
+
+export type TransactionStatus =
+  | 'PENDING'
+  | 'SUCCEEDED'
+  | 'FAILED'
+  | 'CANCELLED';
+
 export type RazorpayCheckoutPayload = {
   provider: PaymentGatewayProvider;
   keyId: string;
@@ -57,6 +73,55 @@ export type SelfPayCheckoutResponse = {
       razorpayOrderId: string | null;
     };
     checkout: RazorpayCheckoutPayload;
+  };
+};
+
+export type SelfPayPaymentStatusResponse = {
+  ok: boolean;
+  data: {
+    appointment: Pick<
+      Appointment,
+      | 'id'
+      | 'paymentStatus'
+      | 'status'
+      | 'startsAt'
+      | 'endsAt'
+      | 'paymentRequiredAt'
+      | 'paymentCompletedAt'
+      | 'paymentFailedAt'
+    >;
+    invoice: {
+      id: string;
+      invoiceNumber: string;
+      status: InvoiceStatus;
+      totalAmountMinor: number;
+      amountPaidMinor: number;
+      currency: string;
+      paidAt: string | null;
+    } | null;
+    payment: {
+      id: string;
+      status: PaymentRecordStatus;
+      provider: PaymentGatewayProvider;
+      amountMinor: number;
+      currency: string;
+      razorpayOrderId: string | null;
+      razorpayPaymentId: string | null;
+      paidAt: string | null;
+      failedAt: string | null;
+      failureCode: string | null;
+      failureMessage: string | null;
+    } | null;
+    latestTransaction: {
+      id: string;
+      type: TransactionType;
+      status: TransactionStatus;
+      amountMinor: number;
+      currency: string;
+      processedAt: string | null;
+      failureCode: string | null;
+      failureMessage: string | null;
+    } | null;
   };
 };
 

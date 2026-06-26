@@ -8,16 +8,28 @@ import {
   openRazorpayCheckout,
 } from '@/lib/razorpay';
 import type { PaymentStatus } from '@/types/appointment';
-import type { SelfPayCheckoutResponse } from '@/types/payment';
+import type {
+  SelfPayCheckoutResponse,
+  SelfPayPaymentStatusResponse,
+} from '@/types/payment';
 
 type SelfPayCheckoutButtonProps = {
   appointmentId: string;
   paymentStatus?: PaymentStatus;
   className?: string;
   onPaymentSubmitted?: () => Promise<void> | void;
+  onPaymentConfirmed?: () => Promise<void> | void;
+  onPaymentFailed?: (message: string) => Promise<void> | void;
   onDismissed?: () => Promise<void> | void;
   onError?: (message: string) => void;
 };
+
+const POLL_ATTEMPTS = 12;
+const POLL_DELAY_MS = 2500;
+
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
 
 function getButtonLabel(
   loading: boolean,
@@ -35,11 +47,47 @@ function getButtonLabel(
   return `Pay securely ${amountLabel}`;
 }
 
+async function pollPaymentStatus(appointmentId: string) {
+  let latest: SelfPayPaymentStatusResponse | null = null;
+
+  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) {
+      await sleep(POLL_DELAY_MS);
+    }
+
+    latest = await apiFetch<SelfPayPaymentStatusResponse>(
+      `/payments/appointments/${appointmentId}/status`
+    );
+
+    const appointmentPaymentStatus = latest.data.appointment.paymentStatus;
+    const paymentRecordStatus = latest.data.payment?.status;
+
+    if (
+      appointmentPaymentStatus === 'PAID' ||
+      paymentRecordStatus === 'SUCCEEDED' ||
+      paymentRecordStatus === 'CAPTURED'
+    ) {
+      return latest;
+    }
+
+    if (
+      appointmentPaymentStatus === 'FAILED' ||
+      paymentRecordStatus === 'FAILED'
+    ) {
+      return latest;
+    }
+  }
+
+  return latest;
+}
+
 export function SelfPayCheckoutButton({
   appointmentId,
   paymentStatus,
   className,
   onPaymentSubmitted,
+  onPaymentConfirmed,
+  onPaymentFailed,
   onDismissed,
   onError,
 }: SelfPayCheckoutButtonProps) {
@@ -72,6 +120,27 @@ export function SelfPayCheckoutButton({
       }
 
       await onPaymentSubmitted?.();
+
+      const status = await pollPaymentStatus(appointmentId);
+
+      if (
+        status?.data.appointment.paymentStatus === 'PAID' ||
+        status?.data.payment?.status === 'SUCCEEDED' ||
+        status?.data.payment?.status === 'CAPTURED'
+      ) {
+        await onPaymentConfirmed?.();
+        return;
+      }
+
+      if (
+        status?.data.appointment.paymentStatus === 'FAILED' ||
+        status?.data.payment?.status === 'FAILED'
+      ) {
+        await onPaymentFailed?.(
+          status.data.payment?.failureMessage ??
+            'Payment failed. Please try again.'
+        );
+      }
     } catch (err) {
       const message =
         err instanceof ApiError

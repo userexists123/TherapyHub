@@ -7,8 +7,11 @@ import {
   notFound,
 } from '../utils/authResponses';
 import { getActiveOrgContext } from '../utils/orgContext';
-import { createSelfPayCheckoutForAppointment } from '../services/payment.service';
-import { storeVerifiedRazorpayWebhook } from '../services/paymentWebhook.service';
+import {
+  createSelfPayCheckoutForAppointment,
+  getAppointmentPaymentStatusForMember,
+} from '../services/payment.service';
+import { storeAndReconcileVerifiedRazorpayWebhook } from '../services/paymentWebhook.service';
 
 function parseAppointmentId(req: Request) {
   const appointmentId = req.params.appointmentId;
@@ -101,8 +104,8 @@ function handlePaymentError(res: Response, err: unknown) {
 
       return internalServerError(
         res,
-        'Unable to start payment checkout.',
-        'PAYMENT_CHECKOUT_FAILED'
+        'Unable to process payment request.',
+        'PAYMENT_REQUEST_FAILED'
       );
   }
 }
@@ -161,13 +164,21 @@ function handleWebhookError(res: Response, err: unknown) {
         'RAZORPAY_WEBHOOK_PAYLOAD_INVALID'
       );
 
+    case 'PAYMENT_CURRENCY_MISMATCH':
+    case 'PAYMENT_AMOUNT_MISMATCH':
+      return badRequest(
+        res,
+        'Webhook payment amount or currency does not match the stored payment.',
+        message
+      );
+
     default:
       console.error('RAZORPAY_WEBHOOK_ERROR:', err);
 
       return internalServerError(
         res,
-        'Unable to store Razorpay webhook.',
-        'RAZORPAY_WEBHOOK_STORE_FAILED'
+        'Unable to reconcile Razorpay webhook.',
+        'RAZORPAY_WEBHOOK_RECONCILE_FAILED'
       );
   }
 }
@@ -217,9 +228,77 @@ export async function createSelfPayCheckoutHandler(req: Request, res: Response) 
   }
 }
 
+export async function getSelfPayPaymentStatusHandler(req: Request, res: Response) {
+  try {
+    const activeContext = getActiveOrgContext(req);
+    const appointmentId = parseAppointmentId(req);
+
+    const result = await getAppointmentPaymentStatusForMember({
+      memberMembershipId: activeContext.membershipId,
+      appointmentId,
+    });
+
+    return res.status(200).json({
+      ok: true,
+      data: {
+        appointment: {
+          id: result.appointment.id,
+          paymentStatus: result.appointment.paymentStatus,
+          status: result.appointment.status,
+          startsAt: result.appointment.startsAt,
+          endsAt: result.appointment.endsAt,
+          paymentRequiredAt: result.appointment.paymentRequiredAt ?? null,
+          paymentCompletedAt: result.appointment.paymentCompletedAt ?? null,
+          paymentFailedAt: result.appointment.paymentFailedAt ?? null,
+        },
+        invoice: result.paymentSummary.invoice
+          ? {
+              id: result.paymentSummary.invoice.id,
+              invoiceNumber: result.paymentSummary.invoice.invoiceNumber,
+              status: result.paymentSummary.invoice.status,
+              totalAmountMinor: result.paymentSummary.invoice.totalAmountMinor,
+              amountPaidMinor: result.paymentSummary.invoice.amountPaidMinor,
+              currency: result.paymentSummary.invoice.currency,
+              paidAt: result.paymentSummary.invoice.paidAt,
+            }
+          : null,
+        payment: result.paymentSummary.payment
+          ? {
+              id: result.paymentSummary.payment.id,
+              status: result.paymentSummary.payment.status,
+              provider: result.paymentSummary.payment.provider,
+              amountMinor: result.paymentSummary.payment.amountMinor,
+              currency: result.paymentSummary.payment.currency,
+              razorpayOrderId: result.paymentSummary.payment.razorpayOrderId,
+              razorpayPaymentId: result.paymentSummary.payment.razorpayPaymentId,
+              paidAt: result.paymentSummary.payment.paidAt,
+              failedAt: result.paymentSummary.payment.failedAt,
+              failureCode: result.paymentSummary.payment.failureCode,
+              failureMessage: result.paymentSummary.payment.failureMessage,
+            }
+          : null,
+        latestTransaction: result.paymentSummary.latestTransaction
+          ? {
+              id: result.paymentSummary.latestTransaction.id,
+              type: result.paymentSummary.latestTransaction.type,
+              status: result.paymentSummary.latestTransaction.status,
+              amountMinor: result.paymentSummary.latestTransaction.amountMinor,
+              currency: result.paymentSummary.latestTransaction.currency,
+              processedAt: result.paymentSummary.latestTransaction.processedAt,
+              failureCode: result.paymentSummary.latestTransaction.failureCode,
+              failureMessage: result.paymentSummary.latestTransaction.failureMessage,
+            }
+          : null,
+      },
+    });
+  } catch (err) {
+    return handlePaymentError(res, err);
+  }
+}
+
 export async function razorpayWebhookHandler(req: Request, res: Response) {
   try {
-    const result = await storeVerifiedRazorpayWebhook({
+    const result = await storeAndReconcileVerifiedRazorpayWebhook({
       rawBody: getRawWebhookBody(req),
       signatureHeader: getRazorpaySignature(req),
     });
@@ -230,7 +309,10 @@ export async function razorpayWebhookHandler(req: Request, res: Response) {
         eventId: result.event.eventId,
         eventType: result.event.eventType,
         status: result.event.status,
+        reconciled: result.reconciled,
         duplicate: result.duplicate,
+        ignored: result.ignored,
+        reason: result.reason,
       },
     });
   } catch (err) {

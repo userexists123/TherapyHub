@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../../context/AuthContext';
+import { SelfPayCheckoutButton } from '@/components/Payments/SelfPayCheckoutButton';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-messages';
 import { formatLocalDateTime } from '@/lib/date-time';
@@ -21,6 +22,7 @@ import type {
   AppointmentOutcomeResponse,
   AppointmentOutcomeVisibility,
   AppointmentResponse,
+  PaymentStatus,
 } from '@/types/appointment';
 import type {
   CurrentMemberBenefitSummary,
@@ -92,6 +94,68 @@ function getStatusClasses(status: Appointment['status']) {
     default:
       return 'bg-[#F3EEE7] text-[#6B5F53]';
   }
+}
+
+function getPaymentStatusLabel(status: PaymentStatus) {
+  switch (status) {
+    case 'NOT_REQUIRED':
+      return 'No payment required';
+    case 'PENDING':
+      return 'Payment pending';
+    case 'PAID':
+      return 'Paid';
+    case 'FAILED':
+      return 'Payment failed';
+    case 'CANCELLED':
+      return 'Payment cancelled';
+    case 'REFUNDED':
+      return 'Refunded';
+    default:
+      return status;
+  }
+}
+
+function getPaymentStatusClasses(status: PaymentStatus) {
+  switch (status) {
+    case 'NOT_REQUIRED':
+      return 'bg-[#F6F1E8] text-[#6B5F53]';
+    case 'PENDING':
+      return 'bg-[#FFF4D8] text-[#806020]';
+    case 'PAID':
+      return 'bg-[#ECF8EE] text-[#346043]';
+    case 'FAILED':
+    case 'CANCELLED':
+      return 'bg-[#FBECEC] text-[#9B4B4B]';
+    case 'REFUNDED':
+      return 'bg-[#EEF5FB] text-[#315E7C]';
+    default:
+      return 'bg-[#F3EEE7] text-[#6B5F53]';
+  }
+}
+
+function shouldShowMemberPaymentAction(
+  role: DashboardAppointmentRole,
+  appointment: Appointment
+) {
+  if (role !== 'Member') {
+    return false;
+  }
+
+  if (appointment.bookingFundingType !== 'PERSONAL') {
+    return false;
+  }
+
+  if (!['PENDING', 'FAILED', 'CANCELLED'].includes(appointment.paymentStatus)) {
+    return false;
+  }
+
+  return !['declined', 'cancelled', 'completed', 'no_show'].includes(
+    appointment.status
+  );
+}
+
+function shouldShowPaymentStatus(appointment: Appointment) {
+  return appointment.bookingFundingType === 'PERSONAL';
 }
 
 function compareByStartAscending(a: Appointment, b: Appointment) {
@@ -438,6 +502,9 @@ function AppointmentItem({
   onCancel,
   onTherapistAction,
   onComplete,
+  onPaymentSubmitted,
+  onPaymentDismissed,
+  onPaymentError,
   onToggleDocumentation,
   onDocumentationChange,
   onCreateNote,
@@ -453,6 +520,9 @@ function AppointmentItem({
     action: 'confirm' | 'decline'
   ) => Promise<void>;
   onComplete: (appointmentId: string) => Promise<void>;
+  onPaymentSubmitted: (appointmentId: string) => Promise<void>;
+  onPaymentDismissed: (appointmentId: string) => Promise<void>;
+  onPaymentError: (appointmentId: string, message: string) => void;
   onToggleDocumentation: (appointmentId: string) => Promise<void>;
   onDocumentationChange: (
     appointmentId: string,
@@ -470,6 +540,7 @@ function AppointmentItem({
   const showDocumentation =
     appointment.status === 'completed' &&
     (role === 'Therapist' || role === 'ProviderAdmin' || role === 'Member');
+  const showPaymentAction = shouldShowMemberPaymentAction(role, appointment);
 
   return (
     <article className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-5 shadow-sm">
@@ -519,12 +590,22 @@ function AppointmentItem({
               {getStatusLabel(appointment.status)}
             </span>
 
+            {shouldShowPaymentStatus(appointment) ? (
+              <span
+                className={`inline-flex rounded-full px-3 py-1 text-xs font-medium ${getPaymentStatusClasses(
+                  appointment.paymentStatus
+                )}`}
+              >
+                {getPaymentStatusLabel(appointment.paymentStatus)}
+              </span>
+            ) : null}
+
             {appointment.benefitEnrollmentId ? (
               <span className="text-xs text-[#8A7C70]">Benefit-backed booking</span>
             ) : null}
 
             {appointment.bookingFundingType === 'PERSONAL' ? (
-              <span className="text-xs text-[#8A7C70]">Personal booking</span>
+              <span className="text-xs text-[#8A7C70]">Self-pay booking</span>
             ) : null}
 
             {appointment.cancellationReason ? (
@@ -533,51 +614,81 @@ function AppointmentItem({
               </span>
             ) : null}
           </div>
+
+          {appointment.bookingFundingType === 'PERSONAL' &&
+          appointment.paymentStatus === 'PENDING' ? (
+            <p className="max-w-2xl text-xs leading-5 text-[#8A7C70]">
+              Payment will be marked paid only after secure Razorpay server
+              confirmation. Refresh the dashboard after completing checkout.
+            </p>
+          ) : null}
+
+          {appointment.bookingFundingType === 'PERSONAL' &&
+          appointment.paymentStatus === 'PAID' &&
+          appointment.paymentCompletedAt ? (
+            <p className="text-xs text-[#4E6B46]">
+              Payment confirmed at {formatLocalDateTime(appointment.paymentCompletedAt)}.
+            </p>
+          ) : null}
         </div>
 
-        {showCancel ? (
-          <button
-            type="button"
-            onClick={() => void onCancel(appointment.id)}
-            disabled={actionId === appointment.id}
-            className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:cursor-not-allowed disabled:opacity-70"
-          >
-            {actionId === appointment.id ? 'Cancelling...' : 'Cancel'}
-          </button>
-        ) : null}
+        <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">
+          {showPaymentAction ? (
+            <SelfPayCheckoutButton
+              appointmentId={appointment.id}
+              paymentStatus={appointment.paymentStatus}
+              onPaymentSubmitted={() => onPaymentSubmitted(appointment.id)}
+              onPaymentConfirmed={() => onPaymentSubmitted(appointment.id)}
+              onPaymentFailed={(message) => onPaymentError(appointment.id, message)}
+              onDismissed={() => onPaymentDismissed(appointment.id)}
+              onError={(message) => onPaymentError(appointment.id, message)}
+            />
+          ) : null}
 
-        {showTherapistActions ? (
-          <div className="flex gap-3">
+          {showCancel ? (
             <button
               type="button"
-              onClick={() => void onTherapistAction(appointment.id, 'confirm')}
-              disabled={actionId === appointment.id}
-              className="rounded-xl bg-[#4A4036] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3E352D] disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              {actionId === appointment.id ? 'Saving...' : 'Confirm'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void onTherapistAction(appointment.id, 'decline')}
+              onClick={() => void onCancel(appointment.id)}
               disabled={actionId === appointment.id}
               className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:cursor-not-allowed disabled:opacity-70"
             >
-              {actionId === appointment.id ? 'Saving...' : 'Decline'}
+              {actionId === appointment.id ? 'Cancelling...' : 'Cancel'}
             </button>
-          </div>
-        ) : null}
+          ) : null}
 
-        {showComplete ? (
-          <button
-            type="button"
-            onClick={() => void onComplete(appointment.id)}
-            disabled={actionId === appointment.id}
-            className="rounded-xl bg-[#4A4036] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3E352D] disabled:cursor-not-allowed disabled:opacity-70"
-          >
-            {actionId === appointment.id ? 'Completing...' : 'Mark completed'}
-          </button>
-        ) : null}
+          {showTherapistActions ? (
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => void onTherapistAction(appointment.id, 'confirm')}
+                disabled={actionId === appointment.id}
+                className="rounded-xl bg-[#4A4036] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3E352D] disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {actionId === appointment.id ? 'Saving...' : 'Confirm'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void onTherapistAction(appointment.id, 'decline')}
+                disabled={actionId === appointment.id}
+                className="rounded-xl border border-[#E5DDD2] bg-white px-4 py-2 text-sm text-[#4A4036] transition hover:bg-[#F6F1E8] disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {actionId === appointment.id ? 'Saving...' : 'Decline'}
+              </button>
+            </div>
+          ) : null}
+
+          {showComplete ? (
+            <button
+              type="button"
+              onClick={() => void onComplete(appointment.id)}
+              disabled={actionId === appointment.id}
+              className="rounded-xl bg-[#4A4036] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3E352D] disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              {actionId === appointment.id ? 'Completing...' : 'Mark completed'}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {showDocumentation ? (
@@ -606,6 +717,9 @@ function AppointmentSection({
   onCancel,
   onTherapistAction,
   onComplete,
+  onPaymentSubmitted,
+  onPaymentDismissed,
+  onPaymentError,
   onToggleDocumentation,
   onDocumentationChange,
   onCreateNote,
@@ -625,6 +739,9 @@ function AppointmentSection({
     action: 'confirm' | 'decline'
   ) => Promise<void>;
   onComplete: (appointmentId: string) => Promise<void>;
+  onPaymentSubmitted: (appointmentId: string) => Promise<void>;
+  onPaymentDismissed: (appointmentId: string) => Promise<void>;
+  onPaymentError: (appointmentId: string, message: string) => void;
   onToggleDocumentation: (appointmentId: string) => Promise<void>;
   onDocumentationChange: (
     appointmentId: string,
@@ -660,6 +777,9 @@ function AppointmentSection({
               onCancel={onCancel}
               onTherapistAction={onTherapistAction}
               onComplete={onComplete}
+              onPaymentSubmitted={onPaymentSubmitted}
+              onPaymentDismissed={onPaymentDismissed}
+              onPaymentError={onPaymentError}
               onToggleDocumentation={onToggleDocumentation}
               onDocumentationChange={onDocumentationChange}
               onCreateNote={onCreateNote}
@@ -892,6 +1012,19 @@ export default function DashboardPage() {
     [appointments]
   );
 
+  const pendingPayments = useMemo(
+    () =>
+      appointments.filter(
+        (appointment) =>
+          appointment.bookingFundingType === 'PERSONAL' &&
+          ['PENDING', 'FAILED', 'CANCELLED'].includes(appointment.paymentStatus) &&
+          !['declined', 'cancelled', 'completed', 'no_show'].includes(
+            appointment.status
+          )
+      ),
+    [appointments]
+  );
+
   const pastAppointments = useMemo(
     () =>
       appointments
@@ -1038,6 +1171,24 @@ export default function DashboardPage() {
     }
   }
 
+  async function handlePaymentSubmitted() {
+    setError('');
+    setSuccess(
+      'Payment submitted. We are checking secure Razorpay server confirmation now.'
+    );
+    await refreshAppointments();
+  }
+
+  async function handlePaymentDismissed() {
+    setSuccess('');
+    setError('Checkout was closed before payment was submitted.');
+  }
+
+  function handlePaymentError(_appointmentId: string, message: string) {
+    setSuccess('');
+    setError(message);
+  }
+
   async function handleToggleDocumentation(appointmentId: string) {
     const current =
       documentationByAppointmentId[appointmentId] ?? DEFAULT_DOCUMENTATION_STATE;
@@ -1181,10 +1332,10 @@ export default function DashboardPage() {
         <h1 className="text-2xl font-semibold text-[#4A4036]">Dashboard</h1>
         <p className="text-sm text-[#7B6F63]">
           {isMember
-            ? 'Track upcoming appointments, pending requests, past history, benefit usage, and member-safe outcomes.'
+            ? 'Track upcoming appointments, pending payments, past history, benefit usage, and member-safe outcomes.'
             : isTherapist
-              ? 'Review appointment requests, complete sessions, and document completed appointments.'
-              : 'Review provider-side appointments and permitted documentation surfaces.'}
+              ? 'Review appointment requests, payment state, complete sessions, and document completed appointments.'
+              : 'Review provider-side appointments, payment state, and permitted documentation surfaces.'}
         </p>
         {user?.email ? (
           <p className="text-xs uppercase tracking-[0.18em] text-[#8A7C70]">
@@ -1222,11 +1373,11 @@ export default function DashboardPage() {
               }
             />
             <DashboardCard
-              title="Pending"
-              value={String(pendingAppointments.length)}
+              title={isMember ? 'Pending payments' : 'Pending'}
+              value={String(isMember ? pendingPayments.length : pendingAppointments.length)}
               helper={
                 isMember
-                  ? 'Requests waiting for therapist confirmation.'
+                  ? 'Self-pay appointments still waiting for payment confirmation.'
                   : 'Requests that still need therapist review.'
               }
             />
@@ -1261,11 +1412,24 @@ export default function DashboardPage() {
             </div>
           ) : null}
 
+          {isMember && pendingPayments.length > 0 ? (
+            <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFF7E8] p-5 shadow-sm">
+              <h2 className="text-lg font-semibold text-[#4A4036]">
+                Payment required
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-[#7B6F63]">
+                You have self-pay appointment payments pending. Complete payment
+                through Razorpay so the appointment can move forward with secure
+                confirmation.
+              </p>
+            </section>
+          ) : null}
+
           <AppointmentSection
             title="Upcoming appointments"
             description={
               isMember
-                ? 'These are your active appointments and pending requests that still matter for planning.'
+                ? 'These are your active appointments, pending requests, and payment actions.'
                 : 'These appointments are still upcoming for you to review or deliver.'
             }
             emptyTitle="No upcoming appointments"
@@ -1281,6 +1445,9 @@ export default function DashboardPage() {
             onCancel={handleCancel}
             onTherapistAction={handleTherapistAction}
             onComplete={handleComplete}
+            onPaymentSubmitted={handlePaymentSubmitted}
+            onPaymentDismissed={handlePaymentDismissed}
+            onPaymentError={handlePaymentError}
             onToggleDocumentation={handleToggleDocumentation}
             onDocumentationChange={patchDocumentationState}
             onCreateNote={handleCreateNote}
@@ -1291,8 +1458,8 @@ export default function DashboardPage() {
             title="Past and closed appointments"
             description={
               isMember
-                ? 'Past appointments show only member-safe summaries when the therapist has shared them.'
-                : 'Completed appointments can be reviewed with permitted provider-side documentation.'
+                ? 'Past appointments show payment state and member-safe summaries when the therapist has shared them.'
+                : 'Completed appointments can be reviewed with permitted provider-side documentation and payment visibility.'
             }
             emptyTitle="No past appointments"
             emptyDescription="Once appointments complete, decline, or get cancelled, they will appear here."
@@ -1303,6 +1470,9 @@ export default function DashboardPage() {
             onCancel={handleCancel}
             onTherapistAction={handleTherapistAction}
             onComplete={handleComplete}
+            onPaymentSubmitted={handlePaymentSubmitted}
+            onPaymentDismissed={handlePaymentDismissed}
+            onPaymentError={handlePaymentError}
             onToggleDocumentation={handleToggleDocumentation}
             onDocumentationChange={patchDocumentationState}
             onCreateNote={handleCreateNote}

@@ -3,6 +3,7 @@ import type { Knex } from 'knex';
 import { validateEnv } from '../config/env';
 import { getDb } from '../db/knex';
 import {
+  getAppointmentByIdForMemberMembership,
   getAppointmentByIdForMemberMembershipForUpdate,
   updateAppointmentForMemberMembership,
   type Appointment,
@@ -11,10 +12,12 @@ import {
   createInvoice,
   createPayment,
   createPaymentTransaction,
+  getAppointmentPaymentSummary,
   getInvoiceByAppointmentIdForUpdate,
   getPaymentByAppointmentIdForUpdate,
   updateInvoice,
   updatePayment,
+  type AppointmentPaymentSummary,
   type Invoice,
   type Payment,
 } from '../models/payment.model';
@@ -61,6 +64,11 @@ export type SelfPayCheckoutResult = {
       email: string;
     };
   };
+};
+
+export type AppointmentPaymentStatusResult = {
+  appointment: Appointment;
+  paymentSummary: AppointmentPaymentSummary;
 };
 
 function createPaymentCheckoutLockKey(appointmentId: string) {
@@ -275,14 +283,6 @@ async function prepareCheckoutRecords(input: {
       now,
       trx,
     });
-
-    if (payment.razorpayOrderId && payment.status === 'CHECKOUT_CREATED') {
-      return {
-        appointment,
-        invoice,
-        payment,
-      };
-    }
 
     return {
       appointment,
@@ -530,4 +530,29 @@ export async function createSelfPayCheckoutForAppointment(input: {
   } finally {
     await releaseRedisLock(lock);
   }
+}
+
+export async function getAppointmentPaymentStatusForMember(input: {
+  memberMembershipId: string;
+  appointmentId: string;
+}): Promise<AppointmentPaymentStatusResult> {
+  const appointment = await getAppointmentByIdForMemberMembership(
+    input.memberMembershipId,
+    input.appointmentId
+  );
+
+  if (!appointment) {
+    throw new Error('APPOINTMENT_NOT_FOUND');
+  }
+
+  if (appointment.bookingFundingType !== 'PERSONAL') {
+    throw new Error('PAYMENT_NOT_REQUIRED');
+  }
+
+  const paymentSummary = await getAppointmentPaymentSummary(appointment.id);
+
+  return {
+    appointment,
+    paymentSummary,
+  };
 }

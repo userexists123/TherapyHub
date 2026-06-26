@@ -184,6 +184,16 @@ export async function getInvoiceById(
   return (await db<Invoice>('Invoice').where({ id: invoiceId }).first()) ?? null;
 }
 
+export async function getInvoiceByIdForUpdate(
+  invoiceId: string,
+  trx: Knex.Transaction
+): Promise<Invoice | null> {
+  return (
+    (await trx<Invoice>('Invoice').where({ id: invoiceId }).forUpdate().first()) ??
+    null
+  );
+}
+
 export async function getInvoiceByAppointmentId(
   appointmentId: string,
   trx?: Knex.Transaction
@@ -241,6 +251,16 @@ export async function getPaymentById(
   const db = getExecutor(trx);
 
   return (await db<Payment>('Payment').where({ id: paymentId }).first()) ?? null;
+}
+
+export async function getPaymentByIdForUpdate(
+  paymentId: string,
+  trx: Knex.Transaction
+): Promise<Payment | null> {
+  return (
+    (await trx<Payment>('Payment').where({ id: paymentId }).forUpdate().first()) ??
+    null
+  );
 }
 
 export async function getPaymentByAppointmentId(
@@ -508,6 +528,18 @@ export async function getWebhookEventById(
   return (
     (await db<WebhookEvent>('WebhookEvent')
       .where({ id: webhookEventId })
+      .first()) ?? null
+  );
+}
+
+export async function getWebhookEventByIdForUpdate(
+  webhookEventId: string,
+  trx: Knex.Transaction
+): Promise<WebhookEvent | null> {
+  return (
+    (await trx<WebhookEvent>('WebhookEvent')
+      .where({ id: webhookEventId })
+      .forUpdate()
       .first()) ?? null
   );
 }

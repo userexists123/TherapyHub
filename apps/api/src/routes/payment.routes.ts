@@ -3,9 +3,21 @@ import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
 import { requireEmailVerified } from '../middleware/requireEmailVerified';
 import { requireServiceRecipient } from '../middleware/contextGuards';
-import { createSelfPayCheckoutHandler } from '../controllers/payment.controller';
+import {
+  createSelfPayCheckoutHandler,
+  getSelfPayPaymentStatusHandler,
+} from '../controllers/payment.controller';
 
 export const paymentRouter = Router();
+
+paymentRouter.get(
+  '/appointments/:appointmentId/status',
+  requireAuth,
+  requireOrg,
+  requireServiceRecipient,
+  requireEmailVerified,
+  getSelfPayPaymentStatusHandler
+);
 
 paymentRouter.post(
   '/appointments/:appointmentId/checkout',
