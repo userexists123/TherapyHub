@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { apiFetch, ApiError } from '@/lib/api';
+import { apiFetch, apiFetchBlob, ApiError } from '@/lib/api';
 import { formatLocalDateTime } from '@/lib/date-time';
 import { getErrorMessage } from '@/lib/error-messages';
 import type {
@@ -84,6 +84,23 @@ function copyToClipboard(value: string | null) {
   void navigator.clipboard?.writeText(value);
 }
 
+function getDownloadFileName() {
+  const today = new Date().toISOString().slice(0, 10);
+  return `therapyhub-payments-${today}.csv`;
+}
+
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 function SummaryCard({
   label,
   value,
@@ -98,6 +115,21 @@ function SummaryCard({
       <p className="text-sm text-[#7B6F63]">{label}</p>
       <p className="mt-2 text-2xl font-semibold text-[#4A4036]">{value}</p>
       <p className="mt-2 text-xs leading-5 text-[#8A7C70]">{helper}</p>
+    </section>
+  );
+}
+
+function OpsCard({
+  title,
+  body,
+}: {
+  title: string;
+  body: string;
+}) {
+  return (
+    <section className="rounded-2xl border border-[#E5DDD2] bg-white p-4 shadow-sm">
+      <h3 className="text-sm font-semibold text-[#4A4036]">{title}</h3>
+      <p className="mt-2 text-xs leading-5 text-[#7B6F63]">{body}</p>
     </section>
   );
 }
@@ -161,7 +193,8 @@ function PaymentLedgerCard({ payment }: { payment: CentralPaymentLedgerEntry }) 
               {payment.invoiceNumber}
             </p>
             <p className="mt-1 text-xs">
-              Paid: {formatAmountMinor(payment.invoiceAmountPaidMinor, payment.currency)}
+              Paid:{' '}
+              {formatAmountMinor(payment.invoiceAmountPaidMinor, payment.currency)}
             </p>
           </div>
 
@@ -173,7 +206,9 @@ function PaymentLedgerCard({ payment }: { payment: CentralPaymentLedgerEntry }) 
               {formatLocalDateTime(payment.paymentCreatedAt)}
             </p>
             {payment.paidAt ? (
-              <p className="mt-1 text-xs">Paid: {formatLocalDateTime(payment.paidAt)}</p>
+              <p className="mt-1 text-xs">
+                Paid: {formatLocalDateTime(payment.paidAt)}
+              </p>
             ) : null}
           </div>
 
@@ -228,7 +263,9 @@ function PaymentLedgerCard({ payment }: { payment: CentralPaymentLedgerEntry }) 
 export default function PaymentsPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const [rows, setRows] = useState<CentralPaymentLedgerEntry[]>([]);
   const [summary, setSummary] = useState<CentralPaymentLedgerResponse['data']['summary']>({
     totalCount: 0,
@@ -239,6 +276,8 @@ export default function PaymentsPage() {
     refundedAmountMinor: 0,
   });
   const [status, setStatus] = useState<PaymentRecordStatus | ''>('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
@@ -248,8 +287,23 @@ export default function PaymentsPage() {
       params.set('status', status);
     }
 
+    if (from) {
+      params.set('from', new Date(`${from}T00:00:00.000`).toISOString());
+    }
+
+    if (to) {
+      params.set('to', new Date(`${to}T23:59:59.999`).toISOString());
+    }
+
     return params.toString();
-  }, [status]);
+  }, [from, status, to]);
+
+  const exportQuery = useMemo(() => {
+    const params = new URLSearchParams(query);
+    params.delete('offset');
+    params.set('limit', '5000');
+    return params.toString();
+  }, [query]);
 
   async function loadLedger(isRefresh = false) {
     try {
@@ -281,6 +335,31 @@ export default function PaymentsPage() {
     }
   }
 
+  async function exportLedger() {
+    try {
+      setExporting(true);
+      setError('');
+      setSuccess('');
+
+      const blob = await apiFetchBlob(
+        `/payments/provider/ledger/export.csv?${exportQuery}`
+      );
+
+      downloadBlob(blob, getDownloadFileName());
+      setSuccess('Payment ledger CSV exported.');
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(getErrorMessage(err.code, err.message));
+      } else if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError('Failed to export central payment ledger.');
+      }
+    } finally {
+      setExporting(false);
+    }
+  }
+
   useEffect(() => {
     void loadLedger(false);
   }, [query]);
@@ -297,8 +376,8 @@ export default function PaymentsPage() {
           </h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-[#7B6F63]">
             Track real central-account Razorpay payments, invoices, appointment
-            linkage, payment IDs, failures, refunds, and latest reconciliation
-            transactions.
+            linkage, payment IDs, failures, refunds, latest reconciliation
+            transactions, and export records for manual accounting.
           </p>
         </div>
 
@@ -307,7 +386,9 @@ export default function PaymentsPage() {
             Status
             <select
               value={status}
-              onChange={(event) => setStatus(event.target.value as PaymentRecordStatus | '')}
+              onChange={(event) =>
+                setStatus(event.target.value as PaymentRecordStatus | '')
+              }
               className="mt-1 block w-full rounded-xl border border-[#D8CFC4] bg-white px-3 py-2 text-sm outline-none focus:border-[#4A4036] sm:w-56"
             >
               <option value="">All payments</option>
@@ -319,6 +400,26 @@ export default function PaymentsPage() {
             </select>
           </label>
 
+          <label className="text-sm text-[#4A4036]">
+            From
+            <input
+              type="date"
+              value={from}
+              onChange={(event) => setFrom(event.target.value)}
+              className="mt-1 block w-full rounded-xl border border-[#D8CFC4] bg-white px-3 py-2 text-sm outline-none focus:border-[#4A4036] sm:w-40"
+            />
+          </label>
+
+          <label className="text-sm text-[#4A4036]">
+            To
+            <input
+              type="date"
+              value={to}
+              onChange={(event) => setTo(event.target.value)}
+              className="mt-1 block w-full rounded-xl border border-[#D8CFC4] bg-white px-3 py-2 text-sm outline-none focus:border-[#4A4036] sm:w-40"
+            />
+          </label>
+
           <button
             type="button"
             onClick={() => void loadLedger(true)}
@@ -327,12 +428,27 @@ export default function PaymentsPage() {
           >
             {refreshing ? 'Refreshing...' : 'Refresh'}
           </button>
+
+          <button
+            type="button"
+            onClick={() => void exportLedger()}
+            disabled={exporting}
+            className="mt-auto rounded-xl bg-[#4A4036] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3C342D] disabled:cursor-not-allowed disabled:opacity-70"
+          >
+            {exporting ? 'Exporting...' : 'Export CSV'}
+          </button>
         </div>
       </div>
 
       {error ? (
         <section className="rounded-2xl border border-[#E8CFCF] bg-[#FBECEC] px-4 py-3 text-sm text-[#9B4B4B] shadow-sm">
           {error}
+        </section>
+      ) : null}
+
+      {success ? (
+        <section className="rounded-2xl border border-[#CFE8D6] bg-[#ECF8EE] px-4 py-3 text-sm text-[#346043] shadow-sm">
+          {success}
         </section>
       ) : null}
 
@@ -361,6 +477,43 @@ export default function PaymentsPage() {
           helper="Payments requiring operational review or refund tracking."
         />
       </div>
+
+      <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-5 shadow-sm">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.18em] text-[#8A7C70]">
+              Operations playbook
+            </p>
+            <h2 className="mt-2 text-lg font-semibold text-[#4A4036]">
+              Central-account payment handling
+            </h2>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-[#7B6F63]">
+              Use this ledger as the source for support, reconciliation, refunds,
+              and manual provider payouts until automated provider payouts are
+              introduced later.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <OpsCard
+            title="Failed payment"
+            body="Ask the member to retry from the dashboard. Check failureMessage and Razorpay payment ID before escalating."
+          />
+          <OpsCard
+            title="Refund requested"
+            body="Refund from Razorpay Dashboard first. After the refund webhook arrives, this ledger should show Refunded."
+          />
+          <OpsCard
+            title="Provider payout"
+            body="Export CSV, filter Succeeded payments, subtract your commission, and manually pay providers from the central account."
+          />
+          <OpsCard
+            title="Accounting close"
+            body="Export monthly CSV and compare Payment IDs with Razorpay settlements, fees, tax, and bank credits."
+          />
+        </div>
+      </section>
 
       {loading ? (
         <section className="rounded-2xl border border-[#E5DDD2] bg-[#FFFDF9] p-6 shadow-sm">

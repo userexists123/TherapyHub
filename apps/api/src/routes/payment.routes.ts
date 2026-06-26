@@ -7,9 +7,20 @@ import {
   createSelfPayCheckoutHandler,
   getSelfPayPaymentStatusHandler,
 } from '../controllers/payment.controller';
-import { listProviderPaymentLedgerHandler } from '../controllers/paymentLedger.controller';
+import {
+  exportProviderPaymentLedgerCsvHandler,
+  listProviderPaymentLedgerHandler,
+} from '../controllers/paymentLedger.controller';
 
 export const paymentRouter = Router();
+
+paymentRouter.get(
+  '/provider/ledger/export.csv',
+  requireAuth,
+  requireOrg,
+  requireEmailVerified,
+  exportProviderPaymentLedgerCsvHandler
+);
 
 paymentRouter.get(
   '/provider/ledger',

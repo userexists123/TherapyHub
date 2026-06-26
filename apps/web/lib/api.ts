@@ -44,6 +44,20 @@ async function parseJsonSafe(res: Response) {
   return res.json().catch(() => ({}));
 }
 
+async function parseErrorPayload(res: Response): Promise<ApiErrorPayload> {
+  const contentType = res.headers.get('content-type') ?? '';
+
+  if (contentType.includes('application/json')) {
+    return (await parseJsonSafe(res)) as ApiErrorPayload;
+  }
+
+  const text = await res.text().catch(() => '');
+
+  return {
+    message: text || `Request failed with status ${res.status}`,
+  };
+}
+
 function getErrorShape(data: ApiErrorPayload) {
   const nestedCode = data.error?.code;
   const nestedMessage = data.error?.message;
@@ -59,10 +73,21 @@ function getErrorShape(data: ApiErrorPayload) {
   };
 }
 
-export async function apiFetch<T = unknown>(
-  path: string,
-  options: ApiFetchOptions = {}
-): Promise<T> {
+function buildApiUrl(path: string) {
+  return `${API_URL}${path}`;
+}
+
+function createApiError(status: number, data: ApiErrorPayload) {
+  const { code, message, details } = getErrorShape(data);
+  const finalMessage =
+    message && message !== 'Request failed with status'
+      ? message
+      : `Request failed with status ${status}`;
+
+  return new ApiError(status, finalMessage, data, code, details);
+}
+
+async function buildHeaders(options: ApiFetchOptions) {
   const method = (options.method ?? 'GET').toUpperCase();
   const headers = new Headers(options.headers ?? {});
 
@@ -75,7 +100,19 @@ export async function apiFetch<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
+  return {
+    method,
+    headers,
+  };
+}
+
+export async function apiFetch<T = unknown>(
+  path: string,
+  options: ApiFetchOptions = {}
+): Promise<T> {
+  const { method, headers } = await buildHeaders(options);
+
+  const res = await fetch(buildApiUrl(path), {
     ...options,
     method,
     headers,
@@ -85,19 +122,38 @@ export async function apiFetch<T = unknown>(
   const data = (await parseJsonSafe(res)) as ApiErrorPayload | T;
 
   if (!res.ok) {
-    const errorData = data as ApiErrorPayload;
-    const { code, message, details } = getErrorShape(errorData);
-    const finalMessage =
-      message && message !== 'Request failed with status'
-        ? message
-        : `Request failed with status ${res.status}`;
+    if (res.status === 401 && !options.skipAuthExpiredEvent) {
+      emitAuthExpired();
+    }
+
+    throw createApiError(res.status, data as ApiErrorPayload);
+  }
+
+  return data as T;
+}
+
+export async function apiFetchBlob(
+  path: string,
+  options: ApiFetchOptions = {}
+): Promise<Blob> {
+  const { method, headers } = await buildHeaders(options);
+
+  const res = await fetch(buildApiUrl(path), {
+    ...options,
+    method,
+    headers,
+    credentials: 'include',
+  });
+
+  if (!res.ok) {
+    const data = await parseErrorPayload(res);
 
     if (res.status === 401 && !options.skipAuthExpiredEvent) {
       emitAuthExpired();
     }
 
-    throw new ApiError(res.status, finalMessage, errorData, code, details);
+    throw createApiError(res.status, data);
   }
 
-  return data as T;
+  return res.blob();
 }
