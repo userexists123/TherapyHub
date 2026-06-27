@@ -5,7 +5,10 @@ import {
   internalServerError,
 } from '../utils/authResponses';
 import { getActiveOrgContext } from '../utils/orgContext';
-import { listProviderCentralPaymentLedger } from '../services/paymentLedger.service';
+import {
+  exportProviderCentralPaymentLedgerCsv,
+  listProviderCentralPaymentLedger,
+} from '../services/paymentLedger.service';
 
 function parseOptionalInteger(value: unknown): number | undefined {
   if (value === undefined || value === null || value === '') {
@@ -102,6 +105,34 @@ export async function listProviderPaymentLedgerHandler(req: Request, res: Respon
       ok: true,
       data: result,
     });
+  } catch (err) {
+    return handlePaymentLedgerError(res, err);
+  }
+}
+
+export async function exportProviderPaymentLedgerCsvHandler(
+  req: Request,
+  res: Response
+) {
+  try {
+    const activeContext = getActiveOrgContext(req);
+
+    const result = await exportProviderCentralPaymentLedgerCsv({
+      activeContext,
+      status: parseOptionalString(req.query.status),
+      from: parseOptionalString(req.query.from),
+      to: parseOptionalString(req.query.to),
+      limit: parseOptionalInteger(req.query.limit),
+    });
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.fileName}"`
+    );
+    res.setHeader('X-TherapyHub-Export-Row-Count', String(result.rowCount));
+
+    return res.status(200).send(result.csv);
   } catch (err) {
     return handlePaymentLedgerError(res, err);
   }
