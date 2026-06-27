@@ -225,3 +225,40 @@ export type CentralPaymentLedgerResponse = {
     summary: CentralPaymentLedgerSummary;
   };
 };
+
+export type PaymentOpsIssue = {
+  id: string;
+  kind: 'payment' | 'webhook';
+  severity: 'warning' | 'critical';
+  status: string;
+  title: string;
+  message: string;
+  appointmentId: string | null;
+  paymentId: string | null;
+  razorpayOrderId: string | null;
+  razorpayPaymentId: string | null;
+  occurredAt: string;
+};
+
+export type PaymentOpsSummaryResponse = {
+  ok: boolean;
+  data: {
+    generatedAt: string;
+    providerOrgId: string;
+    windows: {
+      recentHours: number;
+      staleCheckoutMinutes: number;
+      refundLookbackDays: number;
+    };
+    counts: {
+      successfulPaymentsLast24h: number;
+      failedPaymentsLast24h: number;
+      refundedPaymentsLast30d: number;
+      staleCheckoutPayments: number;
+      failedWebhooksLast24h: number;
+      unprocessedWebhooksOlderThan5m: number;
+      mismatchWebhookFailuresLast24h: number;
+    };
+    recentIssues: PaymentOpsIssue[];
+  };
+};
