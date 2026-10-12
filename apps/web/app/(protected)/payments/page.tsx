@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch, apiFetchBlob, ApiError } from '@/lib/api';
 import { formatLocalDateTime } from '@/lib/date-time';
 import { getErrorMessage } from '@/lib/error-messages';
@@ -305,7 +305,7 @@ export default function PaymentsPage() {
     return params.toString();
   }, [query]);
 
-  async function loadLedger(isRefresh = false) {
+  const loadLedger = useCallback(async (isRefresh = false) => {
     try {
       if (isRefresh) {
         setRefreshing(true);
@@ -333,7 +333,7 @@ export default function PaymentsPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }
+  }, [query]);
 
   async function exportLedger() {
     try {
@@ -362,7 +362,7 @@ export default function PaymentsPage() {
 
   useEffect(() => {
     void loadLedger(false);
-  }, [query]);
+  }, [loadLedger]);
 
   return (
     <div className="space-y-8">

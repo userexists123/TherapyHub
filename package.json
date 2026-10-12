@@ -7,23 +7,26 @@
     "packages/*"
   ],
   "scripts": {
+    "dev:web": "npm run dev -w web",
+    "dev:api": "npm run dev -w api",
+    "typecheck": "npm run typecheck -w web && npm run typecheck -w api",
     "lint": "npm run lint -w web && npm run lint -w api",
     "test": "npm run test -w web && npm run test -w api",
     "build": "npm run build -w web && npm run build -w api",
-    "dev:web": "npm run dev -w web",
-    "dev:api": "npm run dev -w api",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "format": "prettier . --write",
+    "format:check": "prettier . --check",
     "prepare": "husky"
   },
   "lint-staged": {
     "**/*.{js,ts,tsx}": "eslint"
   },
   "overrides": {
-  "lru-cache": "^11.2.2"
+    "lru-cache": "^11.2.2"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",
     "@types/express-session": "^1.18.2",
-    "@types/jsonwebtoken": "^9.0.10",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
     "prettier": "^3.7.4",

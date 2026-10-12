@@ -821,17 +821,11 @@ export default function DashboardPage() {
   const hasActiveContext = Boolean(currentContext);
   const canUseAppointmentDashboard = isMember || isTherapist || isProviderAdmin;
 
-  function getAppointmentEndpoint() {
-    if (isTherapist) {
-      return '/appointments/me/schedule';
-    }
-
-    if (isProviderAdmin) {
-      return '/appointments/provider/schedule';
-    }
-
-    return '/appointments/me';
-  }
+  const appointmentEndpoint = isTherapist
+    ? '/appointments/me/schedule'
+    : isProviderAdmin
+      ? '/appointments/provider/schedule'
+      : '/appointments/me';
 
   function patchDocumentationState(
     appointmentId: string,
@@ -916,7 +910,7 @@ export default function DashboardPage() {
         setSuccess('');
 
         const appointmentData = await apiFetch<AppointmentListResponse>(
-          getAppointmentEndpoint()
+          appointmentEndpoint
         );
 
         if (cancelled) {
@@ -977,7 +971,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [hasActiveContext, canUseAppointmentDashboard, isMember, isTherapist, isProviderAdmin]);
+  }, [appointmentEndpoint, canUseAppointmentDashboard, hasActiveContext, isMember]);
 
   const now = Date.now();
 
@@ -1041,7 +1035,7 @@ export default function DashboardPage() {
   );
 
   async function refreshAppointments() {
-    const data = await apiFetch<AppointmentListResponse>(getAppointmentEndpoint());
+    const data = await apiFetch<AppointmentListResponse>(appointmentEndpoint);
     setAppointments(data.appointments);
 
     if (isMember) {

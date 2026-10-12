@@ -8,11 +8,14 @@ jest.mock('@/lib/api', () => {
   class ApiError extends Error {
     status: number;
     code?: string;
+    data: unknown;
 
     constructor(status: number, message: string, data = {}, code?: string) {
       super(message);
+      this.name = 'ApiError';
       this.status = status;
       this.code = code;
+      this.data = data;
     }
   }
 
@@ -74,8 +77,10 @@ function mockTherapistAuth() {
     contextsLoading: false,
     loading: false,
     isAuthenticated: true,
+    onboardingRequired: false,
     login: jest.fn(),
     register: jest.fn(),
+    completeOnboarding: jest.fn(),
     logout: jest.fn(),
     refreshAuth: jest.fn(),
     refreshContexts: jest.fn(),
@@ -108,40 +113,68 @@ describe('TherapistAvailabilityPage', () => {
 
     const slotList = screen.getByText('1 slot(s)').closest('section');
     expect(slotList).not.toBeNull();
-    expect(within(slotList as HTMLElement).getByText(/virtual/i)).toBeInTheDocument();
+    expect(
+      within(slotList as HTMLElement).getByText(/virtual/i)
+    ).toBeInTheDocument();
 
     const [startInput, endInput] = Array.from(
-      container.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')
+      container.querySelectorAll<HTMLInputElement>(
+        'input[type="datetime-local"]'
+      )
     );
-    const sessionModeSelect = container.querySelector<HTMLSelectElement>('select');
+    const sessionModeSelect =
+      container.querySelector<HTMLSelectElement>('select');
 
     expect(startInput).toBeDefined();
     expect(endInput).toBeDefined();
     expect(sessionModeSelect).not.toBeNull();
 
-    fireEvent.change(startInput, { target: { value: '2026-05-03T11:00' } });
-    fireEvent.change(endInput, { target: { value: '2026-05-03T12:00' } });
-    await userEvent.selectOptions(sessionModeSelect as HTMLSelectElement, 'hybrid');
-    await userEvent.click(screen.getByRole('button', { name: /add availability/i }));
+    fireEvent.change(startInput, {
+      target: { value: '2026-05-03T11:00' },
+    });
+    fireEvent.change(endInput, {
+      target: { value: '2026-05-03T12:00' },
+    });
+
+    await userEvent.selectOptions(
+      sessionModeSelect as HTMLSelectElement,
+      'hybrid'
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: /add availability/i,
+      })
+    );
 
     await waitFor(() => {
-      expect(screen.getByText(/availability added successfully/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/availability added successfully/i)
+      ).toBeInTheDocument();
     });
 
-    expect(apiFetch).toHaveBeenLastCalledWith('/therapists/me/availability', {
-      method: 'POST',
-      body: JSON.stringify({
-        startsAt: new Date('2026-05-03T11:00').toISOString(),
-        endsAt: new Date('2026-05-03T12:00').toISOString(),
-        sessionMode: 'hybrid',
-      }),
-    });
+    expect(apiFetch).toHaveBeenLastCalledWith(
+      '/therapists/me/availability',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          startsAt: new Date('2026-05-03T11:00').toISOString(),
+          endsAt: new Date('2026-05-03T12:00').toISOString(),
+          sessionMode: 'hybrid',
+        }),
+      }
+    );
 
     expect(screen.getByText('2 slot(s)')).toBeInTheDocument();
 
-    const updatedSlotList = screen.getByText('2 slot(s)').closest('section');
+    const updatedSlotList =
+      screen.getByText('2 slot(s)').closest('section');
+
     expect(updatedSlotList).not.toBeNull();
-    expect(within(updatedSlotList as HTMLElement).getByText(/hybrid/i)).toBeInTheDocument();
+
+    expect(
+      within(updatedSlotList as HTMLElement).getByText(/hybrid/i)
+    ).toBeInTheDocument();
   });
 
   it('supports edit and delete actions against existing slots', async () => {
@@ -166,24 +199,48 @@ describe('TherapistAvailabilityPage', () => {
       expect(screen.getByText('1 slot(s)')).toBeInTheDocument();
     });
 
-    await userEvent.click(screen.getByRole('button', { name: /edit/i }));
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: /edit/i,
+      })
+    );
 
     const [startInput, endInput] = Array.from(
-      container.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')
+      container.querySelectorAll<HTMLInputElement>(
+        'input[type="datetime-local"]'
+      )
     );
-    const sessionModeSelect = container.querySelector<HTMLSelectElement>('select');
+
+    const sessionModeSelect =
+      container.querySelector<HTMLSelectElement>('select');
 
     expect(startInput).toBeDefined();
     expect(endInput).toBeDefined();
     expect(sessionModeSelect).not.toBeNull();
 
-    fireEvent.change(startInput, { target: { value: '2026-05-02T13:00' } });
-    fireEvent.change(endInput, { target: { value: '2026-05-02T14:00' } });
-    await userEvent.selectOptions(sessionModeSelect as HTMLSelectElement, 'in_person');
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    fireEvent.change(startInput, {
+      target: { value: '2026-05-02T13:00' },
+    });
+
+    fireEvent.change(endInput, {
+      target: { value: '2026-05-02T14:00' },
+    });
+
+    await userEvent.selectOptions(
+      sessionModeSelect as HTMLSelectElement,
+      'in_person'
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: /save changes/i,
+      })
+    );
 
     await waitFor(() => {
-      expect(screen.getByText(/availability updated successfully/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/availability updated successfully/i)
+      ).toBeInTheDocument();
     });
 
     expect(apiFetch).toHaveBeenCalledWith(
@@ -194,18 +251,32 @@ describe('TherapistAvailabilityPage', () => {
     );
 
     const slotList = screen.getByText('1 slot(s)').closest('section');
-    expect(slotList).not.toBeNull();
-    expect(within(slotList as HTMLElement).getByText(/in person/i)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /delete/i }));
+    expect(slotList).not.toBeNull();
+
+    expect(
+      within(slotList as HTMLElement).getByText(/in person/i)
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: /delete/i,
+      })
+    );
 
     await waitFor(() => {
-      expect(screen.getByText(/availability deleted successfully/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/availability deleted successfully/i)
+      ).toBeInTheDocument();
     });
 
-    expect(apiFetch).toHaveBeenCalledWith('/therapists/me/availability/slot_1', {
-      method: 'DELETE',
-    });
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/therapists/me/availability/slot_1',
+      {
+        method: 'DELETE',
+      }
+    );
+
     expect(screen.getByText('0 slot(s)')).toBeInTheDocument();
   });
 
@@ -235,8 +306,10 @@ describe('TherapistAvailabilityPage', () => {
       contextsLoading: false,
       loading: false,
       isAuthenticated: true,
+      onboardingRequired: false,
       login: jest.fn(),
       register: jest.fn(),
+      completeOnboarding: jest.fn(),
       logout: jest.fn(),
       refreshAuth: jest.fn(),
       refreshContexts: jest.fn(),
@@ -247,8 +320,11 @@ describe('TherapistAvailabilityPage', () => {
     render(<TherapistAvailabilityPage />);
 
     expect(
-      screen.getByText(/available only to users with the therapist role/i)
+      screen.getByText(
+        /available only to users with the therapist role/i
+      )
     ).toBeInTheDocument();
+
     expect(apiFetch).not.toHaveBeenCalled();
   });
 });

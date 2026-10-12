@@ -327,16 +327,29 @@ describe('registerUser', () => {
       sendNotificationEmail: jest.fn(),
     } as unknown as ReturnType<typeof getMailService>);
 
-    const result = await registerUser(
-      'fail@example.com',
-      'password123',
-      'Fail Case'
-    );
+    const consoleErrorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
 
-    expect(result.verification).toEqual({
-      required: true,
-      emailSent: false,
-      nextResendAllowedAt: '2026-05-20T00:01:00.000Z',
-    });
+    try {
+      const result = await registerUser(
+        'fail@example.com',
+        'password123',
+        'Fail Case'
+      );
+
+      expect(result.verification).toEqual({
+        required: true,
+        emailSent: false,
+        nextResendAllowedAt: '2026-05-20T00:01:00.000Z',
+      });
+
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'EMAIL_VERIFICATION_SEND_FAILED:',
+        expect.any(Error)
+      );
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });

@@ -280,6 +280,34 @@ export default function TherapistAvailabilityPage() {
 
     let cancelled = false;
 
+    async function fetchCalendarData() {
+      const params = new URLSearchParams();
+      params.set('start', calendarRange.start);
+      params.set('end', calendarRange.end);
+
+      const [slotData, appointmentData] = await Promise.all([
+        apiFetch<AvailabilitySlotListResponse>(
+          `/therapists/me/availability?${params.toString()}`
+        ),
+        apiFetch<AppointmentListResponse>('/appointments/me/schedule').catch(() => ({
+          ok: true,
+          appointments: [],
+        })),
+      ]);
+
+      const nextSlots = Array.isArray(slotData?.slots) ? slotData.slots : [];
+      const nextAppointments = Array.isArray(appointmentData?.appointments)
+        ? appointmentData.appointments
+        : [];
+
+      return {
+        slots: nextSlots,
+        appointments: nextAppointments.filter((appointment) =>
+          isWithinRange(appointment.startsAt, calendarRange.start, calendarRange.end)
+        ),
+      };
+    }
+
     async function refreshCalendarData() {
       try {
         setLoading(true);
@@ -321,32 +349,6 @@ export default function TherapistAvailabilityPage() {
     hasProfile,
     profileLoaded,
   ]);
-
-  async function fetchCalendarData() {
-    const params = new URLSearchParams();
-    params.set('start', calendarRange.start);
-    params.set('end', calendarRange.end);
-
-    const [slotData, appointmentData] = await Promise.all([
-      apiFetch<AvailabilitySlotListResponse>(`/therapists/me/availability?${params.toString()}`),
-      apiFetch<AppointmentListResponse>('/appointments/me/schedule').catch(() => ({
-        ok: true,
-        appointments: [],
-      })),
-    ]);
-
-    const nextSlots = Array.isArray(slotData?.slots) ? slotData.slots : [];
-    const nextAppointments = Array.isArray(appointmentData?.appointments)
-      ? appointmentData.appointments
-      : [];
-
-    return {
-      slots: nextSlots,
-      appointments: nextAppointments.filter((appointment) =>
-        isWithinRange(appointment.startsAt, calendarRange.start, calendarRange.end),
-      ),
-    };
-  }
 
   function resetForm() {
     setEditingSlotId(null);

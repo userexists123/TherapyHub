@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { useRealtimeRefresh } from '@/hooks/useRealtimeRefresh';
 import type { PlatformRealtimeEvent } from '@/types/realtime';
 
@@ -58,7 +63,9 @@ function createBenefitEvent(): PlatformRealtimeEvent {
   };
 }
 
-function dispatchRealtimeEvent(event: PlatformRealtimeEvent): void {
+function dispatchRealtimeEvent(
+  event: PlatformRealtimeEvent
+): void {
   window.dispatchEvent(
     new CustomEvent('therapyhub:realtime-event', {
       detail: event,
@@ -99,41 +106,72 @@ describe('useRealtimeRefresh', () => {
   it('runs the refresh callback for realtime events', async () => {
     render(<RefreshProbe />);
 
-    dispatchRealtimeEvent(createAppointmentEvent());
-
-    await waitFor(() => {
-      expect(screen.getByText('count:1')).toBeInTheDocument();
+    act(() => {
+      dispatchRealtimeEvent(createAppointmentEvent());
     });
 
-    expect(screen.getByText('last:appointment.confirmed')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByText('count:1')
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByText('last:appointment.confirmed')
+    ).toBeInTheDocument();
   });
 
   it('filters events by event type', async () => {
-    render(<RefreshProbe eventTypes={['benefit.changed']} />);
+    render(
+      <RefreshProbe
+        eventTypes={['benefit.changed']}
+      />
+    );
 
-    dispatchRealtimeEvent(createAppointmentEvent('appointment.confirmed'));
-
-    expect(screen.getByText('count:0')).toBeInTheDocument();
-    expect(screen.getByText('last:none')).toBeInTheDocument();
-
-    dispatchRealtimeEvent(createBenefitEvent());
-
-    await waitFor(() => {
-      expect(screen.getByText('count:1')).toBeInTheDocument();
+    act(() => {
+      dispatchRealtimeEvent(
+        createAppointmentEvent('appointment.confirmed')
+      );
     });
 
-    expect(screen.getByText('last:benefit.changed')).toBeInTheDocument();
+    expect(
+      screen.getByText('count:0')
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByText('last:none')
+    ).toBeInTheDocument();
+
+    act(() => {
+      dispatchRealtimeEvent(createBenefitEvent());
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('count:1')
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByText('last:benefit.changed')
+    ).toBeInTheDocument();
   });
 
   it('does nothing when disabled', async () => {
     render(<RefreshProbe enabled={false} />);
 
-    dispatchRealtimeEvent(createAppointmentEvent());
-
-    await waitFor(() => {
-      expect(screen.getByText('count:0')).toBeInTheDocument();
+    act(() => {
+      dispatchRealtimeEvent(createAppointmentEvent());
     });
 
-    expect(screen.getByText('last:none')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByText('count:0')
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByText('last:none')
+    ).toBeInTheDocument();
   });
 });
