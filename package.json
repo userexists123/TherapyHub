@@ -3,8 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "workspaces": [
-    "apps/*",
-    "packages/*"
+    "apps/*"
   ],
   "scripts": {
     "dev:web": "npm run dev -w web",
@@ -16,7 +15,7 @@
     "check": "npm run typecheck && npm run lint && npm run test && npm run build",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
-    "prepare": "husky"
+    "prepare": "node .husky/install.mjs"
   },
   "lint-staged": {
     "**/*.{js,ts,tsx}": "eslint"
@@ -25,16 +24,9 @@
     "lru-cache": "^11.2.2"
   },
   "devDependencies": {
-    "@types/bcrypt": "^6.0.0",
-    "@types/express-session": "^1.18.2",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
     "prettier": "^3.7.4",
     "signal-exit": "^4.1.0"
-  },
-  "dependencies": {
-    "connect-redis": "^6.1.3",
-    "express-session": "^1.19.0",
-    "redis": "^5.11.0"
   }
 }
