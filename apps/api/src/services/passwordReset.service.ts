@@ -1,20 +1,23 @@
-import crypto, { randomUUID } from 'crypto';
-import type { Knex } from 'knex';
-import { getDb } from '../db/knex';
-import { redisClient } from '../lib/redis';
-import { findUserByEmail, updateUserPasswordHash } from '../models/user.model';
+import crypto, { randomUUID } from "crypto";
+import type { Knex } from "knex";
+import { getDb } from "../db/knex";
+import { redisClient } from "../lib/redis";
+import {
+  findUserByEmail,
+  updateUserPasswordHash,
+} from "../models/user.model";
 import {
   consumeActivePasswordResetTokensForUser,
   createPasswordResetToken,
   findPasswordResetTokenByHash,
   markPasswordResetTokenConsumed,
-} from '../models/passwordResetToken.model';
-import { hashPassword } from '../utils/password';
-import { validatePasswordStrength } from './emailValidation.service';
-import { getMailService } from './mail';
-import { markUserSessionsInvalidated } from './sessionInvalidation.service';
+} from "../models/passwordResetToken.model";
+import { hashPassword } from "../utils/password";
+import { validatePasswordStrength } from "./emailValidation.service";
+import { getMailService } from "./mail";
+import { markUserSessionsInvalidated } from "./sessionInvalidation.service";
 
-const useMock = process.env.USE_MOCK_DB === 'true';
+const useMock = process.env.USE_MOCK_DB === "true";
 
 const TOKEN_BYTES = 32;
 const TOKEN_EXPIRY_MINUTES = 30;
@@ -38,14 +41,14 @@ export type CompletePasswordResetResult = {
 export class PasswordResetError extends Error {
   constructor(
     readonly code:
-      | 'PASSWORD_RESET_TOKEN_INVALID'
-      | 'PASSWORD_RESET_TOKEN_EXPIRED'
-      | 'PASSWORD_RESET_TOKEN_USED'
-      | 'PASSWORD_WEAK',
+      | "PASSWORD_RESET_TOKEN_INVALID"
+      | "PASSWORD_RESET_TOKEN_EXPIRED"
+      | "PASSWORD_RESET_TOKEN_USED"
+      | "PASSWORD_WEAK",
     message: string
   ) {
     super(message);
-    this.name = 'PasswordResetError';
+    this.name = "PasswordResetError";
   }
 }
 
@@ -61,15 +64,15 @@ const mockRequestLimitByEmailHash = new Map<
 >();
 
 export function hashPasswordResetToken(rawToken: string): string {
-  return crypto.createHash('sha256').update(rawToken).digest('hex');
+  return crypto.createHash("sha256").update(rawToken).digest("hex");
 }
 
 function hashEmailForRateLimit(email: string): string {
-  return crypto.createHash('sha256').update(email).digest('hex');
+  return crypto.createHash("sha256").update(email).digest("hex");
 }
 
 function generateRawToken(): string {
-  return crypto.randomBytes(TOKEN_BYTES).toString('base64url');
+  return crypto.randomBytes(TOKEN_BYTES).toString("base64url");
 }
 
 function normalizeEmail(email: string): string {
@@ -80,11 +83,13 @@ function buildPasswordResetUrl(rawToken: string): string {
   const baseUrl = process.env.APP_BASE_URL ?? process.env.WEB_ORIGIN;
 
   if (!baseUrl) {
-    throw new Error('APP_BASE_URL is required to build password reset links.');
+    throw new Error(
+      "APP_BASE_URL is required to build password reset links."
+    );
   }
 
-  const url = new URL('/reset-password', baseUrl);
-  url.searchParams.set('token', rawToken);
+  const url = new URL("/reset-password", baseUrl);
+  url.searchParams.set("token", rawToken);
 
   return url.toString();
 }
@@ -107,21 +112,29 @@ async function checkMockPasswordResetRequestLimit(
   const nowMs = now.getTime();
   const current = mockRequestLimitByEmailHash.get(emailHash);
 
-  if (!current || nowMs - current.windowStartedAt >= REQUEST_WINDOW_MS) {
+  if (
+    !current ||
+    nowMs - current.windowStartedAt >= REQUEST_WINDOW_MS
+  ) {
     mockRequestLimitByEmailHash.set(emailHash, {
       windowStartedAt: nowMs,
       count: 1,
       nextAllowedAt: nowMs + REQUEST_COOLDOWN_MS,
     });
+
     return true;
   }
 
-  if (current.nextAllowedAt > nowMs || current.count >= MAX_REQUESTS_PER_WINDOW) {
+  if (
+    current.nextAllowedAt > nowMs ||
+    current.count >= MAX_REQUESTS_PER_WINDOW
+  ) {
     return false;
   }
 
   current.count += 1;
   current.nextAllowedAt = nowMs + REQUEST_COOLDOWN_MS;
+
   return true;
 }
 
@@ -130,53 +143,97 @@ async function checkRedisPasswordResetRequestLimit(
   now: Date
 ): Promise<boolean> {
   if (!redisClient.isOpen) {
-    return true;
+    throw new Error("PASSWORD_RESET_RATE_LIMIT_UNAVAILABLE");
   }
 
   const emailHash = hashEmailForRateLimit(normalizedEmail);
   const key = `auth:password-reset-request:${emailHash}`;
   const nowMs = now.getTime();
 
-  const raw = await redisClient.get(key);
-  const current = raw
-    ? (JSON.parse(raw) as PasswordResetRequestLimitState)
-    : null;
+  // The Lua script makes the read, decision, and update atomic.
+  // Returns -1 for corrupt state, 0 when limited, and 1 when allowed.
+  let result: number;
 
-  if (!current || nowMs - current.windowStartedAt >= REQUEST_WINDOW_MS) {
-    await redisClient.set(
-      key,
-      JSON.stringify({
-        windowStartedAt: nowMs,
-        count: 1,
-        nextAllowedAt: nowMs + REQUEST_COOLDOWN_MS,
-      }),
-      { EX: REQUEST_LIMIT_TTL_SECONDS }
+  try {
+    result = Number(
+      await redisClient.eval(
+        `
+          local raw = redis.call('GET', KEYS[1])
+          local state = nil
+
+          if raw then
+            local ok, decoded = pcall(cjson.decode, raw)
+
+            if not ok or type(decoded) ~= 'table' or
+               type(decoded.windowStartedAt) ~= 'number' or
+               type(decoded.count) ~= 'number' or
+               type(decoded.nextAllowedAt) ~= 'number' then
+              return -1
+            end
+
+            state = decoded
+          end
+
+          local nowMs = tonumber(ARGV[1])
+          local windowMs = tonumber(ARGV[2])
+          local cooldownMs = tonumber(ARGV[3])
+          local maxRequests = tonumber(ARGV[4])
+          local ttlSeconds = tonumber(ARGV[5])
+
+          if not state or nowMs - state.windowStartedAt >= windowMs then
+            local fresh = {
+              windowStartedAt = nowMs,
+              count = 1,
+              nextAllowedAt = nowMs + cooldownMs
+            }
+
+            redis.call('SET', KEYS[1], cjson.encode(fresh), 'EX', ttlSeconds)
+            return 1
+          end
+
+          if state.nextAllowedAt > nowMs or state.count >= maxRequests then
+            return 0
+          end
+
+          local updated = {
+            windowStartedAt = state.windowStartedAt,
+            count = state.count + 1,
+            nextAllowedAt = nowMs + cooldownMs
+          }
+
+          redis.call('SET', KEYS[1], cjson.encode(updated), 'EX', ttlSeconds)
+          return 1
+        `,
+        {
+          keys: [key],
+          arguments: [
+            String(nowMs),
+            String(REQUEST_WINDOW_MS),
+            String(REQUEST_COOLDOWN_MS),
+            String(MAX_REQUESTS_PER_WINDOW),
+            String(REQUEST_LIMIT_TTL_SECONDS),
+          ],
+        }
+      )
     );
-    return true;
+  } catch {
+    throw new Error("PASSWORD_RESET_RATE_LIMIT_UNAVAILABLE");
   }
 
-  if (current.nextAllowedAt > nowMs || current.count >= MAX_REQUESTS_PER_WINDOW) {
-    return false;
+  if (result === -1) {
+    throw new Error("PASSWORD_RESET_RATE_LIMIT_UNAVAILABLE");
   }
 
-  await redisClient.set(
-    key,
-    JSON.stringify({
-      windowStartedAt: current.windowStartedAt,
-      count: current.count + 1,
-      nextAllowedAt: nowMs + REQUEST_COOLDOWN_MS,
-    }),
-    { EX: REQUEST_LIMIT_TTL_SECONDS }
-  );
-
-  return true;
+  return result === 1;
 }
 
 async function checkPasswordResetRequestLimit(
   normalizedEmail: string,
   now: Date
 ): Promise<boolean> {
-  if (!normalizedEmail) return false;
+  if (!normalizedEmail) {
+    return false;
+  }
 
   return useMock
     ? checkMockPasswordResetRequestLimit(normalizedEmail, now)
@@ -194,7 +251,11 @@ export async function requestPasswordReset(input: {
   }
 
   const now = input.now ?? new Date();
-  const allowed = await checkPasswordResetRequestLimit(normalizedEmail, now);
+
+  const allowed = await checkPasswordResetRequestLimit(
+    normalizedEmail,
+    now
+  );
 
   if (!allowed) {
     return { ok: true, emailSent: false, limited: true };
@@ -208,10 +269,17 @@ export async function requestPasswordReset(input: {
 
   const rawToken = generateRawToken();
   const tokenHash = hashPasswordResetToken(rawToken);
-  const expiresAt = new Date(now.getTime() + TOKEN_EXPIRY_MINUTES * 60 * 1000);
+
+  const expiresAt = new Date(
+    now.getTime() + TOKEN_EXPIRY_MINUTES * 60 * 1000
+  );
 
   await runInPasswordResetTransaction(async (trx) => {
-    await consumeActivePasswordResetTokensForUser(user.id, now, trx);
+    await consumeActivePasswordResetTokensForUser(
+      user.id,
+      now,
+      trx
+    );
 
     await createPasswordResetToken(
       {
@@ -229,7 +297,10 @@ export async function requestPasswordReset(input: {
   });
 
   await getMailService().sendPasswordResetEmail({
-    to: { email: user.email, name: user.fullName ?? undefined },
+    to: {
+      email: user.email,
+      name: user.fullName ?? undefined,
+    },
     url: buildPasswordResetUrl(rawToken),
     expiresInMinutes: TOKEN_EXPIRY_MINUTES,
     metadata: {
@@ -246,12 +317,14 @@ export async function completePasswordReset(input: {
   newPassword: string;
   now?: Date;
 }): Promise<CompletePasswordResetResult> {
-  const passwordValidation = validatePasswordStrength(input.newPassword);
+  const passwordValidation = validatePasswordStrength(
+    input.newPassword
+  );
 
   if (!passwordValidation.valid) {
     throw new PasswordResetError(
-      'PASSWORD_WEAK',
-      passwordValidation.message ?? 'Password must be stronger.'
+      "PASSWORD_WEAK",
+      passwordValidation.message ?? "Password must be stronger."
     );
   }
 
@@ -259,21 +332,23 @@ export async function completePasswordReset(input: {
   const now = input.now ?? new Date();
 
   const result = await runInPasswordResetTransaction(async (trx) => {
-    const token = await findPasswordResetTokenByHash(tokenHash, trx, {
-      lockForUpdate: true,
-    });
+    const token = await findPasswordResetTokenByHash(
+      tokenHash,
+      trx,
+      { lockForUpdate: true }
+    );
 
     if (!token) {
       throw new PasswordResetError(
-        'PASSWORD_RESET_TOKEN_INVALID',
-        'This password reset link is invalid.'
+        "PASSWORD_RESET_TOKEN_INVALID",
+        "This password reset link is invalid."
       );
     }
 
     if (token.consumedAt) {
       throw new PasswordResetError(
-        'PASSWORD_RESET_TOKEN_USED',
-        'This password reset link has already been used.'
+        "PASSWORD_RESET_TOKEN_USED",
+        "This password reset link has already been used."
       );
     }
 
@@ -281,15 +356,28 @@ export async function completePasswordReset(input: {
       await markPasswordResetTokenConsumed(token.id, now, trx);
 
       throw new PasswordResetError(
-        'PASSWORD_RESET_TOKEN_EXPIRED',
-        'This password reset link has expired.'
+        "PASSWORD_RESET_TOKEN_EXPIRED",
+        "This password reset link has expired."
       );
     }
 
     const passwordHash = await hashPassword(input.newPassword);
 
-    await updateUserPasswordHash(token.userId, passwordHash, now, trx);
+    await updateUserPasswordHash(
+      token.userId,
+      passwordHash,
+      now,
+      trx
+    );
+
     await markPasswordResetTokenConsumed(token.id, now, trx);
+
+    // If session invalidation fails, the database transaction rolls back.
+    // This avoids changing the password while leaving old sessions valid.
+    await markUserSessionsInvalidated({
+      userId: token.userId,
+      now,
+    });
 
     return {
       ok: true as const,
@@ -297,8 +385,6 @@ export async function completePasswordReset(input: {
       email: token.email,
     };
   });
-
-  await markUserSessionsInvalidated({ userId: result.userId, now });
 
   return result;
 }
