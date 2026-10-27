@@ -1,4 +1,4 @@
-import { createClient } from 'redis';
+import { createClient } from "redis";
 
 export const redisClient = createClient({
   url: process.env.REDIS_URL,
@@ -12,36 +12,31 @@ export const redisClient = createClient({
   },
 });
 
+let listenersRegistered = false;
+
 export async function connectRedis() {
   if (redisClient.isOpen) {
-    console.log('redis open', redisClient.isOpen);
     return;
   }
 
-  redisClient.on('error', (err) => {
-    console.error('Redis Client Error:', err);
-    process.exit(1);
-  });
+  if (!listenersRegistered) {
+    redisClient.on("error", (err) => {
+      console.error("Redis client error:", err.message);
+    });
 
-  redisClient.on('reconnecting', () => {
-    console.warn('Redis reconnecting...');
-  });
+    redisClient.on("reconnecting", () => {
+      console.warn("Redis reconnecting...");
+    });
 
-  redisClient.on('ready', () => {
-    console.log('Redis ready');
-  });
+    redisClient.on("ready", () => {
+      console.info("Redis ready");
+    });
 
-  redisClient.on('end', async () => {
-    console.error('❌ Redis connection closed. Attempting reconnect...');
-    try {
-      await redisClient.connect();
-    } catch (err) {
-      console.error('Reconnect failed:', err);
-    }
-  });
+    listenersRegistered = true;
+  }
 
   await redisClient.connect();
   await redisClient.ping();
 
-  console.log('Redis connected & ping successful');
+  console.info("Redis connected and ping successful");
 }

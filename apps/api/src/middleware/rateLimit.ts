@@ -1,67 +1,115 @@
-// src/middleware/rateLimit.ts
+
 import type { Request, Response, NextFunction } from "express";
 import { redisClient } from "../lib/redis";
 
 type KeyFn = (req: Request) => string;
 
 type RateLimitOptions = {
-  prefix: string;          // namespace for keys
-  windowSec: number;       // time window in seconds
-  max: number;             // max requests per window
-  key: KeyFn;              // how to identify a client (ip, email, etc.)
-  message?: string;        // error message
+  prefix: string;
+  windowSec: number;
+  max: number;
+  key: KeyFn;
+  message?: string;
 };
 
+const RATE_LIMIT_UNAVAILABLE_BODY = {
+  ok: false,
+  error: {
+    code: "RATE_LIMIT_UNAVAILABLE",
+    message:
+      "Request protection is temporarily unavailable. Please try again shortly.",
+  },
+};
+
+/**
+ * Redis-backed fixed-window rate limiter.
+ *
+ * The increment and initial expiry are applied atomically.
+ * If Redis is unavailable, protected requests fail closed instead
+ * of bypassing rate limiting.
+ */
 export function rateLimit(opts: RateLimitOptions) {
   return async function rateLimitMiddleware(
     req: Request,
     res: Response,
     next: NextFunction
   ) {
-    try {
-      // If Redis isn't connected, don't hard-fail the whole API.
-      // (Fail-open; sessions will likely fail anyway if Redis is down.)
-      if (!redisClient.isOpen) return next();
+    if (!redisClient.isOpen) {
+      return res.status(503).json(RATE_LIMIT_UNAVAILABLE_BODY);
+    }
 
+    try {
       const identity = opts.key(req) || "unknown";
       const key = `rl:${opts.prefix}:${identity}`;
 
-      // INCR is atomic in Redis
-      const count = await redisClient.incr(key);
+      const rawResult: unknown = await redisClient.eval(
+        `
+          local count = redis.call("INCR", KEYS[1])
 
-      // Set TTL only when key is first created
-      if (count === 1) {
-        await redisClient.expire(key, opts.windowSec);
+          if count == 1 then
+            redis.call("EXPIRE", KEYS[1], ARGV[1])
+          end
+
+          local ttl = redis.call("TTL", KEYS[1])
+
+          return { count, ttl }
+        `,
+        {
+          keys: [key],
+          arguments: [String(opts.windowSec)],
+        }
+      );
+
+      if (!Array.isArray(rawResult) || rawResult.length < 2) {
+        throw new Error("RATE_LIMIT_INVALID_REDIS_RESPONSE");
       }
 
-      // If over the limit: return 429 with useful headers
-      if (count > opts.max) {
-        const ttl = await redisClient.ttl(key);
-        const retryAfter = ttl > 0 ? ttl : opts.windowSec;
+      const count = Number(rawResult[0]);
+      const ttlValue = Number(rawResult[1]);
 
+      if (
+        !Number.isFinite(count) ||
+        count < 1 ||
+        !Number.isFinite(ttlValue)
+      ) {
+        throw new Error("RATE_LIMIT_INVALID_REDIS_RESPONSE");
+      }
+
+      const retryAfter =
+        ttlValue > 0 ? ttlValue : opts.windowSec;
+
+      res.setHeader("X-RateLimit-Limit", String(opts.max));
+      res.setHeader(
+        "X-RateLimit-Remaining",
+        String(Math.max(opts.max - count, 0))
+      );
+      res.setHeader(
+        "X-RateLimit-Reset",
+        String(Math.floor(Date.now() / 1000) + retryAfter)
+      );
+
+      if (count > opts.max) {
         res.setHeader("Retry-After", String(retryAfter));
-        res.setHeader("X-RateLimit-Limit", String(opts.max));
-        res.setHeader("X-RateLimit-Remaining", "0");
-        res.setHeader(
-          "X-RateLimit-Reset",
-          String(Math.floor(Date.now() / 1000) + retryAfter)
-        );
 
         return res.status(429).json({
-          error: opts.message ?? "Too many requests",
+          ok: false,
+          error: {
+            code: "RATE_LIMITED",
+            message: opts.message ?? "Too many requests",
+          },
           retryAfterSeconds: retryAfter,
         });
       }
 
-      // Optional informational headers (nice for debugging)
-      res.setHeader("X-RateLimit-Limit", String(opts.max));
-      res.setHeader("X-RateLimit-Remaining", String(Math.max(opts.max - count, 0)));
-
       return next();
     } catch (err) {
-      console.error("Rate limiter error:", err);
-      // Fail-open: don't block requests if limiter has issues
-      return next();
+      // Avoid logging request identities or user-supplied rate-limit keys.
+      console.error(
+        "Rate limiter unavailable:",
+        err instanceof Error ? err.message : "unknown error"
+      );
+
+      return res.status(503).json(RATE_LIMIT_UNAVAILABLE_BODY);
     }
   };
 }
