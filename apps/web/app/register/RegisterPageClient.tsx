@@ -14,37 +14,62 @@ type FieldState = 'empty' | 'valid' | 'invalid' | 'checking';
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-function validateFullName(value: string): boolean {
-  const trimmed = value.trim();
-  return trimmed.length >= 2 && trimmed.length <= 120 && /\p{L}/u.test(trimmed);
+function getFullNameError(value: string, submitted: boolean): string | null {
+  if (!value.trim()) return submitted ? 'Full name is required.' : null;
+  if (value.trim().length < 2) return 'Full name must be at least 2 characters.';
+  if (value.trim().length > 120) return 'Full name must be 120 characters or less.';
+  if (!/\p{L}/u.test(value.trim())) return 'Full name must include at least one letter.';
+  return null;
 }
 
-function validatePassword(value: string): boolean {
-  return (
-    value.length >= 8 &&
-    value.length <= 128 &&
-    /[A-Za-z]/.test(value) &&
-    /\d/.test(value)
-  );
+function getPasswordError(value: string, submitted: boolean): string | null {
+  if (!value) return submitted ? 'Password is required.' : null;
+  if (value.length < 8) return 'Password must be at least 8 characters.';
+  if (value.length > 128) return 'Password must be 128 characters or less.';
+  if (!/[A-Za-z]/.test(value) || !/\d/.test(value)) {
+    return 'Password must include at least one letter and one number.';
+  }
+  return null;
 }
 
 function validateEmailFormat(value: string): boolean {
   return EMAIL_PATTERN.test(value.trim().toLowerCase());
 }
 
-function ValidationIcon({
+function getOrganizationNameError(
+  value: string,
+  required: boolean,
+  submitted: boolean
+): string | null {
+  if (!required) return null;
+  if (!value.trim()) return submitted ? 'Organization name is required.' : null;
+  if (value.trim().length < 2) {
+    return 'Organization name must be at least 2 characters.';
+  }
+  return null;
+}
+
+/**
+ * Displays the existing validation icon and, for invalid fields, an accessible
+ * tooltip containing the reason. The tooltip opens on hover and keyboard focus.
+ */
+function ValidationIndicator({
   state,
-  hideValid = false,
+  message,
+  fieldLabel,
+  tooltipId,
 }: {
   state: FieldState;
-  hideValid?: boolean;
+  message?: string | null;
+  fieldLabel: string;
+  tooltipId: string;
 }) {
   if (state === 'empty') return null;
 
   if (state === 'checking') {
     return (
       <span
-        aria-label="Checking"
+        aria-label={`Checking ${fieldLabel.toLowerCase()}`}
         className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-[#A89278]"
       >
         …
@@ -53,11 +78,9 @@ function ValidationIcon({
   }
 
   if (state === 'valid') {
-    if (hideValid) return null;
-
     return (
       <span
-        aria-label="Valid"
+        aria-label={`${fieldLabel} is valid`}
         className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#2F7D4E]"
       >
         ✓
@@ -66,11 +89,22 @@ function ValidationIcon({
   }
 
   return (
-    <span
-      aria-label="Invalid"
-      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#B94747]"
-    >
-      ×
+    <span className="group absolute right-2 top-1/2 z-20 -translate-y-1/2">
+      <button
+        type="button"
+        aria-label={`Why ${fieldLabel.toLowerCase()} is invalid`}
+        aria-describedby={tooltipId}
+        className="grid h-7 w-7 place-items-center rounded-full text-base font-bold leading-none text-[#B94747] outline-none transition hover:bg-[#FBECEC] focus-visible:ring-2 focus-visible:ring-[#B94747] focus-visible:ring-offset-1"
+      >
+        <span aria-hidden="true">×</span>
+      </button>
+      <span
+        id={tooltipId}
+        role="tooltip"
+        className="pointer-events-none absolute right-0 top-full w-max max-w-[min(18rem,calc(100vw-3rem))] translate-y-0.5 rounded-lg border border-[#E8CFCF] bg-[#FFFDF9] px-3 py-2 text-xs font-medium leading-relaxed text-[#9B4B4B] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+      >
+        {message || `${fieldLabel} is invalid. Please check the value.`}
+      </span>
     </span>
   );
 }
@@ -113,6 +147,11 @@ export default function RegisterPageClient() {
 
   const [emailState, setEmailState] = useState<FieldState>('empty');
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [fullNameServerError, setFullNameServerError] = useState<string | null>(null);
+  const [passwordServerError, setPasswordServerError] = useState<string | null>(null);
+  const [organizationNameServerError, setOrganizationNameServerError] =
+    useState<string | null>(null);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,25 +172,51 @@ export default function RegisterPageClient() {
   const trimmedFullName = fullName.trim();
   const trimmedEmail = email.trim().toLowerCase();
 
-  const fullNameState: FieldState = !fullName
-    ? 'empty'
-    : validateFullName(fullName)
-      ? 'valid'
-      : 'invalid';
+  const fullNameError =
+    fullNameServerError ?? getFullNameError(fullName, submitAttempted);
+  const passwordError =
+    passwordServerError ?? getPasswordError(password, submitAttempted);
+  const organizationNameError =
+    organizationNameServerError ??
+    getOrganizationNameError(organizationName, needsOrganizationName, submitAttempted);
 
-  const passwordState: FieldState = !password
-    ? 'empty'
-    : validatePassword(password)
-      ? 'valid'
-      : 'invalid';
-
-  const organizationNameState: FieldState = !needsOrganizationName
-    ? 'valid'
-    : !organizationName
+  const fullNameState: FieldState =
+    !fullName && !submitAttempted
       ? 'empty'
-      : organizationName.trim().length >= 2
-        ? 'valid'
-        : 'invalid';
+      : fullNameError
+        ? 'invalid'
+        : 'valid';
+
+  const passwordState: FieldState =
+    !password && !submitAttempted
+      ? 'empty'
+      : passwordError
+        ? 'invalid'
+        : 'valid';
+
+  const organizationNameState: FieldState =
+    !needsOrganizationName
+      ? 'empty'
+      : !organizationName && !submitAttempted
+        ? 'empty'
+        : organizationNameError
+          ? 'invalid'
+          : 'valid';
+
+  const emailFormatError = !trimmedEmail
+    ? submitAttempted
+      ? 'Email address is required.'
+      : null
+    : !validateEmailFormat(trimmedEmail)
+      ? 'Enter a valid email address.'
+      : null;
+  const emailTooltipMessage = emailFormatError ?? emailError;
+  const emailDisplayState: FieldState =
+    emailFormatError
+      ? 'invalid'
+      : !trimmedEmail && !submitAttempted
+        ? 'empty'
+        : emailState;
 
   const helperText = useMemo(() => {
     if (accountMode === 'solo') {
@@ -174,12 +239,12 @@ export default function RegisterPageClient() {
 
     setEmailError(null);
 
-    if (!email) {
+    if (!trimmedEmail) {
       setEmailState('empty');
       return;
     }
 
-    if (!validateEmailFormat(email)) {
+    if (!validateEmailFormat(trimmedEmail)) {
       setEmailState('invalid');
       return;
     }
@@ -206,13 +271,13 @@ export default function RegisterPageClient() {
           setEmailError(
             getErrorMessage(
               err.code,
-              err.message || 'Enter a valid email address.'
+              err.message || 'We could not verify this email address. Please try again.'
             )
           );
-        } else if (err instanceof Error) {
-          setEmailError(err.message);
         } else {
-          setEmailError('Enter a valid email address.');
+          setEmailError(
+            'We could not verify this email address. Check your connection and try again.'
+          );
         }
       }
     }, 450);
@@ -221,24 +286,61 @@ export default function RegisterPageClient() {
       cancelled = true;
       window.clearTimeout(timeout);
     };
-  }, [email, trimmedEmail]);
+  }, [trimmedEmail]);
 
   function getClientValidationError(): string | null {
-    if (fullNameState !== 'valid') return 'Enter your full name.';
-
+    if (fullNameServerError) return fullNameServerError;
+    if (getFullNameError(fullName, true)) return getFullNameError(fullName, true);
+    if (!trimmedEmail) return 'Email address is required.';
+    if (!validateEmailFormat(trimmedEmail)) return 'Enter a valid email address.';
+    if (emailState === 'checking') return 'Please wait while we verify your email address.';
     if (emailState !== 'valid') {
-      return emailError ?? 'Enter a valid email address.';
+      return emailError ?? 'We could not verify this email address. Please try again.';
     }
-
-    if (passwordState !== 'valid') {
-      return 'Password must be 8 to 128 characters and include at least one letter and one number.';
+    if (passwordServerError) return passwordServerError;
+    if (getPasswordError(password, true)) return getPasswordError(password, true);
+    if (needsOrganizationName && organizationNameServerError) {
+      return organizationNameServerError;
     }
-
-    if (needsOrganizationName && organizationNameState !== 'valid') {
-      return 'Organization name must be at least 2 characters.';
+    if (needsOrganizationName && getOrganizationNameError(organizationName, true, true)) {
+      return getOrganizationNameError(organizationName, true, true);
     }
-
     return null;
+  }
+
+  function applyRegistrationFieldError(apiError: ApiError): boolean {
+    const message = getErrorMessage(
+      apiError.code,
+      apiError.message || 'Registration failed. Please try again.'
+    );
+
+    switch (apiError.code) {
+      case 'FULL_NAME_REQUIRED':
+      case 'FULL_NAME_TOO_SHORT':
+      case 'FULL_NAME_TOO_LONG':
+      case 'FULL_NAME_INVALID':
+        setFullNameServerError(message);
+        return true;
+      case 'EMAIL_EXISTS':
+      case 'EMAIL_ALREADY_EXISTS':
+      case 'EMAIL_INVALID':
+      case 'EMAIL_DOMAIN_INVALID':
+      case 'EMAIL_DOMAIN_CANNOT_RECEIVE_MAIL':
+        setEmailError(message);
+        setEmailState('invalid');
+        return true;
+      case 'PASSWORD_REQUIRED':
+      case 'PASSWORD_TOO_SHORT':
+      case 'PASSWORD_TOO_LONG':
+      case 'PASSWORD_WEAK':
+        setPasswordServerError(message);
+        return true;
+      case 'ORG_NAME_REQUIRED':
+        setOrganizationNameServerError(message);
+        return true;
+      default:
+        return false;
+    }
   }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -246,15 +348,19 @@ export default function RegisterPageClient() {
 
     if (submitting) return;
 
+    setSubmitAttempted(true);
+    setError(null);
+
     const clientValidationError = getClientValidationError();
 
     if (clientValidationError) {
-      setError(clientValidationError);
+      if (emailState === 'checking') {
+        setEmailError('Please wait while we verify your email address.');
+      }
       return;
     }
 
     setSubmitting(true);
-    setError(null);
 
     const orgSetup =
       accountMode === 'solo'
@@ -282,9 +388,12 @@ export default function RegisterPageClient() {
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(
-          getErrorMessage(err.code, err.message || 'Registration failed.')
-        );
+        const mappedToField = applyRegistrationFieldError(err);
+        if (!mappedToField) {
+          setError(
+            getErrorMessage(err.code, err.message || 'Registration failed.')
+          );
+        }
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
@@ -295,7 +404,7 @@ export default function RegisterPageClient() {
     }
   }
 
-    function handleGoogleSignup() {
+  function handleGoogleSignup() {
     startGoogleOAuth({
       intent: 'signup',
       returnTo: '/onboarding/choose-path',
@@ -318,62 +427,123 @@ export default function RegisterPageClient() {
         </div>
 
         {displayError && (
-          <div className="bg-[#FBECEC] text-[#9B4B4B] text-sm px-4 py-2 rounded-lg border border-[#E8CFCF]">
+          <div
+            role="alert"
+            className="bg-[#FBECEC] text-[#9B4B4B] text-sm px-4 py-2 rounded-lg border border-[#E8CFCF]"
+          >
             {displayError}
           </div>
         )}
 
         <form onSubmit={onSubmit} className="space-y-5" noValidate>
           <div>
-            <label className="text-sm text-[#6B5F53]">Full name</label>
+            <label htmlFor="register-full-name" className="text-sm text-[#6B5F53]">
+              Full name
+            </label>
             <div className="relative mt-1">
               <input
+                id="register-full-name"
                 type="text"
                 autoComplete="name"
                 value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  setFullNameServerError(null);
+                  setError(null);
+                }}
                 required
+                aria-invalid={fullNameState === 'invalid'}
+                aria-describedby={fullNameState === 'invalid' ? 'full-name-validation-tooltip' : undefined}
                 className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
               />
-              <ValidationIcon state={fullNameState} />
+              <ValidationIndicator
+                state={fullNameState}
+                message={fullNameError}
+                fieldLabel="Full name"
+                tooltipId="full-name-validation-tooltip"
+              />
             </div>
           </div>
 
           <div>
-            <label className="text-sm text-[#6B5F53]">Email</label>
+            <label htmlFor="register-email" className="text-sm text-[#6B5F53]">
+              Email
+            </label>
             <div className="relative mt-1">
               <input
+                id="register-email"
                 type="email"
                 autoComplete="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  const nextEmail = e.target.value;
+                  const normalizedEmail = nextEmail.trim();
+                  setEmail(nextEmail);
+                  setEmailError(null);
+                  setEmailState(
+                    !normalizedEmail
+                      ? 'empty'
+                      : validateEmailFormat(normalizedEmail)
+                        ? 'checking'
+                        : 'invalid'
+                  );
+                  setError(null);
+                }}
                 required
+                aria-invalid={emailDisplayState === 'invalid'}
+                aria-describedby={emailDisplayState === 'invalid' ? 'email-validation-tooltip' : undefined}
                 className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
               />
-              <ValidationIcon state={emailState} hideValid />
+              <ValidationIndicator
+                state={emailDisplayState}
+                message={emailTooltipMessage}
+                fieldLabel="Email address"
+                tooltipId="email-validation-tooltip"
+              />
             </div>
           </div>
 
           <div>
-            <label className="text-sm text-[#6B5F53]">Password</label>
+            <label htmlFor="register-password" className="text-sm text-[#6B5F53]">
+              Password
+            </label>
             <div className="relative mt-1">
               <input
+                id="register-password"
                 type="password"
                 autoComplete="new-password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setPasswordServerError(null);
+                  setError(null);
+                }}
                 required
+                aria-invalid={passwordState === 'invalid'}
+                aria-describedby={passwordState === 'invalid' ? 'password-validation-tooltip' : undefined}
                 className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
               />
-              <ValidationIcon state={passwordState} />
+              <ValidationIndicator
+                state={passwordState}
+                message={passwordError}
+                fieldLabel="Password"
+                tooltipId="password-validation-tooltip"
+              />
             </div>
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm text-[#6B5F53]">Account setup</label>
+            <label htmlFor="register-account-setup" className="text-sm text-[#6B5F53]">
+              Account setup
+            </label>
             <select
+              id="register-account-setup"
               value={accountMode}
-              onChange={(e) => setAccountMode(e.target.value as AccountMode)}
+              onChange={(e) => {
+                setAccountMode(e.target.value as AccountMode);
+                setOrganizationNameServerError(null);
+                setError(null);
+              }}
               className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 text-[#4A4036] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
             >
               <option value="individual">Individual consumer</option>
@@ -386,15 +556,25 @@ export default function RegisterPageClient() {
 
           {needsOrganizationName ? (
             <div>
-              <label className="text-sm text-[#6B5F53]">
+              <label
+                htmlFor="register-organization-name"
+                className="text-sm text-[#6B5F53]"
+              >
                 Organization name
               </label>
               <div className="relative mt-1">
                 <input
+                  id="register-organization-name"
                   type="text"
                   value={organizationName}
-                  onChange={(e) => setOrganizationName(e.target.value)}
+                  onChange={(e) => {
+                    setOrganizationName(e.target.value);
+                    setOrganizationNameServerError(null);
+                    setError(null);
+                  }}
                   required={needsOrganizationName}
+                  aria-invalid={organizationNameState === 'invalid'}
+                  aria-describedby={organizationNameState === 'invalid' ? 'organization-name-validation-tooltip' : undefined}
                   className="w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-2 pr-10 text-[#4A4036] placeholder-[#B9AEA3] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] focus:border-[#D6C3AE] transition"
                   placeholder={
                     accountMode === 'company'
@@ -402,7 +582,12 @@ export default function RegisterPageClient() {
                       : 'Northside Wellness'
                   }
                 />
-                <ValidationIcon state={organizationNameState} />
+                <ValidationIndicator
+                  state={organizationNameState}
+                  message={organizationNameError}
+                  fieldLabel="Organization name"
+                  tooltipId="organization-name-validation-tooltip"
+                />
               </div>
             </div>
           ) : null}
