@@ -1,3 +1,4 @@
+
 import type {
   ActiveContext,
   OrgContext,
@@ -46,9 +47,7 @@ const EMPTY_CAPABILITIES: ContextCapabilities = {
 function getCompatibilityRole(
   context: ContextLike
 ): OrgRole | null {
-  if (!context) {
-    return null;
-  }
+  if (!context) return null;
 
   if ('role' in context) {
     return context.role;
@@ -60,9 +59,7 @@ function getCompatibilityRole(
 function getContextRoles(
   context: ContextLike
 ): readonly OrgRole[] {
-  if (!context) {
-    return [];
-  }
+  if (!context) return [];
 
   if (Array.isArray(context.roles)) {
     return context.roles;
@@ -76,9 +73,7 @@ function getContextRoles(
 function getContextKind(
   context: ContextLike
 ): OrganizationKind | null {
-  if (!context) {
-    return null;
-  }
+  if (!context) return null;
 
   if (context.kind) {
     return context.kind;
@@ -115,14 +110,6 @@ export function hasAnyRole(
   return roles.some((role) => hasRole(context, role));
 }
 
-/**
- * Benefit summaries are scoped to company/consumer organisations.
- *
- * Personal consumers can use the member dashboard and book services,
- * but do not belong to an employer benefit programme.
- *
- * Therapist/provider contexts must never call /benefits/me.
- */
 export function canViewMemberBenefitSummary(
   context: ContextLike
 ): boolean {
@@ -168,8 +155,7 @@ export function getContextCapabilities(
       isServiceRecipientContext && isMember,
 
     viewBenefits:
-      kind === 'consumer_org' &&
-      (isMember || isOrgAdmin),
+      kind === 'consumer_org' && (isMember || isOrgAdmin),
 
     manageBenefits:
       kind === 'consumer_org' && isOrgAdmin,
@@ -194,49 +180,100 @@ export function getContextCapabilities(
   };
 }
 
+function normalizePathname(pathname: string): string {
+  const withoutQuery = pathname.split('?')[0].split('#')[0];
+  const withoutTrailingSlashes = withoutQuery.replace(/\/+$/, '');
+
+  return withoutTrailingSlashes || '/';
+}
+
+function matchesPath(
+  pathname: string,
+  basePath: string
+): boolean {
+  return (
+    pathname === basePath ||
+    pathname.startsWith(`${basePath}/`)
+  );
+}
+
 export function canAccessProtectedPath(
   pathname: string,
   context: ContextLike
-) {
-  const capabilities = getContextCapabilities(context);
+): boolean {
+  if (!context) {
+    return false;
+  }
 
-  if (pathname === '/dashboard') {
+  const path = normalizePathname(pathname);
+  const capabilities = getContextCapabilities(context);
+  const kind = getContextKind(context);
+
+  const isMember = hasRole(context, 'Member');
+
+  const isServiceRecipient =
+    (kind === 'personal_consumer' ||
+      kind === 'consumer_org') &&
+    isMember;
+
+  if (path === '/dashboard') {
     return true;
   }
 
-  if (pathname === '/therapists') {
+  if (matchesPath(path, '/therapists')) {
     return capabilities.findTherapists;
   }
 
-  if (pathname === '/benefits') {
+  if (matchesPath(path, '/benefits')) {
     return capabilities.viewBenefits;
   }
 
-  if (pathname === '/therapist/profile') {
+  if (matchesPath(path, '/therapist/profile')) {
     return capabilities.manageTherapistProfile;
   }
 
-  if (pathname === '/therapist/availability') {
+  if (matchesPath(path, '/therapist/availability')) {
     return capabilities.manageTherapistAvailability;
   }
 
-  if (pathname === '/invites') {
+  if (matchesPath(path, '/invites')) {
     return capabilities.manageInvites;
   }
 
-  if (pathname === '/audit-logs') {
+  if (matchesPath(path, '/audit-logs')) {
     return capabilities.viewAuditLogs;
   }
 
-  if (pathname === '/payments') {
-    return capabilities.viewPayments;
-  }
-
-  if (pathname === '/org/settings') {
+  if (matchesPath(path, '/org/settings')) {
     return capabilities.manageOrgSettings;
   }
 
-  return true;
+  // Member-facing checkout routes.
+  if (matchesPath(path, '/payments/appointments')) {
+    const isCheckoutPage =
+      /^\/payments\/appointments\/[^/]+\/checkout$/.test(path);
+
+    return isCheckoutPage && isServiceRecipient;
+  }
+
+  if (
+    matchesPath(path, '/payments/success') ||
+    matchesPath(path, '/payments/cancelled')
+  ) {
+    return isServiceRecipient;
+  }
+
+  // Provider-admin payment surfaces.
+  if (matchesPath(path, '/payments/qa')) {
+    return capabilities.viewPayments;
+  }
+
+  if (matchesPath(path, '/payments')) {
+    return capabilities.viewPayments;
+  }
+
+  // Deny protected routes unless explicitly authorized above.
+  return false;
 }
 
 export function getPrimaryDashboardMode(
@@ -302,5 +339,7 @@ export function getContextLabel(
     return `${context.organizationName} · ${roles.join(', ')}`;
   }
 
-  return `${kind ? getContextKindLabel(kind) : 'Organization'} · ${roles.join(', ')}`;
+  return `${
+    kind ? getContextKindLabel(kind) : 'Organization'
+  } · ${roles.join(', ')}`;
 }
