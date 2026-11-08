@@ -1,11 +1,14 @@
 import { Router } from 'express';
+
 import { requireAuth } from '../middleware/requireAuth';
 import { requireOrg } from '../middleware/requireOrg';
 import { requireEmailVerified } from '../middleware/requireEmailVerified';
+
 import {
   requireConsumerAdmin,
-  requireServiceRecipient,
+  requireConsumerMember,
 } from '../middleware/contextGuards';
+
 import {
   assignBenefitEnrollmentHandler,
   createBenefitProgramHandler,
@@ -26,7 +29,7 @@ benefitRouter.get(
   '/me',
   requireAuth,
   requireOrg,
-  requireServiceRecipient,
+  requireConsumerMember,
   getCurrentMemberBenefitSummaryHandler
 );
 

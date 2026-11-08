@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { useState } from 'react';
 import AuthGate from './_components/AuthGate';
 import EmailVerificationBanner from './_components/EmailVerificationBanner';
 import { useAuth } from '@/context/AuthContext';
@@ -81,12 +82,17 @@ function ProtectedNav() {
     logout,
     switchContext,
   } = useAuth();
+
   const router = useRouter();
   const pathname = usePathname();
+
+  const [switchingContextId, setSwitchingContextId] = useState('');
+  const [contextSwitchError, setContextSwitchError] = useState('');
 
   if (!user) return null;
 
   const visibleNavItems = getVisibleNavItems(activeContext);
+
   const contextSummary = activeContext
     ? `${getContextKindLabel(activeContext.kind)} · ${getRolesLabel(activeContext.roles)}`
     : 'No active context';
@@ -98,7 +104,11 @@ function ProtectedNav() {
   }
 
   async function handleContextChange(membershipId: string) {
-    if (!membershipId || membershipId === activeContext?.membershipId) {
+    if (
+      !membershipId ||
+      membershipId === activeContext?.membershipId ||
+      switchingContextId
+    ) {
       return;
     }
 
@@ -106,13 +116,34 @@ function ProtectedNav() {
       (context) => context.membershipId === membershipId
     );
 
-    await switchContext(membershipId);
+    // Preserve the current URL only if the selected context
+    // has permission to access that page.
+    const nextLocation =
+      selectedContext && canAccessProtectedPath(pathname, selectedContext)
+        ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+        : '/dashboard';
 
-    if (!selectedContext || !canAccessProtectedPath(pathname, selectedContext)) {
-      router.replace('/dashboard');
+    setSwitchingContextId(membershipId);
+    setContextSwitchError('');
+
+    try {
+      // Update the active context in the server-side session.
+      await switchContext(membershipId);
+
+      // Perform a full browser reload after the server confirms
+      // the new context.
+      window.location.replace(nextLocation);
+    } catch (error) {
+      console.error('Context switch failed:', error);
+
+      setContextSwitchError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to switch account context. Please try again.'
+      );
+
+      setSwitchingContextId('');
     }
-
-    router.refresh();
   }
 
   return (
@@ -144,13 +175,17 @@ function ProtectedNav() {
             <span className="max-w-full truncate text-[#7B6F63] sm:max-w-88">
               {user.email}
             </span>
+
             <span className="max-w-full truncate text-xs text-[#9A8C7D] sm:max-w-88">
               {contextSummary}
             </span>
           </div>
 
           {contexts.length > 1 ? (
-            <label className="sr-only" htmlFor="active-context-switcher">
+            <label
+              className="sr-only"
+              htmlFor="active-context-switcher"
+            >
               Active context
             </label>
           ) : null}
@@ -159,16 +194,40 @@ function ProtectedNav() {
             <select
               id="active-context-switcher"
               value={activeContext?.membershipId ?? ''}
-              onChange={(event) => void handleContextChange(event.target.value)}
-              disabled={contextsLoading}
+              onChange={(event) =>
+                void handleContextChange(event.target.value)
+              }
+              disabled={contextsLoading || Boolean(switchingContextId)}
+              aria-busy={Boolean(switchingContextId)}
               className="max-w-full rounded-xl border border-[#E5DDD2] bg-white px-3 py-1.5 text-sm text-[#4A4036] transition focus:border-[#D6C3AE] focus:outline-none focus:ring-2 focus:ring-[#D6C3AE] disabled:cursor-not-allowed disabled:opacity-70 sm:max-w-[18rem]"
             >
               {contexts.map((context) => (
-                <option key={context.membershipId} value={context.membershipId}>
+                <option
+                  key={context.membershipId}
+                  value={context.membershipId}
+                >
                   {getContextLabel(context)}
                 </option>
               ))}
             </select>
+          ) : null}
+
+          {switchingContextId ? (
+            <span
+              className="text-xs text-[#7B6F63]"
+              role="status"
+            >
+              Switching account...
+            </span>
+          ) : null}
+
+          {contextSwitchError ? (
+            <span
+              className="max-w-xs text-xs text-[#9B4B4B]"
+              role="alert"
+            >
+              {contextSwitchError}
+            </span>
           ) : null}
 
           <button
@@ -195,6 +254,7 @@ export default function ProtectedLayout({
         <div className="min-h-screen bg-[#F6F1E8] text-[#4A4036]">
           <ProtectedNav />
           <EmailVerificationBanner />
+
           <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
             {children}
           </main>

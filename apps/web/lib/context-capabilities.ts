@@ -6,7 +6,12 @@ import type {
   UserContext,
 } from '../types/auth';
 
-type ContextLike = ActiveContext | OrgContext | UserContext | null | undefined;
+type ContextLike =
+  | ActiveContext
+  | OrgContext
+  | UserContext
+  | null
+  | undefined;
 
 export type ContextCapability =
   | 'memberDashboard'
@@ -21,7 +26,8 @@ export type ContextCapability =
   | 'viewPayments'
   | 'manageOrgSettings';
 
-export type ContextCapabilities = Record<ContextCapability, boolean>;
+export type ContextCapabilities =
+  Record<ContextCapability, boolean>;
 
 const EMPTY_CAPABILITIES: ContextCapabilities = {
   memberDashboard: false,
@@ -37,7 +43,9 @@ const EMPTY_CAPABILITIES: ContextCapabilities = {
   manageOrgSettings: false,
 };
 
-function getCompatibilityRole(context: ContextLike): OrgRole | null {
+function getCompatibilityRole(
+  context: ContextLike
+): OrgRole | null {
   if (!context) {
     return null;
   }
@@ -49,7 +57,9 @@ function getCompatibilityRole(context: ContextLike): OrgRole | null {
   return null;
 }
 
-function getContextRoles(context: ContextLike): readonly OrgRole[] {
+function getContextRoles(
+  context: ContextLike
+): readonly OrgRole[] {
   if (!context) {
     return [];
   }
@@ -59,10 +69,13 @@ function getContextRoles(context: ContextLike): readonly OrgRole[] {
   }
 
   const compatibilityRole = getCompatibilityRole(context);
+
   return compatibilityRole ? [compatibilityRole] : [];
 }
 
-function getContextKind(context: ContextLike): OrganizationKind | null {
+function getContextKind(
+  context: ContextLike
+): OrganizationKind | null {
   if (!context) {
     return null;
   }
@@ -88,45 +101,103 @@ function getContextKind(context: ContextLike): OrganizationKind | null {
   return null;
 }
 
-export function hasRole(context: ContextLike, role: OrgRole) {
+export function hasRole(
+  context: ContextLike,
+  role: OrgRole
+) {
   return getContextRoles(context).includes(role);
 }
 
-export function hasAnyRole(context: ContextLike, roles: readonly OrgRole[]) {
+export function hasAnyRole(
+  context: ContextLike,
+  roles: readonly OrgRole[]
+) {
   return roles.some((role) => hasRole(context, role));
 }
 
-export function getContextCapabilities(context: ContextLike): ContextCapabilities {
+/**
+ * Benefit summaries are scoped to company/consumer organisations.
+ *
+ * Personal consumers can use the member dashboard and book services,
+ * but do not belong to an employer benefit programme.
+ *
+ * Therapist/provider contexts must never call /benefits/me.
+ */
+export function canViewMemberBenefitSummary(
+  context: ContextLike
+): boolean {
+  return Boolean(
+    context?.kind === 'consumer_org' &&
+    hasRole(context, 'Member')
+  );
+}
+
+export function getContextCapabilities(
+  context: ContextLike
+): ContextCapabilities {
   if (!context) {
     return EMPTY_CAPABILITIES;
   }
 
   const kind = getContextKind(context);
+
   const isServiceRecipientContext =
-    kind === 'personal_consumer' || kind === 'consumer_org';
-  const isProviderContext = kind === 'provider_org' || kind === 'solo_provider';
-  const isTeamManagedContext = kind === 'consumer_org' || kind === 'provider_org';
+    kind === 'personal_consumer' ||
+    kind === 'consumer_org';
+
+  const isProviderContext =
+    kind === 'provider_org' ||
+    kind === 'solo_provider';
+
+  const isTeamManagedContext =
+    kind === 'consumer_org' ||
+    kind === 'provider_org';
 
   const isMember = hasRole(context, 'Member');
   const isTherapist = hasRole(context, 'Therapist');
   const isOrgAdmin = hasRole(context, 'OrgAdmin');
 
   return {
-    memberDashboard: isServiceRecipientContext && isMember,
-    therapistDashboard: isProviderContext && isTherapist,
-    findTherapists: isServiceRecipientContext && isMember,
-    viewBenefits: kind === 'consumer_org' && (isMember || isOrgAdmin),
-    manageBenefits: kind === 'consumer_org' && isOrgAdmin,
-    manageTherapistProfile: isProviderContext && isTherapist,
-    manageTherapistAvailability: isProviderContext && isTherapist,
-    manageInvites: isTeamManagedContext && isOrgAdmin,
-    viewAuditLogs: isTeamManagedContext && isOrgAdmin,
-    viewPayments: isProviderContext && isOrgAdmin,
-    manageOrgSettings: isTeamManagedContext && isOrgAdmin,
+    memberDashboard:
+      isServiceRecipientContext && isMember,
+
+    therapistDashboard:
+      isProviderContext && isTherapist,
+
+    findTherapists:
+      isServiceRecipientContext && isMember,
+
+    viewBenefits:
+      kind === 'consumer_org' &&
+      (isMember || isOrgAdmin),
+
+    manageBenefits:
+      kind === 'consumer_org' && isOrgAdmin,
+
+    manageTherapistProfile:
+      isProviderContext && isTherapist,
+
+    manageTherapistAvailability:
+      isProviderContext && isTherapist,
+
+    manageInvites:
+      isTeamManagedContext && isOrgAdmin,
+
+    viewAuditLogs:
+      isTeamManagedContext && isOrgAdmin,
+
+    viewPayments:
+      isProviderContext && isOrgAdmin,
+
+    manageOrgSettings:
+      isTeamManagedContext && isOrgAdmin,
   };
 }
 
-export function canAccessProtectedPath(pathname: string, context: ContextLike) {
+export function canAccessProtectedPath(
+  pathname: string,
+  context: ContextLike
+) {
   const capabilities = getContextCapabilities(context);
 
   if (pathname === '/dashboard') {
@@ -194,7 +265,9 @@ export function getPrimaryDashboardMode(
   return 'none';
 }
 
-export function getContextKindLabel(kind: OrganizationKind) {
+export function getContextKindLabel(
+  kind: OrganizationKind
+) {
   const labels: Record<OrganizationKind, string> = {
     personal_consumer: 'Personal',
     consumer_org: 'Consumer org',
@@ -205,7 +278,9 @@ export function getContextKindLabel(kind: OrganizationKind) {
   return labels[kind];
 }
 
-export function getRolesLabel(roles: readonly OrgRole[]) {
+export function getRolesLabel(
+  roles: readonly OrgRole[]
+) {
   if (!roles.length) {
     return 'No role';
   }
@@ -213,7 +288,9 @@ export function getRolesLabel(roles: readonly OrgRole[]) {
   return roles.join(', ');
 }
 
-export function getContextLabel(context: ActiveContext | OrgContext | UserContext) {
+export function getContextLabel(
+  context: ActiveContext | OrgContext | UserContext
+) {
   const roles = getContextRoles(context);
   const kind = getContextKind(context);
 
