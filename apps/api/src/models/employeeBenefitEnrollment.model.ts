@@ -36,16 +36,23 @@ function getExecutor(trx?: Knex.Transaction) {
   return trx ?? getDb();
 }
 
-function createEnrollmentSummaryBaseQuery(db: Knex | Knex.Transaction, orgId: string) {
+function createEnrollmentSummaryBaseQuery(
+  db: Knex | Knex.Transaction,
+  orgId: string
+) {
   return db('EmployeeBenefitEnrollment as enrollment')
-    .join('BenefitProgram as program', function joinProgram(this: Knex.JoinClause) {
+    .join('BenefitProgram as program', function joinProgram(
+      this: Knex.JoinClause
+    ) {
       this.on('program.id', '=', 'enrollment.programId').andOn(
         'program.orgId',
         '=',
         'enrollment.orgId'
       );
     })
-    .join('OrgMembership as membership', function joinMembership(this: Knex.JoinClause) {
+    .join('OrgMembership as membership', function joinMembership(
+      this: Knex.JoinClause
+    ) {
       this.on('membership.id', '=', 'enrollment.memberMembershipId').andOn(
         'membership.orgId',
         '=',
@@ -53,15 +60,16 @@ function createEnrollmentSummaryBaseQuery(db: Knex | Knex.Transaction, orgId: st
       );
     })
     .join('User as user', 'user.id', 'membership.userId')
-    .leftJoin('BenefitQuotaWindow as currentWindow', function joinCurrentWindow(
-      this: Knex.JoinClause
-    ) {
-      this.on('currentWindow.enrollmentId', '=', 'enrollment.id')
-        .andOn('currentWindow.orgId', '=', 'enrollment.orgId')
-        .andOn('currentWindow.status', '=', db.raw('?', ['ACTIVE']))
-        .andOn('currentWindow.windowStartsAt', '<=', db.raw('now()'))
-        .andOn('currentWindow.windowEndsAt', '>=', db.raw('now()'));
-    })
+    .leftJoin(
+      'BenefitQuotaWindow as currentWindow',
+      function joinCurrentWindow(this: Knex.JoinClause) {
+        this.on('currentWindow.enrollmentId', '=', 'enrollment.id')
+          .andOn('currentWindow.orgId', '=', 'enrollment.orgId')
+          .andOn('currentWindow.status', '=', db.raw('?', ['ACTIVE']))
+          .andOn('currentWindow.windowStartsAt', '<=', db.raw('now()'))
+          .andOn('currentWindow.windowEndsAt', '>=', db.raw('now()'));
+      }
+    )
     .where('enrollment.orgId', orgId)
     .select(
       'enrollment.id',
@@ -90,8 +98,12 @@ function createEnrollmentSummaryBaseQuery(db: Knex | Knex.Transaction, orgId: st
       'currentWindow.sessionsUsed as currentWindowSessionsUsed',
       db.raw(
         `case
-          when currentWindow."id" is null then null
-          else greatest(currentWindow."sessionsAllowed" - currentWindow."sessionsUsed", 0)
+          when "currentWindow"."id" is null then null
+          else greatest(
+            "currentWindow"."sessionsAllowed" -
+            "currentWindow"."sessionsUsed",
+            0
+          )
         end as "currentWindowSessionsRemaining"`
       ),
       'user.id as memberUserId',
@@ -106,8 +118,8 @@ function createEnrollmentSummaryBaseQuery(db: Knex | Knex.Transaction, orgId: st
            and enrollment."validFrom" <= now()
            and enrollment."validUntil" >= now()
            and program."isActive" = true
-           and currentWindow."id" is not null
-           and currentWindow."sessionsUsed" < currentWindow."sessionsAllowed"
+           and "currentWindow"."id" is not null
+           and "currentWindow"."sessionsUsed" < "currentWindow"."sessionsAllowed"
           then true
           else false
         end as "isCurrentlyActive"`
@@ -151,7 +163,9 @@ export async function createEmployeeBenefitEnrollment(
 ): Promise<EmployeeBenefitEnrollment> {
   const db = getExecutor(trx);
 
-  const [enrollment] = await db<EmployeeBenefitEnrollment>('EmployeeBenefitEnrollment')
+  const [enrollment] = await db<EmployeeBenefitEnrollment>(
+    'EmployeeBenefitEnrollment'
+  )
     .insert(input)
     .returning('*');
 
@@ -236,8 +250,12 @@ export async function getSelectedBookableEmployeeBenefitEnrollmentForUpdate(
 ): Promise<EmployeeBenefitEnrollment | null> {
   const now = new Date();
 
-  const query = trx<EmployeeBenefitEnrollment>('EmployeeBenefitEnrollment as enrollment')
-    .join('BenefitProgram as program', function joinProgram(this: Knex.JoinClause) {
+  const query = trx<EmployeeBenefitEnrollment>(
+    'EmployeeBenefitEnrollment as enrollment'
+  )
+    .join('BenefitProgram as program', function joinProgram(
+      this: Knex.JoinClause
+    ) {
       this.on('program.id', '=', 'enrollment.programId').andOn(
         'program.orgId',
         '=',
@@ -262,7 +280,10 @@ export async function getSelectedBookableEmployeeBenefitEnrollmentForUpdate(
     .andWhere('currentWindow.status', 'ACTIVE')
     .andWhere('currentWindow.windowStartsAt', '<=', now)
     .andWhere('currentWindow.windowEndsAt', '>=', now)
-    .andWhereRaw('currentWindow."sessionsUsed" < currentWindow."sessionsAllowed"')
+    // Keep the quoted camelCase alias quoted in raw SQL.
+    .andWhereRaw(
+      '"currentWindow"."sessionsUsed" < "currentWindow"."sessionsAllowed"'
+    )
     .select('enrollment.*')
     .forUpdate('enrollment');
 
@@ -337,7 +358,11 @@ export async function updateEmployeeBenefitEnrollment(
 ): Promise<EmployeeBenefitEnrollment | null> {
   const db = getExecutor(trx);
 
-  await scopedToOrg<EmployeeBenefitEnrollment>(db, 'EmployeeBenefitEnrollment', orgId)
+  await scopedToOrg<EmployeeBenefitEnrollment>(
+    db,
+    'EmployeeBenefitEnrollment',
+    orgId
+  )
     .andWhere({ id: enrollmentId })
     .update({
       ...patch,
@@ -373,7 +398,11 @@ export async function deleteEmployeeBenefitEnrollment(
 ): Promise<number> {
   const db = getExecutor(trx);
 
-  return scopedToOrg<EmployeeBenefitEnrollment>(db, 'EmployeeBenefitEnrollment', orgId)
+  return scopedToOrg<EmployeeBenefitEnrollment>(
+    db,
+    'EmployeeBenefitEnrollment',
+    orgId
+  )
     .andWhere({ id: enrollmentId })
     .delete();
 }
