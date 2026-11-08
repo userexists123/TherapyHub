@@ -1,11 +1,17 @@
-import type { Knex } from "knex";
-import { getOrganizationById, isConsumerOrganizationType } from "../models/organization.model";
-import { publishBenefitChanged } from "../realtime/publishers";
-import type { BenefitProgramSelectionStrategy, BenefitRolloverPolicy } from "../types/benefits";
-import type { AuditActor } from "./auditLog.service";
+import type { Knex } from 'knex';
 
-export const DEFAULT_BENEFIT_SELECTION_STRATEGY: BenefitProgramSelectionStrategy =
-  "USER_SELECTED";
+import { getOrganizationById } from '../models/organization.model';
+import { publishBenefitChanged } from '../realtime/publishers';
+
+import type {
+  BenefitProgramSelectionStrategy,
+  BenefitRolloverPolicy,
+} from '../types/benefits';
+
+import type { AuditActor } from './auditLog.service';
+
+export const DEFAULT_BENEFIT_SELECTION_STRATEGY:
+  BenefitProgramSelectionStrategy = 'USER_SELECTED';
 
 export function publishBenefitPlatformChange(input: {
   orgId: string;
@@ -14,10 +20,10 @@ export function publishBenefitPlatformChange(input: {
   memberMembershipId?: string;
   appointmentId?: string | null;
   eventType:
-    | "program_changed"
-    | "enrollment_changed"
-    | "quota_consumed"
-    | "quota_released";
+    | 'program_changed'
+    | 'enrollment_changed'
+    | 'quota_consumed'
+    | 'quota_released';
   actor?: AuditActor | null;
 }) {
   publishBenefitChanged({
@@ -37,19 +43,23 @@ export function publishBenefitPlatformChange(input: {
 
 export async function assertConsumerOrganization(
   orgId: string,
-  trx?: Knex.Transaction,
+  trx?: Knex.Transaction
 ) {
   const org = await getOrganizationById(orgId, trx);
 
-  if (!org || !isConsumerOrganizationType(org.type)) {
-    throw new Error("CONSUMER_ORG_REQUIRED");
+  if (!org || org.kind !== 'consumer_org') {
+    throw new Error('CONSUMER_ORG_REQUIRED');
   }
 
   return org;
 }
 
-export function assertRolloverPolicy(rolloverPolicy: BenefitRolloverPolicy) {
-  if (rolloverPolicy !== "NO_ROLLOVER") {
-    throw new Error("BENEFIT_ROLLOVER_POLICY_UNSUPPORTED");
+export function assertRolloverPolicy(
+  rolloverPolicy: BenefitRolloverPolicy
+) {
+  if (rolloverPolicy !== 'NO_ROLLOVER') {
+    throw new Error(
+      'BENEFIT_ROLLOVER_POLICY_UNSUPPORTED'
+    );
   }
 }

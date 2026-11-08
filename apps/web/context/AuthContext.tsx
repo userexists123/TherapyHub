@@ -8,8 +8,10 @@ import {
   useMemo,
   useState,
 } from 'react';
+
 import { apiFetch, ApiError } from '@/lib/api';
 import { resetCsrfToken } from '@/lib/csrf';
+
 import type {
   ActiveContext,
   AuthResponse,
@@ -44,7 +46,6 @@ type RegisterInput = {
 type AuthContextType = {
   user: User | null;
   activeContext: ActiveContext | null;
-  /** Temporary compatibility for pages/tests that still read orgContext.role. */
   orgContext: OrgContext | null;
   contexts: UserContext[];
   contextsLoading: boolean;
@@ -53,7 +54,9 @@ type AuthContextType = {
   onboardingRequired: boolean;
   login: (input: LoginInput) => Promise<AuthResponse>;
   register: (input: RegisterInput) => Promise<AuthResponse>;
-  completeOnboarding: (input: CompleteOnboardingInput) => Promise<AuthResponse>;
+  completeOnboarding: (
+    input: CompleteOnboardingInput
+  ) => Promise<AuthResponse>;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
   refreshContexts: () => Promise<void>;
@@ -63,7 +66,9 @@ type AuthContextType = {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-function getPrimaryRole(roles: readonly OrgRole[] | null | undefined): OrgRole | null {
+function getPrimaryRole(
+  roles: readonly OrgRole[] | null | undefined
+): OrgRole | null {
   return roles?.[0] ?? null;
 }
 
@@ -100,10 +105,16 @@ function deriveOrgContext(
   };
 }
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
+export function AuthProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const [user, setUser] = useState<User | null>(null);
-  const [activeContext, setActiveContext] = useState<ActiveContext | null>(null);
-  const [orgContext, setOrgContext] = useState<OrgContext | null>(null);
+  const [activeContext, setActiveContext] =
+    useState<ActiveContext | null>(null);
+  const [orgContext, setOrgContext] =
+    useState<OrgContext | null>(null);
   const [contexts, setContexts] = useState<UserContext[]>([]);
   const [contextsLoading, setContextsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -126,7 +137,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     setUser(data.user);
     setActiveContext(nextActiveContext);
-    setOrgContext(deriveOrgContext(nextActiveContext, data.orgContext ?? null));
+
+    setOrgContext(
+      deriveOrgContext(nextActiveContext, data.orgContext ?? null)
+    );
+
     setOnboardingRequired(Boolean(data.user && !nextActiveContext));
 
     if (!data.user || !nextActiveContext) {
@@ -171,7 +186,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async ({ email, password, fullName, orgSetup }: RegisterInput) => {
       const data = await apiFetch<AuthResponse>('/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ email, password, fullName, orgSetup }),
+        body: JSON.stringify({
+          email,
+          password,
+          fullName,
+          orgSetup,
+        }),
       });
 
       resetCsrfToken();
@@ -184,12 +204,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const completeOnboarding = useCallback(
     async (input: CompleteOnboardingInput) => {
-      const data = await apiFetch<AuthResponse>('/auth/complete-onboarding', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      });
+      const data = await apiFetch<AuthResponse>(
+        '/auth/complete-onboarding',
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }
+      );
 
       applyAuthResponse(data);
+
       return data;
     },
     [applyAuthResponse]
@@ -214,9 +238,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setContextsLoading(true);
 
     try {
-      const data = await apiFetch<ContextsResponse>('/auth/contexts', {
-        method: 'GET',
-      });
+      const data = await apiFetch<ContextsResponse>(
+        '/auth/contexts',
+        {
+          method: 'GET',
+        }
+      );
 
       setContexts(data.contexts);
     } finally {
@@ -226,27 +253,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const switchContext = useCallback(
     async (membershipId: string) => {
-      const data = await apiFetch<AuthResponse>('/auth/switch-context', {
-        method: 'POST',
-        body: JSON.stringify({ membershipId }),
-      });
-
-      applyAuthResponse(data);
+      const data = await apiFetch<AuthResponse>(
+        '/auth/switch-context',
+        {
+          method: 'POST',
+          body: JSON.stringify({ membershipId }),
+        }
+      );
 
       const nextActiveContext = toActiveContext(
         data.activeContext ?? null,
         data.orgContext ?? null
       );
 
-      if (nextActiveContext) {
-        const contextsData = await apiFetch<ContextsResponse>('/auth/contexts', {
-          method: 'GET',
-        });
-
-        setContexts(contextsData.contexts);
-      } else {
-        setContexts([]);
+      // The server must confirm the exact membership selected by the user.
+      // Do not reload if the response contains an unexpected context.
+      if (
+        !nextActiveContext ||
+        nextActiveContext.membershipId !== membershipId
+      ) {
+        throw new Error(
+          'The server did not confirm the selected account context.'
+        );
       }
+
+      // Update the frontend immediately using the API response.
+      applyAuthResponse(data);
+
+      // Update the dropdown's active marker without a second API request.
+      // The full page reload will fetch the latest context list again.
+      setContexts((currentContexts) =>
+        currentContexts.map((context) => ({
+          ...context,
+          isActive: context.membershipId === membershipId,
+        }))
+      );
     },
     [applyAuthResponse]
   );
@@ -294,10 +335,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearAuth();
 
       const currentPath =
-        window.location.pathname + window.location.search + window.location.hash;
+        window.location.pathname +
+        window.location.search +
+        window.location.hash;
+
       const next = encodeURIComponent(currentPath);
 
-      window.location.replace(`/login?reason=session-expired&next=${next}`);
+      window.location.replace(
+        `/login?reason=session-expired&next=${next}`
+      );
     }
 
     window.addEventListener('auth:expired', handleAuthExpired);
@@ -345,7 +391,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {
